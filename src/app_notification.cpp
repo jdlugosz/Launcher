@@ -16,7 +16,9 @@ import std;
 #include <wrl/wrappers/corewrappers.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -26,6 +28,12 @@ import std;
 #include <string_view>
 #include <system_error>
 #include <utility>
+
+#ifdef __INTELLISENSE__
+#include <jmd/files.hpp>
+#else
+import jmd.files;
+#endif
 
 namespace launcher {
 namespace {
@@ -73,9 +81,9 @@ struct Handle final {
 
 struct Inbox final {
     explicit Inbox(HANDLE owner_event) : event(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {
-        if (event.value == nullptr) { throw std::system_error(GetLastError(), std::system_category(), "Cannot create notification activation event"); }
+        if (event.value == nullptr) { throw jmd::last_error("Cannot create notification activation event"); }
         if (owner_event != nullptr && !DuplicateHandle(GetCurrentProcess(), owner_event, GetCurrentProcess(), &wake.value, EVENT_MODIFY_STATE, FALSE, 0)) {
-            throw std::system_error(GetLastError(), std::system_category(), "Cannot retain notification owner event");
+            throw jmd::last_error("Cannot retain notification owner event");
         }
     }
     Handle event;

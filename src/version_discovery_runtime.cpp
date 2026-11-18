@@ -8,14 +8,25 @@ import std;
 
 #include "launcher/version_discovery_runtime.hpp"
 
+#include <cstddef>
 #include <cstdlib>
 #include <exception>
+#include <filesystem>
+#include <limits>
 #include <memory>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 #include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
+
+#ifdef __INTELLISENSE__
+#include <jmd/files.hpp>
+#else
+import jmd.files;
+#endif
 
 namespace launcher {
 namespace {
@@ -31,7 +42,7 @@ struct CompletionSignal final {
 
     CompletionSignal() {
         handle = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        if (!handle) { throw std::system_error(static_cast<int>(::GetLastError()), std::system_category(), "Create version discovery completion event"); }
+        if (!handle) { throw jmd::last_error("Create version discovery completion event"); }
     }
 
     ~CompletionSignal() { ::CloseHandle(handle); }
@@ -103,7 +114,7 @@ HANDLE NativeVersionDiscoveryExecutor::completion_event() const noexcept { retur
 
 void NativeVersionDiscoveryExecutor::reset_completion() {
     if (!::ResetEvent(impl_->signal->handle)) {
-        throw std::system_error(static_cast<int>(::GetLastError()), std::system_category(), "Reset version discovery completion event");
+        throw jmd::last_error("Reset version discovery completion event");
     }
 }
 

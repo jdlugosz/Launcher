@@ -189,11 +189,11 @@ BuildInfo read_build_info(const std::filesystem::path& executable)
 const BuildInfo& current_build_info()
 {
     static const auto info = [] {
-        std::wstring path(32768, L'\0');
-        const auto length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
-        if (length == 0 || length >= path.size()) { throw std::runtime_error("Cannot locate the running executable."); }
-        path.resize(length);
-        return read_build_info(path);
+        const DWORD capacity = 32'769;
+        wchar_t path[capacity];
+        const auto length = GetModuleFileNameW(nullptr, path, capacity);
+        if (length == 0) { throw std::runtime_error("Cannot locate the running executable."); }
+        return read_build_info(std::filesystem::path(path, path + length));
     }();
     return info;
 }

@@ -330,6 +330,9 @@ target_include_directories(LauncherImages PUBLIC include)
 target_link_libraries(LauncherImages PUBLIC LauncherOptions PRIVATE LauncherCore LauncherResources LauncherLaunch windowscodecs shell32 shlwapi ole32 user32 xmllite lunasvg::lunasvg)
 launcher_use_windows_pch(LauncherImages)
 launcher_use_std_module(LauncherImages)
+if(LAUNCHER_USE_JMD_MODULES)
+    target_include_directories(LauncherImages PRIVATE "${jmdlib_source}/include")
+endif()
 
 add_library(LauncherAbout STATIC src/about.cpp)
 target_include_directories(LauncherAbout PUBLIC include PRIVATE resources)
@@ -657,7 +660,8 @@ if(BUILD_TESTING)
     add_test(NAME Launcher.InstallLayout COMMAND "${CMAKE_COMMAND}" -E env --unset=PSModulePath "${LAUNCHER_TEST_POWERSHELL}"
         -NoProfile -ExecutionPolicy Bypass -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/install-layout.ps1"
         -SourceDirectory "$<TARGET_FILE_DIR:Launcher>"
-        -OutputDirectory "${CMAKE_CURRENT_BINARY_DIR}/install-layout-tests/$<CONFIG>")
+        -OutputDirectory "${CMAKE_CURRENT_BINARY_DIR}/install-layout-tests/$<CONFIG>"
+        CONFIGURATIONS Release RelWithDebInfo MinSizeRel)
     set_tests_properties(Launcher.InstallLayout PROPERTIES TIMEOUT 60 RESOURCE_LOCK LauncherNativeSmoke)
     add_test(NAME Launcher.InstallerRegistration COMMAND ${LAUNCHER_INSTALLER_CHECK}
         -NoProfile -ExecutionPolicy Bypass -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/installer-registration.ps1"

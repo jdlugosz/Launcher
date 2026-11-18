@@ -14,6 +14,7 @@ import std;
 #include <shlwapi.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <limits>
@@ -24,6 +25,12 @@ import std;
 #include <system_error>
 #include <type_traits>
 #include <vector>
+
+#ifdef __INTELLISENSE__
+#include <jmd/files.hpp>
+#else
+import jmd.files;
+#endif
 
 namespace launcher {
 namespace {
@@ -110,7 +117,7 @@ void IconImages::clear()
 void IconImages::load(const IconSource& requested_source, UINT size, ComPtr<IWICBitmapSource>& output, const std::filesystem::path& directory)
 {
     output.Reset();
-    if (!factory_ || size == 0 || size > 4096) { throw std::system_error(static_cast<int>(E_INVALIDARG), std::system_category(), "Icon image arguments"); }
+    if (!factory_ || size == 0 || size > 4096) { throw jmd::hresult_error(E_INVALIDARG, "Icon image arguments"); }
     auto source = requested_source;
     // Substitutions are complete before decoding. Prepared Shell items may name
     // virtual folders, so only explicit filesystem sources need a base directory.
@@ -161,9 +168,9 @@ void IconImages::load(const IconSource& requested_source, UINT size, ComPtr<IWIC
     } else if (const auto* item = std::get_if<ShellItemIcon>(&source)) {
         loaded = shell_image(item->path.wstring(), size, original);
     }
-    if (FAILED(loaded)) { throw std::system_error(static_cast<int>(loaded), std::system_category(), "Load icon image"); }
+    if (FAILED(loaded)) { throw jmd::hresult_error(loaded, "Load icon image"); }
     const HRESULT result = resize(original.Get(), size, output);
-    if (FAILED(result)) { throw std::system_error(static_cast<int>(result), std::system_category(), "Resize icon image"); }
+    if (FAILED(result)) { throw jmd::hresult_error(result, "Resize icon image"); }
     const std::uint64_t bytes = static_cast<std::uint64_t>(size) * size * 4;
     if (bytes <= cache_byte_limit) {
         while (!entries_.empty() && (entries_.size() >= cache_entry_limit || bytes_ + bytes > cache_byte_limit)) {

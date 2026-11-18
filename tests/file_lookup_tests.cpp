@@ -22,10 +22,11 @@ namespace {
 namespace fs = std::filesystem;
 
 struct Fixture {
-    fs::path root, program, user, custom;
-    Fixture() {
+    fs::path parent, root, program, user, custom;
+    explicit Fixture(const fs::path& fixture_parent = fs::temp_directory_path())
+        : parent(fs::weakly_canonical(fixture_parent)) {
         static std::atomic<unsigned> sequence = 0;
-        root = fs::temp_directory_path() / ("LauncherLookup-" + std::to_string(GetCurrentProcessId()) + "-" +
+        root = parent / ("LauncherLookup-" + std::to_string(GetCurrentProcessId()) + "-" +
             std::to_string(GetTickCount64()) + "-" + std::to_string(sequence++));
         REQUIRE(fs::create_directory(root));
         program = root / "portable";
@@ -37,7 +38,7 @@ struct Fixture {
     ~Fixture() {
         std::error_code ignored;
         const auto resolved = fs::weakly_canonical(root, ignored);
-        if (!ignored && resolved.parent_path() == fs::weakly_canonical(fs::temp_directory_path()) &&
+        if (!ignored && resolved == root && resolved.parent_path() == parent &&
             resolved.filename().wstring().starts_with(L"LauncherLookup-")) {
             fs::remove_all(resolved, ignored);
         }
@@ -86,6 +87,48 @@ TEST_CASE("File lookup searches complete relative paths and absolute files witho
     REQUIRE_FALSE(files.find(fixture.root / "missing.svg"));
     REQUIRE_THROWS_AS(files.require(fixture.root / "missing.svg"), launcher::ConfigError);
     REQUIRE_THROWS_AS(files.find("C:ambiguous.svg"), launcher::ConfigError);
+}
+
+TEST_CASE("File lookup rejects embedded NUL before resolving file names or search roots", "[file-lookup][opened-file]") {
+    // Keep the fixture on the current drive so relative reads exercise the
+    // same existing decoy as absolute reads without changing the process CWD.
+    Fixture fixture(fs::current_path());
+    const auto files = fixture.files();
+    const auto decoy = fixture.program / "existing.toml";
+    Fixture::write(decoy, "This is a different filename");
+    const auto invalid = [](const fs::path& path) {
+        auto text = path.native();
+        text.push_back(L'\0');
+        text += L"different-filename";
+        return fs::path(std::move(text));
+    };
+
+    SECTION("Relative static reads retain the entire supplied filename") {
+        const auto relative = decoy.lexically_relative(fs::current_path());
+        REQUIRE_FALSE(relative.empty());
+        REQUIRE_FALSE(relative.is_absolute());
+        REQUIRE_THROWS_AS(launcher::FileLookup::read_file(invalid(relative)), launcher::ConfigError);
+    }
+    SECTION("Absolute static reads retain the entire supplied filename") {
+        REQUIRE_THROWS_AS(launcher::FileLookup::read_file(invalid(decoy)), launcher::ConfigError);
+    }
+    SECTION("Exact relative reads reject the invalid suffix before absolutizing") {
+        const auto relative = decoy.lexically_relative(fs::current_path());
+        REQUIRE_FALSE(relative.empty());
+        REQUIRE_THROWS_AS(files.read_text(invalid(relative), launcher::FileFallback::exact_file), launcher::ConfigError);
+    }
+    SECTION("An absolute search name is not shortened to an existing file") {
+        REQUIRE_THROWS_AS(files.read_text(invalid(decoy)), launcher::ConfigError);
+    }
+    SECTION("Executable paths must not silently select a different filename") {
+        REQUIRE_THROWS_AS((launcher::FileLookup(invalid(fixture.program / "Launcher.exe"), fixture.user)), launcher::ConfigError);
+    }
+    SECTION("User roots must not silently select a different directory") {
+        REQUIRE_THROWS_AS((launcher::FileLookup(fixture.program / "Launcher.exe", invalid(fixture.user))), launcher::ConfigError);
+    }
+    SECTION("Explicit configuration roots must not silently select a different directory") {
+        REQUIRE_THROWS_AS(fixture.files(invalid(fixture.custom), true), launcher::ConfigError);
+    }
 }
 
 TEST_CASE("File lookup reports higher-priority file errors without selecting a fallback", "[file-lookup]") {
@@ -141,11 +184,14 @@ TEST_CASE("Portable configuration discovery seeds only an omitted missing defaul
     Fixture::write(fixture.program / "Launcher.default.toml", starter);
     Fixture::write(fixture.program / "Icons/x.svg");
     const auto files = fixture.files();
-    REQUIRE_THROWS_AS(launcher::resolve_configuration_path("missing.toml", files), launcher::ConfigError);
+    REQUIRE_THROWS_AS(launcher::resolve_configuration_source("missing.toml", files), launcher::ConfigError);
     REQUIRE_FALSE(fs::exists(fixture.program / "Launcher.toml"));
     REQUIRE_FALSE(fs::exists(fixture.user));
-    REQUIRE_THROWS_AS(launcher::resolve_configuration_path({}, fixture.files({}, true)), launcher::ConfigError);
-    REQUIRE(launcher::resolve_configuration_path({}, files) == fixture.program / "Launcher.toml");
+    REQUIRE_THROWS_AS(launcher::resolve_configuration_source({}, fixture.files({}, true)), launcher::ConfigError);
+    const auto source = launcher::resolve_configuration_source({}, files);
+    REQUIRE(source);
+    REQUIRE(source->file == fixture.program / "Launcher.toml");
+    REQUIRE(source->text == starter);
     REQUIRE(launcher::FileLookup::read_file(fixture.program / "Launcher.toml") == starter);
     REQUIRE_FALSE(fs::exists(fixture.user));
 }
@@ -169,17 +215,18 @@ TEST_CASE("Installed configuration discovery requires a choice before creating a
     REQUIRE(missing.find("Program Files") == std::string::npos);
     // An explicit missing file must fail before any offer or seed.
     bool offered = false;
-    REQUIRE_THROWS_AS(launcher::resolve_configuration_path(fixture.root / "missing.toml", files,
+    REQUIRE_THROWS_AS(launcher::resolve_configuration_source(fixture.root / "missing.toml", files,
         [&](const auto&) { offered = true; return true; }), launcher::ConfigError);
     REQUIRE_FALSE(offered);
     REQUIRE_FALSE(fs::exists(fixture.user / "Launcher.toml"));
     REQUIRE_FALSE(files.find(L"Launcher.toml"));
-    REQUIRE_THROWS_AS(launcher::resolve_configuration_path({}, files), launcher::ConfigError);
-    REQUIRE(launcher::resolve_configuration_path({}, files, [&](const auto& destination) {
+    REQUIRE_THROWS_AS(launcher::resolve_configuration_source({}, files), launcher::ConfigError);
+    const auto declined = launcher::resolve_configuration_source({}, files, [&](const auto& destination) {
         REQUIRE(destination == fixture.user / L"Launcher.toml");
         offered = true;
         return false;
-    }).empty());
+    });
+    REQUIRE_FALSE(declined);
     REQUIRE(offered);
     REQUIRE_FALSE(fs::exists(fixture.user / "Launcher.toml"));
 }

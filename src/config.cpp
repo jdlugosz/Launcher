@@ -24,6 +24,12 @@ import std;
 #include <utility>
 #include <variant>
 
+#ifdef __INTELLISENSE__
+#include <jmd/files.hpp>
+#else
+import jmd.files;
+#endif
+
 namespace launcher {
 
 using std::size_t;
@@ -363,24 +369,16 @@ bool all_tabs_fit(const Configuration& configuration,
 }
 
 // Section and item readers for parse_configuration.
-std::filesystem::path process_executable_path() {
-    std::wstring filename(32768, L'\0');
-    const auto length = GetModuleFileNameW(nullptr, filename.data(), static_cast<DWORD>(filename.size()));
-    if (!length || length >= filename.size()) {
-        throw ConfigError("Cannot locate the running executable for '$EXE' and '$SELF'");
-    }
-    filename.resize(length);
-    return std::filesystem::path(filename);
+std::filesystem::path process_executable_path() try {
+    return jmd::module_filename();
+} catch (const std::system_error& error) {
+    throw ConfigError("Cannot locate the running executable for '$EXE' and '$SELF': " + error.code().message());
 }
 
-std::filesystem::path process_user_data_directory() {
-    PWSTR name = nullptr;
-    const auto result = SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_DONT_VERIFY, nullptr, &name);
-    const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> owner(name, CoTaskMemFree);
-    if (FAILED(result) || !name) {
-        throw ConfigError("Cannot locate the Launcher profile for '$USERDATA': " + std::system_category().message(result));
-    }
-    return std::filesystem::path(name) / L"Długosz" / L"Launcher";
+std::filesystem::path process_user_data_directory() try {
+    return jmd::known_folder(FOLDERID_LocalAppData, KF_FLAG_DONT_VERIFY) / L"Długosz" / L"Launcher";
+} catch (const std::system_error& error) {
+    throw ConfigError("Cannot locate the Launcher profile for '$USERDATA': " + error.code().message());
 }
 
 string literal_path_prefix(const std::filesystem::path& path) {
@@ -880,13 +878,16 @@ Configuration load_configuration(const std::filesystem::path& path) {
 
 ConfigurationFiles load_configuration_files(const std::filesystem::path& path,
     const std::filesystem::path& user_directory, const std::filesystem::path& executable_directory) {
-    const auto full_path = std::filesystem::absolute(path);
+    const auto full_path = FileLookup({}, {}).exact_path(path);
     const auto executable = executable_directory.empty() ? std::filesystem::path{} : executable_directory / L"Launcher.exe";
     return load_configuration_files(full_path, FileLookup(executable, user_directory, full_path.parent_path(), true));
 }
 
 ConfigurationFiles load_configuration_files(const std::filesystem::path& path, const FileLookup& files) {
-    const auto loaded = files.read_text(path, FileFallback::none);
+    return load_configuration_files(files.read_text(path, FileFallback::none), files);
+}
+
+ConfigurationFiles load_configuration_files(FileText loaded, const FileLookup& files) {
     const auto document = [&] {
         try { return config_text_builder::from_text(loaded.text, loaded.source).parse(); }
         catch (ConfigError& error) {

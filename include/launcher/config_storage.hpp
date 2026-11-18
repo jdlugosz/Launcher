@@ -5,9 +5,21 @@
 
 #include <filesystem>
 #include <functional>
+#include <optional>
 
 namespace launcher {
-class FileLookup;
+
+// Selects and reads the base configuration once. Empty means creation was declined.
+// Explicit files must exist. A missing implicit portable default is seeded
+// beside the executable. Installed first use requires the supplied UI choice;
+// omitting the callback reports the missing configuration without creating it.
+std::optional<FileText> resolve_configuration_source(const std::filesystem::path& argument, const FileLookup& files,
+    const std::function<bool(const std::filesystem::path&)>& offer_creation = {});
+// Selects a filename for consumers such as Launcher Drop's external editor.
+// Shares the creation policy, but releases the probe before returning the path.
+std::filesystem::path resolve_configuration_path(const std::filesystem::path& argument, const FileLookup& files,
+    const std::function<bool(const std::filesystem::path&)>& offer_creation = {});
+FileText resolve_color_demo_source(const std::filesystem::path& bundled_demo_path, const FileLookup& files);
 
 // Returns user_directory/Launcher.toml. Existing files are never overwritten or
 // validated here; their normal load errors must reach the caller unchanged.
@@ -16,13 +28,6 @@ class FileLookup;
 std::filesystem::path ensure_user_configuration(
     const std::filesystem::path& user_directory,
     const std::filesystem::path& bundled_default_path, const FileLookup& files = FileLookup({}, {}));
-
-// Explicit files must exist. A missing implicit portable default is seeded
-// beside the executable. Installed first use requires the supplied UI choice;
-// declining returns an empty path; omitting the callback reports the missing
-// configuration. Both leave the profile untouched.
-std::filesystem::path resolve_configuration_path(const std::filesystem::path& argument, const FileLookup& files,
-    const std::function<bool(const std::filesystem::path&)>& offer_creation = {});
 
 // Portable demos use the exact bundled file. Installed demos seed a separate
 // Demos/demo_many_colors.toml in the user's directory, preserving existing

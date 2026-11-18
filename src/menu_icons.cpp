@@ -12,12 +12,20 @@ import std;
 #include "launcher/config_error.hpp"
 
 #include <array>
+#include <cstddef>
 #include <filesystem>
+#include <limits>
 #include <map>
 #include <memory>
 #include <string>
 #include <system_error>
 #include <type_traits>
+
+#ifdef __INTELLISENSE__
+#include <jmd/files.hpp>
+#else
+import jmd.files;
+#endif
 
 namespace launcher {
 namespace {
@@ -26,7 +34,7 @@ using Microsoft::WRL::ComPtr;
 
 void check(HRESULT result, const char* operation)
 {
-    if (FAILED(result)) { throw std::system_error(static_cast<int>(result), std::system_category(), operation); }
+    if (FAILED(result)) { throw jmd::hresult_error(result, operation); }
 }
 
 struct BitmapCloser final {
@@ -36,15 +44,7 @@ using Bitmap = std::unique_ptr<std::remove_pointer_t<HBITMAP>, BitmapCloser>;
 
 std::filesystem::path notepad_path()
 {
-    std::wstring directory(MAX_PATH, L'\0');
-    UINT length = GetSystemDirectoryW(directory.data(), static_cast<UINT>(directory.size()));
-    if (length >= directory.size()) {
-        directory.resize(static_cast<std::size_t>(length) + 1);
-        length = GetSystemDirectoryW(directory.data(), static_cast<UINT>(directory.size()));
-    }
-    if (length == 0 || length >= directory.size()) { return {}; }
-    directory.resize(length);
-    return std::filesystem::path(directory) / L"notepad.exe";
+    return jmd::system_directory() / L"notepad.exe";
 }
 
 } // namespace

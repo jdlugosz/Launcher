@@ -188,15 +188,13 @@ std::wstring environment_value(const wchar_t* name) {
 }
 
 std::wstring system_directory(bool windows) {
-    std::wstring value(32768, L'\0');
-    const UINT written = windows ? GetWindowsDirectoryW(value.data(),
-        static_cast<UINT>(value.size())) : GetSystemDirectoryW(value.data(),
-        static_cast<UINT>(value.size()));
-    if (written == 0 || written >= value.size()) {
+    const UINT capacity = 32'769;
+    wchar_t value[capacity];
+    const auto written = windows ? GetWindowsDirectoryW(value, capacity) : GetSystemDirectoryW(value, capacity);
+    if (written == 0 || written >= capacity) {
         return {};
     }
-    value.resize(written);
-    return value;
+    return {value, value + written};
 }
 
 std::wstring registered_application(HKEY root, const std::wstring& executable) {
@@ -564,7 +562,8 @@ LaunchResult reveal_launch_target(const NativeLaunchAction& action, std::uintptr
                 return failure(ERROR_FILE_NOT_FOUND, L"No resolved filesystem target is available to reveal.");
             }
             if (GetFileAttributesW(target.c_str()) == INVALID_FILE_ATTRIBUTES) {
-                return failure(GetLastError(), L"The target to reveal does not exist or is unavailable: " + target + L".");
+                const auto error = GetLastError();
+                return failure(error, L"The target to reveal does not exist or is unavailable: " + target + L".");
             }
         }
         const ComScope com;

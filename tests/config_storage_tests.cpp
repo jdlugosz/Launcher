@@ -301,6 +301,47 @@ TEST_CASE("Concurrent first startups publish one complete configuration without 
     require_only_configuration(directory);
 }
 
+TEST_CASE("Selected configuration text remains authoritative after pathname replacement", "[config][storage][opened-file]") {
+    TemporaryFixture fixture;
+    const auto program = fixture.path("program");
+    fs::create_directory(program);
+    const auto path = program / "Launcher.toml";
+    write_bytes(path, valid_default);
+    const launcher::FileLookup files(program / "Launcher.exe", fixture.path("user"));
+    auto source = launcher::resolve_configuration_source({}, files);
+    REQUIRE(source);
+    REQUIRE(source->file == path);
+    // This is intentionally invalid TOML. Loading the retained source must not
+    // go back to the pathname, even after it has been replaced.
+    write_bytes(path, "[[ invalid replacement");
+    const auto loaded = launcher::load_configuration_files(std::move(*source), files);
+    REQUIRE(loaded.configuration.tabs.size() == 1);
+    REQUIRE(loaded.configuration.tabs.front().name == "General");
+}
+
+TEST_CASE("Configuration loaders reject embedded NUL before resolving a filename", "[config][storage][arguments]") {
+    TemporaryFixture fixture;
+    const auto path = fixture.path("existing.toml");
+    write_bytes(path, valid_default);
+    auto invalid_name = path.native();
+    invalid_name.push_back(L'\0');
+    invalid_name += L"different-file.toml";
+    const fs::path invalid_path(std::move(invalid_name));
+
+    SECTION("Single-configuration convenience loader") {
+        const auto loaded = launcher::load_configuration(path);
+        REQUIRE(loaded.tabs.size() == 1);
+        REQUIRE(loaded.tabs.front().name == "General");
+        REQUIRE_THROWS_AS(launcher::load_configuration(invalid_path), launcher::ConfigError);
+    }
+    SECTION("Three-argument configuration-files loader") {
+        const auto loaded = launcher::load_configuration_files(path, {}, {});
+        REQUIRE(loaded.configuration.tabs.size() == 1);
+        REQUIRE(loaded.configuration.tabs.front().name == "General");
+        REQUIRE_THROWS_AS(launcher::load_configuration_files(invalid_path, {}, {}), launcher::ConfigError);
+    }
+}
+
 TEST_CASE("Configuration arguments use uniform lookup without creating explicit files", "[config][storage][arguments]") {
     TemporaryFixture fixture;
     const auto user = fixture.path("user") / L"D\u0142ugosz" / L"Launcher";
@@ -311,31 +352,42 @@ TEST_CASE("Configuration arguments use uniform lookup without creating explicit 
     const launcher::FileLookup files(program / "Launcher.exe", user);
 
     SECTION("Omitted or empty selects and seeds the normal default") {
-        const auto path = launcher::resolve_configuration_path({}, files);
+        const auto source = launcher::resolve_configuration_source({}, files);
+        REQUIRE(source);
+        const auto path = source->file;
         REQUIRE(path == program / "Launcher.toml");
+        REQUIRE(source->text == valid_default);
         REQUIRE(read_bytes(path) == valid_default);
         write_bytes(path, "# My existing settings\n");
-        REQUIRE(launcher::resolve_configuration_path({}, files) == path);
+        const auto existing = launcher::resolve_configuration_source({}, files);
+        REQUIRE(existing);
+        REQUIRE(existing->file == path);
+        REQUIRE(existing->text == "# My existing settings\n");
         REQUIRE(read_bytes(path) == "# My existing settings\n");
     }
     SECTION("Absolute selects that file without seeding user settings") {
         const auto explicit_path = fixture.path("absolute.toml");
-        REQUIRE_THROWS_AS(launcher::resolve_configuration_path(explicit_path, files), launcher::ConfigError);
+        REQUIRE_THROWS_AS(launcher::resolve_configuration_source(explicit_path, files), launcher::ConfigError);
         write_bytes(explicit_path, "# explicit\n");
-        REQUIRE(launcher::resolve_configuration_path(explicit_path, files) == explicit_path);
+        const auto source = launcher::resolve_configuration_source(explicit_path, files);
+        REQUIRE(source);
+        REQUIRE(source->file == explicit_path);
+        REQUIRE(source->text == "# explicit\n");
         REQUIRE_FALSE(fs::exists(user));
     }
     SECTION("Relative preserves its subtree beneath the search roots") {
         fs::create_directories(user / "test configs");
         write_bytes(user / "test configs" / "alternate.toml", "# alternate\n");
-        REQUIRE(launcher::resolve_configuration_path("test configs/alternate.toml", files) ==
-            user / "test configs" / "alternate.toml");
-        REQUIRE_THROWS_AS(launcher::resolve_configuration_path("Launcher.toml", files), launcher::ConfigError);
+        const auto source = launcher::resolve_configuration_source("test configs/alternate.toml", files);
+        REQUIRE(source);
+        REQUIRE(source->file == user / "test configs" / "alternate.toml");
+        REQUIRE(source->text == "# alternate\n");
+        REQUIRE_THROWS_AS(launcher::resolve_configuration_source("Launcher.toml", files), launcher::ConfigError);
         REQUIRE_FALSE(fs::exists(program / "Launcher.toml"));
     }
     SECTION("Ambiguous Windows drive-relative paths report an error") {
-        REQUIRE_THROWS_AS(launcher::resolve_configuration_path("C:alternate.toml", files), launcher::ConfigError);
-        REQUIRE_THROWS_AS(launcher::resolve_configuration_path("\\alternate.toml", files), launcher::ConfigError);
+        REQUIRE_THROWS_AS(launcher::resolve_configuration_source("C:alternate.toml", files), launcher::ConfigError);
+        REQUIRE_THROWS_AS(launcher::resolve_configuration_source("\\alternate.toml", files), launcher::ConfigError);
     }
 }
 
@@ -545,6 +597,37 @@ TEST_CASE("Repeated installed color demos preserve edits and runtime even withou
     REQUIRE(fs::last_write_time(configuration) == original_time);
     REQUIRE(read_bytes(user / "Launcher.toml") == personal);
     REQUIRE(read_bytes(user / "Launcher.runtime.toml") == personal_runtime);
+}
+
+TEST_CASE("An existing installed demo source restores its missing icon without changing settings", "[config][storage][color-demo]") {
+    TemporaryFixture fixture;
+    const auto user = fixture.path("user");
+    const auto configuration = user / "Demos" / "demo_many_colors.toml";
+    const auto runtime = user / "Demos" / "demo_many_colors.runtime.toml";
+    const auto icon = user / "Icons" / "many-colors.svg";
+    fs::create_directories(configuration.parent_path());
+    const std::string customized = "# Keep my unfinished edit\n[tabs\n";
+    const std::string saved = "[dock]\nposition=0.19\n";
+    write_bytes(configuration, customized);
+    write_bytes(runtime, saved);
+    const auto original_time = fs::last_write_time(configuration);
+    const launcher::FileLookup files(installed_executable(), user);
+    REQUIRE_FALSE(fs::exists(icon));
+
+    const auto source = launcher::resolve_color_demo_source(fixture.path("missing-demo.toml"), files);
+    REQUIRE(source.file == configuration);
+    REQUIRE(source.text == customized);
+    REQUIRE(read_bytes(configuration) == customized);
+    REQUIRE(fs::last_write_time(configuration) == original_time);
+    REQUIRE(read_bytes(runtime) == saved);
+    launcher::ResourceModule module(nullptr);
+    REQUIRE(read_bytes(icon) == module.FetchText(std::uint16_t{10}, std::string("DEMO_ICON")));
+
+    write_bytes(icon, "# Keep my customized icon\n");
+    REQUIRE(launcher::resolve_color_demo_source(fixture.path("missing-demo.toml"), files).text == customized);
+    REQUIRE(read_bytes(icon) == "# Keep my customized icon\n");
+    REQUIRE_FALSE(fs::exists(user / "Launcher.toml"));
+    REQUIRE_FALSE(fs::exists(user / "Launcher.runtime.toml"));
 }
 
 TEST_CASE("Legacy installed demo migration keeps edits and saved position", "[config][storage][color-demo]") {

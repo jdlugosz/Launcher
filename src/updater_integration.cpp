@@ -183,6 +183,11 @@ bool equal_ordinal(std::wstring_view left, std::wstring_view right) noexcept {
         right.data(), static_cast<int>(right.size()), TRUE) == CSTR_EQUAL;
 }
 
+std::wstring_view environment_name(std::wstring_view entry) noexcept {
+    // Drive-current-directory entries have names such as =C:.
+    return entry.substr(0, entry.find(L'=', 1));
+}
+
 bool same_directory(const fs::path& left, const fs::path& right) {
     if (equal_ordinal(left.native(), right.native())) { return true; }
     if (GetDriveTypeW(left.root_path().c_str()) == DRIVE_REMOTE || GetDriveTypeW(right.root_path().c_str()) == DRIVE_REMOTE) {
@@ -292,7 +297,7 @@ std::wstring bootstrap_environment(const fs::path& script, const fs::path& modul
     for (const wchar_t* entry = inherited.get(); *entry;) {
         const std::wstring_view value(entry);
         entry += value.size() + 1;
-        const auto name = value.substr(0, value.find(L'=', 1));
+        const auto name = environment_name(value);
         if (!equal_ordinal(name, L"LAUNCHER_UPDATER_SCRIPT") && !equal_ordinal(name, L"PSModulePath")) {
             values.emplace_back(value);
         }
@@ -300,7 +305,10 @@ std::wstring bootstrap_environment(const fs::path& script, const fs::path& modul
     values.emplace_back(L"LAUNCHER_UPDATER_SCRIPT=" + script.native());
     values.emplace_back(L"PSModulePath=" + modules.native());
     std::ranges::sort(values, [](const std::wstring& left, const std::wstring& right) {
-        return CompareStringOrdinal(left.c_str(), -1, right.c_str(), -1, TRUE) == CSTR_LESS_THAN;
+        const auto left_name = environment_name(left);
+        const auto right_name = environment_name(right);
+        return CompareStringOrdinal(left_name.data(), static_cast<int>(left_name.size()),
+            right_name.data(), static_cast<int>(right_name.size()), TRUE) == CSTR_LESS_THAN;
     });
     std::wstring block;
     for (const auto& value : values) {

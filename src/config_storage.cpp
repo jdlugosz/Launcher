@@ -19,6 +19,7 @@ import std;
 
 #include <atomic>
 #include <cstdint>
+#include <format>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -37,8 +38,7 @@ std::string path_text(const fs::path& path) {
 [[noreturn]] void storage_error(std::string_view action,
                                 const fs::path& path,
                                 const std::error_code& error) {
-    throw ConfigError(std::string(action) + " '" + path_text(path) + "': " +
-                      error.message() + " (" + std::to_string(error.value()) + ")");
+    throw ConfigError(std::format("{} '{}': {} ({})", action, path_text(path), error.message(), error.value()));
 }
 
 fs::path create_staging_directory(const fs::path& user_directory) {
@@ -135,6 +135,17 @@ std::string starter_resource(const char* name) {
     ResourceModule module(nullptr);
     return std::string(module.FetchText(std::uint16_t{10}, std::string(name)));
 }
+fs::path create_default_configuration(const FileLookup& files,
+    const std::function<bool(const fs::path&)>& offer_creation) {
+    const auto directory = files.portable() ? files.executable().parent_path() : files.user_directory();
+    if (directory.empty()) { throw ConfigError("No directory is available for the default configuration"); }
+    if (!files.portable() && !offer_creation) {
+        throw ConfigError("Launcher configuration was not created; choose an existing file with --config or create Launcher.toml in the Launcher settings folder");
+    }
+    if (!files.portable() && !offer_creation(directory / L"Launcher.toml")) { return {}; }
+    return ensure_user_configuration(directory, files.executable().parent_path() / L"Launcher.default.toml", files);
+}
+
 } // namespace
 
 fs::path ensure_user_configuration(const fs::path& user_directory,
@@ -160,13 +171,30 @@ std::filesystem::path resolve_configuration_path(const fs::path& argument, const
     if (files.explicitly_named() && argument.empty()) { throw ConfigError("An explicitly named configuration must not be empty"); }
     if (!argument.empty()) { return files.require(argument); }
     if (const auto found = files.find(L"Launcher.toml")) { return *found; }
-    const auto directory = files.portable() ? files.executable().parent_path() : files.user_directory();
-    if (directory.empty()) { throw ConfigError("No directory is available for the default configuration"); }
-    if (!files.portable() && !offer_creation) {
-        throw ConfigError("Launcher configuration was not created; choose an existing file with --config or create Launcher.toml in the Launcher settings folder");
+    return create_default_configuration(files, offer_creation);
+}
+
+std::optional<FileText> resolve_configuration_source(const fs::path& argument, const FileLookup& files,
+    const std::function<bool(const fs::path&)>& offer_creation) {
+    if (files.explicitly_named() && argument.empty()) { throw ConfigError("An explicitly named configuration must not be empty"); }
+    if (!argument.empty()) { return files.read_text(argument); }
+    if (auto source = files.read_optional_text(L"Launcher.toml")) { return source; }
+    const auto created = create_default_configuration(files, offer_creation);
+    if (created.empty()) { return std::nullopt; }
+    return files.read_text(created, FileFallback::exact_file);
+}
+
+FileText resolve_color_demo_source(const fs::path& bundled_demo_path, const FileLookup& files) {
+    if (files.portable()) { return files.read_text(bundled_demo_path, FileFallback::exact_file); }
+    if (files.user_directory().empty()) { throw ConfigError("No user directory is available for the color demo"); }
+    const auto destination = files.user_directory() / L"Demos" / L"demo_many_colors.toml";
+    if (auto source = files.read_optional_text(destination, FileFallback::exact_file)) {
+        (void)seed_file(files.user_directory() / L"Icons" / L"many-colors.svg",
+            [] { return starter_resource("DEMO_ICON"); }, files, false);
+        return std::move(*source);
     }
-    if (!files.portable() && !offer_creation(directory / L"Launcher.toml")) { return {}; }
-    return ensure_user_configuration(directory, files.executable().parent_path() / L"Launcher.default.toml", files);
+    const auto created = resolve_color_demo_configuration(bundled_demo_path, files);
+    return files.read_text(created, FileFallback::exact_file);
 }
 
 std::filesystem::path resolve_color_demo_configuration(const fs::path& bundled_demo_path, const FileLookup& files) {

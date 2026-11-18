@@ -44,6 +44,11 @@ application target alone, use `cmake --build --preset release --target Launcher`
 For focused testing, give CTest a pattern, for example
 `ctest --preset release -R '^Launcher\.HtmlGuides$'`.
 
+Run native tests from a normal Windows desktop session: their isolated fixtures
+use temporary registry entries and test windows. Install-layout validation runs
+in Release, RelWithDebInfo, and MinSizeRel because deployment requires an
+optimized executable.
+
 The `build.cmd` wrapper finds Visual Studio, initializes the x64 environment,
 closes Launcher copies running from its build folders, then configures,
 builds, and runs the selected configuration's full test suite. It defaults

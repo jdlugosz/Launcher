@@ -12,13 +12,22 @@ import std;
 
 #include <algorithm>
 #include <climits>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
+
+#ifdef __INTELLISENSE__
+#include <jmd/files.hpp>
+#else
+import jmd.files;
+#endif
 
 namespace launcher {
 namespace {
@@ -87,11 +96,11 @@ void copy_pixels(IWICBitmapSource* image, ItemPresentation& result)
             bytes > 64ULL * 1024 * 1024 || !IsEqualGUID(format, GUID_WICPixelFormat32bppPBGRA))) {
         copied = E_UNEXPECTED;
     }
-    if (FAILED(copied)) { throw std::system_error(static_cast<int>(copied), std::system_category(), "Read presentation image"); }
+    if (FAILED(copied)) { throw jmd::hresult_error(copied, "Read presentation image"); }
     const UINT stride = width * 4;
     std::vector<std::uint8_t> pixels(static_cast<std::size_t>(bytes));
     copied = image->CopyPixels(nullptr, stride, static_cast<UINT>(pixels.size()), pixels.data());
-    if (FAILED(copied)) { throw std::system_error(static_cast<int>(copied), std::system_category(), "Copy presentation pixels"); }
+    if (FAILED(copied)) { throw jmd::hresult_error(copied, "Copy presentation pixels"); }
     result.width = width;
     result.height = height;
     result.stride = stride;

@@ -3,15 +3,31 @@
 #include <bcrypt.h>
 #include <sddl.h>
 
+#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#include "launcher/std_header_macros.hh"
+import std;
+#include "launcher/seenthemall.hh"
+#endif
+
 #include "default_drawer.hpp"
 
 #include <array>
 #include <cstddef>
 #include <cstring>
+#include <filesystem>
+#include <limits>
+#include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
+
+#ifdef __INTELLISENSE__
+#include <jmd/files.hpp>
+#else
+import jmd.files;
+#endif
 
 namespace launcher {
 namespace {
@@ -21,25 +37,20 @@ struct LocalDelete final {
 };
 using LocalMemory = std::unique_ptr<void, LocalDelete>;
 
-[[noreturn]] void throw_last_error(const char* operation)
-{
-    throw std::system_error(GetLastError(), std::system_category(), operation);
-}
-
 std::wstring user_sid()
 {
     HANDLE raw_token = nullptr;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw_token)) { throw_last_error("Read default drawer user"); }
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw_token)) { throw jmd::last_error("Read default drawer user"); }
     const std::unique_ptr<void, decltype(&CloseHandle)> token(raw_token, CloseHandle);
     DWORD bytes = 0;
     GetTokenInformation(token.get(), TokenUser, nullptr, 0, &bytes);
-    if (bytes < sizeof(TOKEN_USER)) { throw_last_error("Read default drawer user size"); }
+    if (bytes < sizeof(TOKEN_USER)) { throw jmd::last_error("Read default drawer user size"); }
     std::vector<std::byte> data(bytes);
-    if (!GetTokenInformation(token.get(), TokenUser, data.data(), bytes, &bytes)) { throw_last_error("Read default drawer SID"); }
+    if (!GetTokenInformation(token.get(), TokenUser, data.data(), bytes, &bytes)) { throw jmd::last_error("Read default drawer SID"); }
     TOKEN_USER user{};
     std::memcpy(&user, data.data(), sizeof(user));
     PWSTR sid_text = nullptr;
-    if (!ConvertSidToStringSidW(user.User.Sid, &sid_text)) { throw_last_error("Format default drawer SID"); }
+    if (!ConvertSidToStringSidW(user.User.Sid, &sid_text)) { throw jmd::last_error("Format default drawer SID"); }
     const LocalMemory sid(sid_text);
     return sid_text;
 }
@@ -52,11 +63,11 @@ std::wstring object_prefix(const std::filesystem::path& installation, const std:
     const int length = static_cast<int>(path.size());
     const int needed = LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, path.data(), length,
         nullptr, 0, nullptr, nullptr, 0);
-    if (!needed) { throw_last_error("Normalize default drawer installation directory"); }
+    if (!needed) { throw jmd::last_error("Normalize default drawer installation directory"); }
     std::wstring normalized(static_cast<std::size_t>(needed), L'\0');
     if (!LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, path.data(), length,
             normalized.data(), needed, nullptr, nullptr, 0)) {
-        throw_last_error("Normalize default drawer installation directory");
+        throw jmd::last_error("Normalize default drawer installation directory");
     }
     std::array<unsigned char, 32> hash{};
     if (BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, reinterpret_cast<PUCHAR>(normalized.data()),
@@ -78,7 +89,7 @@ bool acquire(HANDLE mutex, DWORD timeout)
     case WAIT_OBJECT_0:
     case WAIT_ABANDONED: return true;
     case WAIT_TIMEOUT: return false;
-    default: throw_last_error("Wait for the default Launcher drawer");
+    default: throw jmd::last_error("Wait for the default Launcher drawer");
     }
 }
 
@@ -93,16 +104,16 @@ DefaultDrawer::DefaultDrawer(const std::filesystem::path& installation)
     const std::wstring permissions = L"D:P(A;;GA;;;" + sid + L")";
     PSECURITY_DESCRIPTOR raw_security = nullptr;
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(permissions.c_str(), SDDL_REVISION_1, &raw_security, nullptr)) {
-        throw_last_error("Create default drawer security descriptor");
+        throw jmd::last_error("Create default drawer security descriptor");
     }
     const LocalMemory security(raw_security);
     SECURITY_ATTRIBUTES attributes{sizeof(attributes), security.get(), FALSE};
     owner_.reset(CreateMutexExW(&attributes, (prefix + L".Owner").c_str(), 0, SYNCHRONIZE | MUTEX_MODIFY_STATE));
-    if (!owner_) { throw_last_error("Open default drawer ownership"); }
+    if (!owner_) { throw jmd::last_error("Open default drawer ownership"); }
     transition_.reset(CreateMutexExW(&attributes, (prefix + L".Transition").c_str(), 0, SYNCHRONIZE | MUTEX_MODIFY_STATE));
-    if (!transition_) { throw_last_error("Open default drawer startup transition"); }
+    if (!transition_) { throw jmd::last_error("Open default drawer startup transition"); }
     reveal_.reset(CreateEventExW(&attributes, (prefix + L".Reveal").c_str(), 0, SYNCHRONIZE | EVENT_MODIFY_STATE));
-    if (!reveal_) { throw_last_error("Open default drawer activation event"); }
+    if (!reveal_) { throw jmd::last_error("Open default drawer activation event"); }
 }
 
 DefaultDrawer::~DefaultDrawer()
@@ -116,7 +127,7 @@ bool DefaultDrawer::start(bool forward_reveal)
     reserve_restart();
     owns_drawer_ = acquire(owner_.get(), 0);
     if (!owns_drawer_ && forward_reveal) {
-        if (!SetEvent(reveal_.get())) { throw_last_error("Reveal the existing Launcher drawer"); }
+        if (!SetEvent(reveal_.get())) { throw jmd::last_error("Reveal the existing Launcher drawer"); }
         // The previous owner may have quit between the check and the signal.
         // Keep the request and become its recipient if the owner is now gone.
         owns_drawer_ = acquire(owner_.get(), 0);

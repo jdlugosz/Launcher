@@ -45,6 +45,24 @@ Relative **launch targets** and **working directories** retain their existing
 meaning relative to the selected configuration. They are not searched as
 configuration assets.
 
+## Reading selected text
+
+Text readers open each candidate through `jmd::open_read_file` and retain the
+selected handle until the read completes. A successful access check is therefore
+the open used to read the file. The handle permits other readers and pathname
+replacement, while denying in-place writes during the read. Renaming or replacing
+the pathname does not switch that read to another file.
+
+The result is a `FileText` containing the bytes, diagnostic source, and filename.
+Startup passes this selected text into configuration parsing, so the parser does
+not reopen the configuration after discovery. The handle is closed once its
+contents have been read; parsing uses the retained bytes.
+
+Filename-only queries such as `find` and `require` verify access and return a
+path after closing their temporary handle. Native image and metadata consumers
+that subsequently open that path can see a later replacement. They still use
+the selected path and do not repeat the directory search.
+
 ## Duplicate directories
 
 Directory roots are deduplicated while **retaining the last confirmed
@@ -127,6 +145,11 @@ the selected configuration**, using its basename:
 Launcher never borrows a runtime file from another search root. Saved sizes,
 position, presets and active-version choices therefore follow the chosen
 configuration.
+
+Installed mode does not redirect runtime writes to AppData when an explicitly
+selected configuration is elsewhere. For example, explicitly selecting a
+configuration beside an installed executable also selects its sibling runtime
+destination; saving can fail if that directory is not writable.
 
 A missing sibling runtime file means there are no saved overrides yet. A file
 that exists but cannot be read or parsed is an error, not an empty set of

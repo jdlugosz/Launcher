@@ -48,6 +48,11 @@ std::string path_text(const fs::path& path) {
 
 fs::path full_path(const fs::path& path) {
     if (path.empty()) { return {}; }
+    // filesystem::absolute calls a NUL-terminated Windows API and can otherwise
+    // turn an invalid name into a different, valid pathname.
+    if (path.native().find(L'\0') != std::wstring::npos) {
+        throw ConfigError("File path must not contain NUL");
+    }
     std::error_code error;
     const auto full = fs::absolute(path, error);
     if (error) { throw ConfigError(std::format("Cannot resolve '{}': {}", path_text(path), error.message())); }
@@ -76,36 +81,28 @@ InstallationScope scope_for_directory(const fs::path& directory) {
     return InstallationScope::portable;
 }
 
-class FileHandle final {
-public:
-    explicit FileHandle(const fs::path& path) : handle_(CreateFileW(path.c_str(), GENERIC_READ,
-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)) {
-        if (handle_ == INVALID_HANDLE_VALUE) { file_error("Cannot open file", path, GetLastError()); }
-    }
-    ~FileHandle() { CloseHandle(handle_); }
-    FileHandle(const FileHandle&) = delete;
-    FileHandle& operator=(const FileHandle&) = delete;
-    HANDLE get() const { return handle_; }
-private:
-    HANDLE handle_;
-};
+[[noreturn]] void config_file_error(const fs::filesystem_error& error, const fs::path& requested)
+{
+    const auto message = error.path1() == requested ?
+        std::format("Cannot access '{}': {} ({})", path_text(requested), error.code().message(), error.code().value()) :
+        std::format("Cannot access '{}' while looking for '{}': {} ({})",
+            path_text(error.path1()), path_text(requested), error.code().message(), error.code().value());
+    ConfigError diagnostic(message);
+    diagnostic.source_file = requested;
+    throw diagnostic;
+}
 
-bool readable_file(const fs::path& path) try {
-    return jmd::readable_file(path);
-} catch (const jmd::FileProbeError& error) {
-    const auto& failed = error.path1();
-    const auto code = static_cast<DWORD>(error.code().value());
-    switch (error.failure()) {
-    case jmd::FileProbeFailure::inspect_file: file_error("Cannot inspect file", failed, code);
-    case jmd::FileProbeFailure::open_file: file_error("Cannot open file", failed, code);
-    case jmd::FileProbeFailure::inspect_parent: file_error("Cannot inspect directory", failed, code);
-    case jmd::FileProbeFailure::open_parent: file_error("Cannot access directory", failed, code);
-    case jmd::FileProbeFailure::file_is_directory:
-        throw ConfigError("Expected a regular file at '" + path_text(failed) + "', but found a directory");
-    case jmd::FileProbeFailure::parent_is_not_directory:
-        throw ConfigError("Expected a directory at '" + path_text(failed) + "' while looking for '" + path_text(path) + "'");
-    }
-    throw;
+jmd::OpenedFile open_candidate(fs::path path) try {
+    auto handle = jmd::open_read_file(path);
+    return {std::move(path), std::move(handle)};
+} catch (const fs::filesystem_error& error) {
+    config_file_error(error, path);
+}
+
+std::string read_open_file(const jmd::OpenedFile& file, std::size_t maximum_bytes = std::numeric_limits<std::size_t>::max()) try {
+    return jmd::read_text(file, maximum_bytes);
+} catch (const fs::filesystem_error& error) {
+    config_file_error(error, file.path);
 }
 
 void validate_name(const fs::path& name) {
@@ -114,6 +111,19 @@ void validate_name(const fs::path& name) {
         throw ConfigError("File path must be fully absolute or relative: '" + path_text(name) + "'");
     }
 }
+
+jmd::OpenedFile find_open_file(const FileLookup& files, const fs::path& name, FileFallback fallback)
+{
+    validate_name(name);
+    if (name.is_absolute() || fallback == FileFallback::exact_file) {
+        return open_candidate(full_path(name));
+    }
+    for (const auto& directory : files.directories()) {
+        if (auto file = open_candidate(directory / name)) { return file; }
+    }
+    return {};
+}
+
 } // namespace
 
 FileLookup::FileLookup(fs::path executable, fs::path user_directory, fs::path configuration_directory, bool explicitly_named)
@@ -134,15 +144,7 @@ FileLookup::FileLookup(fs::path executable, fs::path user_directory, fs::path co
 }
 
 std::optional<fs::path> FileLookup::find(const fs::path& name, FileFallback fallback) const {
-    validate_name(name);
-    if (name.is_absolute() || fallback == FileFallback::exact_file) {
-        const auto candidate = full_path(name);
-        return readable_file(candidate) ? std::optional(candidate) : std::nullopt;
-    }
-    for (const auto& directory : directories_) {
-        const auto candidate = directory / name;
-        if (readable_file(candidate)) { return candidate; }
-    }
+    if (auto file = find_open_file(*this, name, fallback)) { return std::move(file.path); }
     return std::nullopt;
 }
 
@@ -166,12 +168,10 @@ FileText FileLookup::read_text(const fs::path& name, FileFallback fallback) cons
 }
 
 std::optional<FileText> FileLookup::read_optional_text(const fs::path& name, FileFallback fallback) const {
-    if (const auto path = find(name, fallback)) {
-        try { return FileText{read_file(*path), path_text(*path), *path}; }
-        catch (ConfigError& error) {
-            error.source_file = *path;
-            throw;
-        }
+    if (auto file = find_open_file(*this, name, fallback)) {
+        auto text = read_open_file(file);
+        auto source = path_text(file.path);
+        return FileText{std::move(text), std::move(source), std::move(file.path)};
     }
     if (fallback == FileFallback::embedded_resource && !name.is_absolute()) {
         const auto filename = path_text(name);
@@ -212,25 +212,9 @@ void FileLookup::write_text(const fs::path& name, std::string_view text) const {
 }
 
 std::string FileLookup::read_file(const fs::path& filename, std::size_t maximum_bytes) {
-    const auto path = full_path(filename);
-    const FileHandle file(path);
-    LARGE_INTEGER size{};
-    if (!GetFileSizeEx(file.get(), &size)) { file_error("Cannot inspect file size", path, GetLastError()); }
-    std::string text;
-    if (size.QuadPart < 0 || static_cast<unsigned long long>(size.QuadPart) > std::min(maximum_bytes, text.max_size())) {
-        throw ConfigError("File is too large to read: '" + path_text(path) + "'");
-    }
-    text.reserve(static_cast<std::size_t>(size.QuadPart));
-    std::array<char, 64 * 1024> buffer;
-    for (;;) {
-        DWORD count = 0;
-        if (!ReadFile(file.get(), buffer.data(), static_cast<DWORD>(buffer.size()), &count, nullptr)) {
-            file_error("Cannot read file", path, GetLastError());
-        }
-        if (!count) { return text; }
-        if (count > maximum_bytes - text.size()) { throw ConfigError("File grew beyond the read limit: '" + path_text(path) + "'"); }
-        text.append(buffer.data(), count);
-    }
+    auto file = open_candidate(full_path(filename));
+    if (!file) { file_error("Cannot open file", file.path, ERROR_FILE_NOT_FOUND); }
+    return read_open_file(file, maximum_bytes);
 }
 
 } // namespace launcher

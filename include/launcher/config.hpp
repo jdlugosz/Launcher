@@ -15,6 +15,7 @@
 namespace launcher {
 
 class FileLookup;
+struct FileText;
 
 inline constexpr std::size_t max_grid_dimension = 128;
 inline constexpr float max_icon_size_dip = 256.0F;
@@ -155,6 +156,7 @@ struct ConfigurationFiles {
 };
 
 ConfigurationFiles load_configuration_files(const std::filesystem::path& path, const FileLookup& files);
+ConfigurationFiles load_configuration_files(FileText source, const FileLookup& files);
 
 ConfigurationFiles load_configuration_files(
     const std::filesystem::path& path,  // e.g. "Launcher.toml", could be an explicit path different from user_directory

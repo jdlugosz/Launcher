@@ -78,6 +78,12 @@ import std;
 #include <variant>
 #include <vector>
 
+#ifdef __INTELLISENSE__
+#include <jmd/files.hpp>
+#else
+import jmd.files;
+#endif
+
 namespace {
 
 using Microsoft::WRL::ComPtr;
@@ -281,22 +287,13 @@ std::string utf8(std::wstring_view text)
 
 std::filesystem::path executable_path()
 {
-    std::array<wchar_t, 32768> buffer{};
-    const DWORD length = GetModuleFileNameW(nullptr, buffer.data(),
-        static_cast<DWORD>(buffer.size()));
-    if (length == 0 || length == buffer.size()) {
-        throw std::runtime_error("Cannot determine the launcher executable path.");
-    }
-    return std::filesystem::path(std::wstring(buffer.data(), length));
+    return jmd::module_filename();
 }
 
 launcher::NativeLaunchAction filesystem_log_action(const std::filesystem::path& journal)
 {
-    std::array<wchar_t, MAX_PATH> directory{};
-    const auto length = GetSystemDirectoryW(directory.data(), static_cast<UINT>(directory.size()));
-    if (length == 0 || length >= directory.size()) { throw std::runtime_error("Cannot find the Windows text editor."); }
     launcher::NativeLaunchAction action;
-    action.target = (std::filesystem::path(directory.data()) / L"notepad.exe").native();
+    action.target = (jmd::system_directory() / L"notepad.exe").native();
     action.arguments = L"\"" + journal.native() + L"\"";
     return action;
 }
@@ -307,7 +304,7 @@ std::filesystem::path write_adobe_cc_report(std::string_view text, std::filesyst
         const auto temporary = std::filesystem::temp_directory_path();
         std::array<wchar_t, MAX_PATH> name{};
         if (!GetTempFileNameW(temporary.c_str(), L"LAC", 0, name.data())) {
-            throw std::system_error(GetLastError(), std::system_category(), "Cannot create the AdobeCC report");
+            throw jmd::last_error("Cannot create the AdobeCC report");
         }
         destination = name.data();
     }
@@ -351,13 +348,7 @@ struct CoTaskMemoryCloser final {
 const std::filesystem::path& user_data_directory()
 {
     static const std::filesystem::path directory = [] {
-        PWSTR folder = nullptr;
-        const HRESULT result = SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_CREATE, nullptr, &folder);
-        const std::unique_ptr<wchar_t, CoTaskMemoryCloser> owned_folder(folder);
-        if (FAILED(result) || folder == nullptr) {
-            throw std::runtime_error("Cannot find the current user's AppData folder.");
-        }
-        return std::filesystem::path(folder) / L"D\u0142ugosz" / L"Launcher";
+        return jmd::known_folder(FOLDERID_LocalAppData, KF_FLAG_CREATE) / L"D\u0142ugosz" / L"Launcher";
     }();
     return directory;
 }
@@ -6388,11 +6379,8 @@ private:
         if (!folder && (error == ERROR_NO_ASSOCIATION ||
                 reinterpret_cast<INT_PTR>(operation.hInstApp) == SE_ERR_ASSOCINCOMPLETE)) {
             // Use Windows' text editor when TOML has no registered application.
-            std::array<wchar_t, 32768> directory{};
-            const UINT length = GetSystemDirectoryW(directory.data(),
-                static_cast<UINT>(directory.size()));
-            if (length > 0 && length < directory.size()) {
-                const auto editor = std::filesystem::path(directory.data()) / L"notepad.exe";
+            try {
+                const auto editor = jmd::system_directory() / L"notepad.exe";
                 const std::wstring arguments = L"\"" + config_path_.wstring() + L"\"";
                 operation.lpFile = editor.c_str();
                 operation.lpParameters = arguments.c_str();
@@ -6401,7 +6389,7 @@ private:
                     return;
                 }
                 error = GetLastError();
-            } else {
+            } catch (const std::system_error&) {
                 error = ERROR_PATH_NOT_FOUND;
             }
         }
@@ -7887,10 +7875,7 @@ std::filesystem::path write_color_error_report(const launcher::UnknownColorError
     output << '\n' << launcher::color_library_report(error.name, error.sources);
     files.write_text(report, output.view());
 
-    std::array<wchar_t, 32768> system{};
-    const auto length = GetSystemDirectoryW(system.data(), static_cast<UINT>(system.size()));
-    if (length == 0 || length >= system.size()) { throw std::runtime_error("Cannot locate Notepad."); }
-    const auto editor = std::filesystem::path(system.data()) / L"notepad.exe";
+    const auto editor = jmd::system_directory() / L"notepad.exe";
     const std::wstring arguments = L"\"" + report.wstring() + L"\"";
     ComApartment com;
     SHELLEXECUTEINFOW operation{};
@@ -8003,14 +7988,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         const auto user_directory = user_data_directory();
         loading_settings = true;
         const launcher::FileLookup initial_files(executable, user_directory, {}, !arguments.config.empty());
-        const auto config = arguments.color_demo ? launcher::resolve_color_demo_configuration(
-            executable.parent_path() / L"examples" / L"demo_many_colors.toml", initial_files) :
-            launcher::resolve_configuration_path(arguments.config, initial_files, [&](const auto& destination) {
+        auto configuration_source = arguments.color_demo ? std::optional{launcher::resolve_color_demo_source(
+            executable.parent_path() / L"examples" / L"demo_many_colors.toml", initial_files)} :
+            launcher::resolve_configuration_source(arguments.config, initial_files, [&](const auto& destination) {
                 if (suppress_dialog) { throw launcher::ConfigError("Cannot find Launcher.toml; supply --config or create '" + utf8(destination.wstring()) + "'"); }
                 const auto text = L"Launcher.toml was not found.\n\nIf you use a configuration with another name, exit and start Launcher with that filename.\n\nCreate a starter configuration here?\n\n" + destination.wstring();
                 return MessageBoxW(nullptr, text.c_str(), L"Launcher — Configuration needed", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES;
             });
-        if (config.empty()) { return background.result(0); }
+        if (!configuration_source) { return background.result(0); }
+        const auto config = configuration_source->file;
         file_context.emplace(executable, user_directory, config.parent_path(), !arguments.config.empty() || arguments.color_demo);
         const auto& lookup = *file_context;
         configuration_path = config;
@@ -8019,7 +8005,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         log.write("File lookup: mode=", lookup.portable() ? "portable" : "installed", "; configuration=", lookup.explicitly_named() ? "explicit" : "default", ".");
         log.write("Build: ", utf8(build.configuration), "; built=", utf8(build.built), "; git=", utf8(build.git_version), "; commit=",
             utf8(build.commit), "; source=", utf8(build.source_state), "; instrumentation=", utf8(build.instrumentation), ".");
-        auto files = launcher::load_configuration_files(config, lookup);
+        auto files = launcher::load_configuration_files(std::move(*configuration_source), lookup);
         loading_dock_settings = true;
 #if LAUNCHER_VERSION_TEST_HOOKS
         if (scenario) { files.configuration.logging.file = scenario->output_directory() / L"launcher.log"; }
@@ -8064,13 +8050,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         // Even a fullscreen-suppressed dock renders a first frame. Report
         // readiness from the main pump only, after all startup work returns.
         if (update_startup.ready && !PostThreadMessageW(GetCurrentThreadId(), kUpdateStartupReadyMessage, 0, 0)) {
-            throw std::system_error(GetLastError(), std::system_category(), "Cannot queue update startup readiness");
+            throw jmd::last_error("Cannot queue update startup readiness");
         }
         const std::array waits{background.executor().completion_event(), default_drawer ? default_drawer->reveal_event() : nullptr};
         const DWORD wait_count = default_drawer ? 2 : 1;
         for (;;) {
             const DWORD ready = MsgWaitForMultipleObjectsEx(wait_count, waits.data(), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-            if (ready == WAIT_FAILED) { throw std::system_error(GetLastError(), std::system_category(), "Windows message wait failed"); }
+            if (ready == WAIT_FAILED) { throw jmd::last_error("Windows message wait failed"); }
             if (ready == WAIT_OBJECT_0) { window.collect_background(); }
             if (default_drawer && ready == WAIT_OBJECT_0 + 1) { window.reveal_from_launch(); }
             // Bound each dispatch batch so busy input cannot starve completed

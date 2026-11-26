@@ -12,6 +12,7 @@ import std;
 #include "editors.hpp"
 #include "drop-zone.hpp"
 #include "configuration.hpp"
+#include "drop_version.h"
 
 #include <commctrl.h>
 #include <shellapi.h>
@@ -28,7 +29,8 @@ namespace {
 using Microsoft::WRL::ComPtr;
 constexpr wchar_t window_class[] = L"LauncherDropWindow";
 constexpr wchar_t window_title[] = L"Launcher Drop";
-constexpr int add_id = 201, copy_id = 202, clear_id = 203, notepad_id = 204, editors_id = 206, zone_id = 207;
+constexpr int add_id = 201, copy_id = 202, clear_id = 203, notepad_id = 204, editors_id = 206, zone_id = 207,
+    user_programs_id = 208, common_programs_id = 209, applications_id = 210, sources_frame_id = 211, help_id = 212;
 constexpr std::size_t text_limit = 16 * 1024 * 1024;
 
 std::wstring wide_error(const std::exception& error) {
@@ -99,11 +101,15 @@ public:
         if (editor_font_) { DeleteObject(editor_font_); }
         if (zone_font_) { DeleteObject(zone_font_); }
         if (launcher_icon_) { DestroyIcon(launcher_icon_); }
+        if (add_images_) { ImageList_Destroy(add_images_); }
+        if (copy_images_) { ImageList_Destroy(copy_images_); }
+        if (help_icon_) { DestroyIcon(help_icon_); }
     }
 
     HWND create(HINSTANCE instance) {
         instance_ = instance;
         WNDCLASSEXW wc{sizeof(wc)};
+        wc.style = CS_HREDRAW | CS_VREDRAW;
         wc.lpfnWndProc = procedure;
         wc.hInstance = instance;
         wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(101));
@@ -113,7 +119,7 @@ public:
         wc.lpszClassName = window_class;
         if (!RegisterClassExW(&wc)) { throw std::runtime_error("Cannot register the helper window."); }
         const UINT dpi = GetDpiForSystem();
-        RECT bounds{0, 0, MulDiv(780, dpi, 96), MulDiv(510, dpi, 96)};
+        RECT bounds{0, 0, MulDiv(780, dpi, 96), MulDiv(610, dpi, 96)};
         AdjustWindowRectExForDpi(&bounds, WS_OVERLAPPEDWINDOW, FALSE, WS_EX_CONTROLPARENT, dpi);
         const HWND created = CreateWindowExW(WS_EX_CONTROLPARENT, window_class, window_title, WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT, CW_USEDEFAULT, bounds.right - bounds.left, bounds.bottom - bounds.top, nullptr, nullptr, instance, this);
@@ -137,7 +143,7 @@ public:
             ComPtr<IShellItem> item;
             try {
                 check(items->GetItemAt(index, &item), "Cannot read this Shell item.");
-                entries += launcher::drop::format_entry(launcher::drop::shell_target(item.Get()));
+                entries += launcher::drop::shell_entry(item.Get());
                 ++added;
             } catch (const std::exception& error) {
                 ++skipped;
@@ -156,7 +162,7 @@ public:
     void append_path(const wchar_t* path) {
         ComPtr<IShellItem> item;
         check(SHCreateItemFromParsingName(path, nullptr, IID_PPV_ARGS(&item)), "Cannot find the item passed to Launcher Drop.");
-        append(launcher::drop::format_entry(launcher::drop::shell_target(item.Get())));
+        append(launcher::drop::shell_entry(item.Get()));
     }
 
 private:
@@ -178,6 +184,28 @@ private:
         clear_ = control(L"BUTTON", L"C&lear", WS_TABSTOP, clear_id);
         notepad_ = control(L"BUTTON", L"Open Launcher.toml in &Notepad", WS_TABSTOP, notepad_id);
         editors_ = control(L"BUTTON", L"Other &editors", WS_TABSTOP | BS_SPLITBUTTON, editors_id);
+        help_ = control(L"BUTTON", L"Help / About Launcher Drop", WS_TABSTOP | BS_ICON, help_id);
+        tooltip_ = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
+            CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, window_, nullptr, instance_, nullptr);
+        if (!tooltip_) { throw std::runtime_error("Cannot create the Help tooltip."); }
+        tooltip_text_ = L"Launcher Drop " LAUNCHER_DROP_VERSION L"\nHelp / About (F1)";
+        TOOLINFOW tool{sizeof(tool)};
+        tool.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+        tool.hwnd = window_;
+        tool.uId = reinterpret_cast<UINT_PTR>(help_);
+        tool.lpszText = tooltip_text_.data();
+        SendMessageW(tooltip_, TTM_SETMAXTIPWIDTH, 0, 400);
+        SendMessageW(tooltip_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
+        sources_frame_ = control(L"STATIC", L"", SS_OWNERDRAW | WS_CLIPSIBLINGS, sources_frame_id);
+        sources_label_ = control(L"STATIC", L"Start Menu combines these three sources", SS_LEFT);
+        applications_ = control(L"BUTTON", L"All a&pplications", WS_TABSTOP, applications_id);
+        user_programs_ = control(L"BUTTON", L"&Your shortcuts", WS_TABSTOP, user_programs_id);
+        common_programs_ = control(L"BUTTON", L"All &users' shortcuts", WS_TABSTOP, common_programs_id);
+        SetWindowPos(sources_frame_, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        toolbar_ = CreateWindowExW(0, TOOLBARCLASSNAMEW, nullptr, WS_CHILD, 0, 0, 0, 0, window_, nullptr, instance_, nullptr);
+        if (!toolbar_) { throw std::runtime_error("Cannot load standard button icons."); }
+        SendMessageW(toolbar_, TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0);
+        SendMessageW(toolbar_, TB_LOADIMAGES, IDB_STD_SMALL_COLOR, reinterpret_cast<LPARAM>(HINST_COMMCTRL));
         status_ = control(L"STATIC", L"Ready. Drop one or more items, then copy the entries into your configuration.", 0);
         update_fonts();
         layout();
@@ -207,7 +235,7 @@ private:
             if (launcher) { DestroyIcon(launcher); }
             throw std::runtime_error("Cannot create the helper fonts or Launcher icon.");
         }
-        for (const HWND child : {zone_, hint_, add_, copy_, clear_, notepad_, editors_, status_}) {
+        for (const HWND child : {zone_, hint_, add_, copy_, clear_, notepad_, editors_, help_, sources_label_, applications_, user_programs_, common_programs_, status_}) {
             SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(regular), TRUE);
         }
         SendMessageW(editor_, WM_SETFONT, reinterpret_cast<WPARAM>(mono), TRUE);
@@ -219,7 +247,71 @@ private:
         editor_font_ = mono;
         zone_font_ = title;
         launcher_icon_ = launcher;
+        button_image(add_, STD_FILEOPEN, add_images_);
+        button_image(copy_, STD_COPY, copy_images_);
+        SHSTOCKICONINFO stock{sizeof(stock)};
+        check(SHGetStockIconInfo(SIID_HELP, SHGSI_ICON | SHGSI_SMALLICON, &stock), "Cannot load the Windows Help icon.");
+        const auto help_icon = static_cast<HICON>(CopyImage(stock.hIcon, IMAGE_ICON, scaled(16), scaled(16), 0));
+        DestroyIcon(stock.hIcon);
+        if (!help_icon) { throw std::runtime_error("Cannot size the Windows Help icon."); }
+        SendMessageW(help_, BM_SETIMAGE, IMAGE_ICON, reinterpret_cast<LPARAM>(help_icon));
+        if (help_icon_) { DestroyIcon(help_icon_); }
+        help_icon_ = help_icon;
         InvalidateRect(zone_, nullptr, FALSE);
+    }
+
+    void button_image(HWND button, int index, HIMAGELIST& previous) {
+        const auto standard = reinterpret_cast<HIMAGELIST>(SendMessageW(toolbar_, TB_GETIMAGELIST, 0, 0));
+        const HICON icon = ImageList_GetIcon(standard, index, ILD_TRANSPARENT);
+        if (!icon) { throw std::runtime_error("Cannot load a standard button icon."); }
+        const auto images = ImageList_Create(scaled(16), scaled(16), ILC_COLOR32 | ILC_MASK, 1, 0);
+        const int added = images ? ImageList_AddIcon(images, icon) : -1;
+        DestroyIcon(icon);
+        if (added < 0) {
+            if (images) { ImageList_Destroy(images); }
+            throw std::runtime_error("Cannot prepare a button icon.");
+        }
+        BUTTON_IMAGELIST image{images, {scaled(8), 0, scaled(6), 0}, BUTTON_IMAGELIST_ALIGN_LEFT};
+        SendMessageW(button, BCM_SETIMAGELIST, 0, reinterpret_cast<LPARAM>(&image));
+        if (previous) { ImageList_Destroy(previous); }
+        previous = images;
+    }
+
+    LRESULT paint_action_button(const NMCUSTOMDRAW& draw, bool copy) {
+        HIGHCONTRASTW contrast{sizeof(contrast)};
+        SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0);
+        if (contrast.dwFlags & HCF_HIGHCONTRASTON) { return CDRF_DODEFAULT; }
+        if (draw.dwDrawStage != CDDS_PREPAINT) { return CDRF_DODEFAULT; }
+        const int saved = SaveDC(draw.hdc);
+        const bool pressed = (draw.uItemState & CDIS_SELECTED) != 0;
+        const bool hot = (draw.uItemState & CDIS_HOT) != 0;
+        const COLORREF color = copy ? RGB(50, 125, 90) : RGB(170, 105, 65);
+        const auto fill = CreateSolidBrush(launcher::drop::accent_tint(color, pressed ? 65 : hot ? 40 : 24));
+        const auto edge = CreatePen(PS_SOLID, 1, launcher::drop::accent_tint(color, hot ? 160 : 95));
+        SelectObject(draw.hdc, fill);
+        SelectObject(draw.hdc, edge);
+        RoundRect(draw.hdc, draw.rc.left, draw.rc.top, draw.rc.right, draw.rc.bottom, scaled(5), scaled(5));
+        RECT text = draw.rc;
+        if (pressed) { OffsetRect(&text, scaled(1), scaled(1)); }
+        if (copy) {
+            ImageList_Draw(copy_images_, 0, draw.hdc, text.left + scaled(8), (text.top + text.bottom - scaled(16)) / 2, ILD_TRANSPARENT);
+            text.left += scaled(28);
+        }
+        SetBkMode(draw.hdc, TRANSPARENT);
+        SetTextColor(draw.hdc, GetSysColor((draw.uItemState & CDIS_DISABLED) ? COLOR_GRAYTEXT : COLOR_BTNTEXT));
+        SelectObject(draw.hdc, font_);
+        UINT format = DT_CENTER | DT_VCENTER | DT_SINGLELINE;
+        if (SendMessageW(draw.hdr.hwndFrom, WM_QUERYUISTATE, 0, 0) & UISF_HIDEACCEL) { format |= DT_HIDEPREFIX; }
+        DrawTextW(draw.hdc, copy ? L"&Copy All" : L"C&lear", -1, &text, format);
+        if ((draw.uItemState & CDIS_FOCUS) && !(SendMessageW(draw.hdr.hwndFrom, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS)) {
+            RECT focus = draw.rc;
+            InflateRect(&focus, -scaled(4), -scaled(4));
+            DrawFocusRect(draw.hdc, &focus);
+        }
+        if (saved) { RestoreDC(draw.hdc, saved); }
+        DeleteObject(fill);
+        DeleteObject(edge);
+        return CDRF_SKIPDEFAULT;
     }
 
     void layout() {
@@ -229,17 +321,29 @@ private:
         const int width = bounds.right - 2 * margin;
         const int bottom = bounds.bottom - margin - scaled(32);
         MoveWindow(zone_, margin, margin, width, scaled(128), TRUE);
-        MoveWindow(hint_, margin, scaled(152), width, scaled(26), TRUE);
+        MoveWindow(sources_frame_, margin, scaled(152), width, scaled(84), TRUE);
+        MoveWindow(sources_label_, margin + scaled(12), scaled(163), width - scaled(24), scaled(20), TRUE);
+        const int source_width = (width - scaled(24) - 2 * gap) / 3;
+        int source_x = margin + scaled(12);
+        for (const HWND button : {applications_, user_programs_, common_programs_}) {
+            MoveWindow(button, source_x, scaled(192), source_width, button_height, TRUE);
+            source_x += source_width + gap;
+        }
+        MoveWindow(hint_, margin, scaled(248), width, scaled(26), TRUE);
         const int buttons_y = bottom - 2 * gap - 2 * button_height;
-        MoveWindow(editor_, margin, scaled(186), width, std::max(scaled(70), buttons_y - gap - scaled(186)), TRUE);
+        MoveWindow(editor_, margin, scaled(282), width, std::max(scaled(70), buttons_y - gap - scaled(282)), TRUE);
         int x = margin;
-        for (const auto [child, button_width] : {std::pair{add_, 104}, {copy_, 92}, {clear_, 76}}) {
+        for (const auto [child, button_width] : {std::pair{add_, 128}, {copy_, 116}, {clear_, 76}}) {
             MoveWindow(child, x, buttons_y, scaled(button_width), button_height, TRUE);
             x += scaled(button_width) + gap;
         }
         MoveWindow(notepad_, bounds.right - margin - scaled(246), buttons_y, scaled(246), button_height, TRUE);
         MoveWindow(editors_, bounds.right - margin - scaled(246), buttons_y + button_height + gap, scaled(246), button_height, TRUE);
+        MoveWindow(help_, margin, buttons_y + button_height + gap, scaled(32), button_height, TRUE);
         MoveWindow(status_, margin, bottom, width, scaled(32), TRUE);
+        // Static controls preserve old pixels on resize, including the old
+        // rounded edge. Repaint their full surfaces after every layout pass.
+        RedrawWindow(window_, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
     }
 
     void append(const std::wstring& entries) {
@@ -316,6 +420,76 @@ private:
         status(L"Opened in " + editor.name + L": " + configuration_);
     }
 
+    void open_documentation(HWND owner) {
+        std::wstring executable(32768, L'\0');
+        const DWORD length = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
+        if (!length || length >= executable.size()) { throw std::runtime_error("Cannot locate the documentation."); }
+        executable.resize(length);
+        const auto guide = std::filesystem::path(executable).parent_path() / L"docs" / L"LauncherDrop.html";
+        if (!std::filesystem::is_regular_file(guide)) {
+            MessageBoxW(owner, (L"The bundled guide is missing:\n\n" + guide.wstring()).c_str(), window_title, MB_OK | MB_ICONINFORMATION);
+            return;
+        }
+        SHELLEXECUTEINFOW execute{sizeof(execute)};
+        execute.fMask = SEE_MASK_FLAG_NO_UI;
+        execute.hwnd = owner;
+        execute.lpVerb = L"open";
+        execute.lpFile = guide.c_str();
+        execute.nShow = SW_SHOWNORMAL;
+        if (!ShellExecuteExW(&execute)) { throw std::runtime_error("Windows could not open the HTML guide."); }
+    }
+
+    static HRESULT CALLBACK about_callback(HWND dialog, UINT notification, WPARAM, LPARAM, LONG_PTR context) noexcept {
+        if (notification == TDN_HYPERLINK_CLICKED) {
+            try { reinterpret_cast<Window*>(context)->open_documentation(dialog); }
+            catch (const std::exception& error) { MessageBoxW(dialog, wide_error(error).c_str(), window_title, MB_OK | MB_ICONERROR); }
+            catch (...) { MessageBoxW(dialog, L"Cannot open the documentation.", window_title, MB_OK | MB_ICONERROR); }
+        }
+        return S_OK;
+    }
+
+    void show_about() {
+        const std::wstring content = std::wstring(L"Version " LAUNCHER_DROP_VERSION L"\n") + LAUNCHER_DROP_COPYRIGHT +
+            L"\n\nCreates Launcher entries for programs, documents, folders, and shortcuts.\n\n"
+            L"Drop items here, then Copy All and paste the entries into a tab's items list in your Launcher configuration. Save the file to keep your changes.";
+        TASKDIALOGCONFIG dialog{sizeof(dialog)};
+        dialog.hwndParent = window_;
+        dialog.dwFlags = TDF_ENABLE_HYPERLINKS | TDF_USE_HICON_MAIN | TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
+        dialog.dwCommonButtons = TDCBF_CLOSE_BUTTON;
+        dialog.pszWindowTitle = L"About Launcher Drop";
+        dialog.pszMainInstruction = L"Launcher Drop";
+        dialog.hMainIcon = LoadIconW(instance_, MAKEINTRESOURCEW(101));
+        dialog.pszContent = content.c_str();
+        dialog.pszFooter = L"<a href=\"documentation\">Read the Launcher Drop guide</a> (offline HTML)";
+        dialog.pfCallback = about_callback;
+        dialog.lpCallbackData = reinterpret_cast<LONG_PTR>(this);
+        check(TaskDialogIndirect(&dialog, nullptr, nullptr, nullptr), "Cannot open About Launcher Drop.");
+    }
+
+    void open_programs(REFKNOWNFOLDERID folder) {
+        PWSTR path = nullptr;
+        const bool applications = IsEqualGUID(folder, FOLDERID_AppsFolder);
+        if (!applications) {
+            check(SHGetKnownFolderPath(folder, KF_FLAG_DEFAULT, nullptr, &path), "Cannot find this Start menu folder.");
+        }
+        launcher::drop::TaskString owned(path);
+        std::wstring windows(32768, L'\0');
+        const UINT length = GetWindowsDirectoryW(windows.data(), static_cast<UINT>(windows.size()));
+        if (!length || length >= windows.size()) { throw std::runtime_error("Cannot find Windows Explorer."); }
+        windows.resize(length);
+        const auto explorer = windows + L"\\explorer.exe";
+        const auto arguments = L"\"" + std::wstring(applications ? L"shell:AppsFolder" : path) + L"\"";
+        SHELLEXECUTEINFOW execute{sizeof(execute)};
+        execute.fMask = SEE_MASK_FLAG_NO_UI;
+        execute.hwnd = window_;
+        execute.lpFile = explorer.c_str();
+        execute.lpParameters = arguments.c_str();
+        execute.nShow = SW_SHOWNORMAL;
+        if (!ShellExecuteExW(&execute)) { throw std::runtime_error("Windows could not open this Start menu folder in Explorer."); }
+        status(applications ? L"Drag applications into the drop zone. No desktop shortcut is needed."
+                            : L"Drag shortcuts from this Start menu folder into the drop zone.");
+    }
+
     void open_notepad() {
         std::wstring system(MAX_PATH, L'\0');
         const UINT length = GetSystemDirectoryW(system.data(), static_cast<UINT>(system.size()));
@@ -352,6 +526,10 @@ private:
             return 0;
         case WM_DRAWITEM: {
             const auto& item = *reinterpret_cast<DRAWITEMSTRUCT*>(lparam);
+            if (item.CtlID == sources_frame_id) {
+                launcher::drop::paint_sources_frame(item.hDC, item.rcItem, GetDpiForWindow(window_));
+                return TRUE;
+            }
             if (item.CtlID == zone_id) {
                 launcher::drop::paint_drop_zone(item.hDC, item.rcItem, GetDpiForWindow(window_), launcher_icon_, zone_font_, font_, drag_active_);
                 return TRUE;
@@ -363,10 +541,11 @@ private:
         case WM_SYSCOLORCHANGE:
         case WM_THEMECHANGED:
             if (zone_) { InvalidateRect(zone_, nullptr, FALSE); }
+            if (sources_frame_) { InvalidateRect(sources_frame_, nullptr, TRUE); }
             break;
         case WM_GETMINMAXINFO: {
             auto& limits = *reinterpret_cast<MINMAXINFO*>(lparam);
-            limits.ptMinTrackSize = {scaled(660), scaled(440)};
+            limits.ptMinTrackSize = {scaled(660), scaled(540)};
             return 0;
         }
         case WM_DPICHANGED: {
@@ -379,6 +558,10 @@ private:
         case WM_COMMAND:
             if (HIWORD(wparam) == BN_CLICKED) {
                 switch (LOWORD(wparam)) {
+                case help_id: show_about(); return 0;
+                case applications_id: open_programs(FOLDERID_AppsFolder); return 0;
+                case user_programs_id: open_programs(FOLDERID_Programs); return 0;
+                case common_programs_id: open_programs(FOLDERID_CommonPrograms); return 0;
                 case add_id: add_files(); return 0;
                 case copy_id: copy_all(); return 0;
                 case clear_id:
@@ -394,12 +577,18 @@ private:
             break;
         case WM_NOTIFY: {
             const auto& notification = *reinterpret_cast<NMHDR*>(lparam);
+            if (notification.code == NM_CUSTOMDRAW && (notification.idFrom == copy_id || notification.idFrom == clear_id)) {
+                return paint_action_button(*reinterpret_cast<NMCUSTOMDRAW*>(lparam), notification.idFrom == copy_id);
+            }
             if (notification.idFrom == editors_id && notification.code == BCN_DROPDOWN) { choose_editor(); return 0; }
             break;
         }
         case WM_SETFOCUS:
             if (editor_) { SetFocus(editor_); }
             return 0;
+        case WM_HELP:
+            show_about();
+            return TRUE;
         case WM_DESTROY:
             if (drop_registered_) { RevokeDragDrop(zone_); drop_registered_ = false; }
             PostQuitMessage(0);
@@ -441,11 +630,16 @@ private:
 
     HWND window_ = nullptr, zone_ = nullptr, hint_ = nullptr, editor_ = nullptr;
     HWND add_ = nullptr, copy_ = nullptr, clear_ = nullptr, notepad_ = nullptr, editors_ = nullptr, status_ = nullptr;
+    HWND user_programs_ = nullptr, common_programs_ = nullptr;
+    HWND sources_frame_ = nullptr, sources_label_ = nullptr, applications_ = nullptr, toolbar_ = nullptr;
+    HWND help_ = nullptr, tooltip_ = nullptr;
+    HIMAGELIST add_images_ = nullptr, copy_images_ = nullptr;
     HINSTANCE instance_ = nullptr;
     HFONT font_ = nullptr, editor_font_ = nullptr, zone_font_ = nullptr;
-    HICON launcher_icon_ = nullptr;
+    HICON launcher_icon_ = nullptr, help_icon_ = nullptr;
     bool drop_registered_ = false, drag_active_ = false;
     std::wstring configuration_;
+    std::wstring tooltip_text_;
 };
 
 HRESULT DropTarget::DragEnter(IDataObject* data, DWORD, POINTL, DWORD* effect) {
@@ -536,6 +730,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         MSG message{};
         BOOL result = 0;
         while ((result = GetMessageW(&message, nullptr, 0, 0)) > 0) {
+            if (message.message == WM_KEYDOWN && message.wParam == VK_F1) {
+                SendMessageW(window, WM_HELP, 0, 0);
+                continue;
+            }
             if (!IsDialogMessageW(window, &message)) { TranslateMessage(&message); DispatchMessageW(&message); }
         }
         if (result == -1) { throw std::runtime_error("The Windows message loop failed."); }

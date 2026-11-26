@@ -111,6 +111,16 @@ to test with a separate profile. The scripts request startup through the
 desktop Explorer so Launcher uses the interactive user's profile. For the
 installed and portable paths, see [Configuration and file locations](file-locations.md).
 
+The ordinary development build has revision zero. If the installed build has
+a numbered prerelease of the same source version, accepting that ordinary build
+would make the updater consider the older numbered package an upgrade. The
+acceptance script refuses that replacement. Instead, build a numbered prerelease
+with `LauncherPackagePrerelease`, then pass its printed package build directory's
+`Release` subdirectory to `accept-build.ps1 -SourceDirectory`. Prerelease and
+Beta packaging reserve increasing numbers before building; see the
+[release procedure](release-procedure.md#packaging-entry-points). Automatic
+updates can stay enabled.
+
 ## Diagnostics
 
 ### Build identity and logs

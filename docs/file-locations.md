@@ -190,8 +190,10 @@ prepare a missing working copy in installed mode.
 In portable mode it selects `examples\demo_many_colors.toml` beside the program.
 The selected demo keeps the usual exact-sibling runtime and log destinations;
 installed defaults remain embedded in the EXE. Program Files contains no runnable
-demo TOML or wrapper. Its icon is seeded in `Icons\many-colors.svg` beneath the
-profile; existing edited icons and demos are preserved. Old `Demos\ManyColors`
+demo TOML or wrapper. Setup and first-run profile creation copy missing files
+from the installed `examples\Icons` folder into the profile's `Icons` folder.
+The starter files include the demo SVG and an Explorer folder icon. Existing
+edited icons, folder customizations, and demos are preserved. Old `Demos\ManyColors`
 copies remain available after migration for custom links and recovery.
 
 Native image decoders, resource loaders and Windows metadata APIs can operate

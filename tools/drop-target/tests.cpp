@@ -201,6 +201,56 @@ TEST_CASE("Shell drop conversion preserves filesystem and virtual item identity"
     REQUIRE(launcher::drop::shell_target(dropped.Get()) == target);
 }
 
+TEST_CASE("Applications drops retain registered identities without shortcut files", "[drop-target][shell][applications]") {
+    OleSession ole;
+    ComPtr<IShellItem> folder;
+    REQUIRE(SUCCEEDED(SHCreateItemInKnownFolder(FOLDERID_AppsFolder, KF_FLAG_DEFAULT, nullptr, IID_PPV_ARGS(&folder))));
+    ComPtr<IEnumShellItems> enumerator;
+    REQUIRE(SUCCEEDED(folder->BindToHandler(nullptr, BHID_EnumItems, IID_PPV_ARGS(&enumerator))));
+    unsigned checked = 0;
+    ComPtr<IShellItem> item;
+    while (enumerator->Next(1, &item, nullptr) == S_OK) {
+        PWSTR caption = nullptr;
+        item->GetDisplayName(SIGDN_NORMALDISPLAY, &caption);
+        launcher::drop::TaskString owned_caption(caption);
+        INFO("Application: " << (caption ? utf8(caption) : "unknown"));
+        const auto target = launcher::drop::shell_target(item.Get());
+        REQUIRE_FALSE(target.empty());
+        const auto entry = launcher::drop::shell_entry(item.Get());
+        const auto config = launcher::parse_configuration("[[tabs]]\nname='Dropped'\nitems=[\n" + utf8(entry) + "]\n");
+        REQUIRE(config.tabs.front().items.front().launch->target == utf8(target));
+        if (target.starts_with(L"shell:AppsFolder\\") && caption && *caption) {
+            REQUIRE(config.tabs.front().items.front().label == utf8(caption));
+        }
+        ComPtr<IShellItem> recovered;
+        REQUIRE(SUCCEEDED(SHCreateItemFromParsingName(target.c_str(), nullptr, IID_PPV_ARGS(&recovered))));
+        int order = 1;
+        REQUIRE(SUCCEEDED(item->Compare(recovered.Get(), SICHINT_CANONICAL, &order)));
+        REQUIRE(order == 0);
+
+        // Exercise the Shell ID-list transfer used by Start/Explorer drops.
+        PIDLIST_ABSOLUTE pidl = nullptr;
+        REQUIRE(SUCCEEDED(SHGetIDListFromObject(item.Get(), &pidl)));
+        struct PidlOwner {
+            PIDLIST_ABSOLUTE value;
+            ~PidlOwner() { CoTaskMemFree(value); }
+        } owned_pidl{pidl};
+        ComPtr<IShellFolder> parent;
+        PCUITEMID_CHILD child = nullptr;
+        REQUIRE(SUCCEEDED(SHBindToParent(pidl, IID_PPV_ARGS(&parent), &child)));
+        ComPtr<IDataObject> data;
+        REQUIRE(SUCCEEDED(parent->GetUIObjectOf(nullptr, 1, &child, IID_IDataObject, nullptr, reinterpret_cast<void**>(data.GetAddressOf()))));
+        ComPtr<IShellItemArray> dropped;
+        REQUIRE(SUCCEEDED(SHCreateShellItemArrayFromDataObject(data.Get(), IID_PPV_ARGS(&dropped))));
+        ComPtr<IShellItem> dropped_item;
+        REQUIRE(SUCCEEDED(dropped->GetItemAt(0, &dropped_item)));
+        REQUIRE(launcher::drop::shell_target(dropped_item.Get()) == target);
+        ++checked;
+        item.Reset();
+    }
+    INFO("Applications checked: " << checked);
+    REQUIRE(checked > 0);
+}
 TEST_CASE("Dropped shortcuts retain their own path and launch settings", "[drop-target][shell]") {
     OleSession ole;
     const auto directory = std::filesystem::temp_directory_path() / (L"LauncherDrop-" + std::to_wstring(GetCurrentProcessId()));

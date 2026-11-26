@@ -31,6 +31,8 @@ namespace launcher {
 namespace {
 
 using Microsoft::WRL::ComPtr;
+constexpr auto kMenuIconCount = static_cast<std::size_t>(MenuIcon::restart) + 1;
+constexpr IconResourceId kConfigurationFileIcon{154}; // SHELL32 document with gears.
 
 void check(HRESULT result, const char* operation)
 {
@@ -52,7 +54,7 @@ std::filesystem::path notepad_path()
 struct MenuIcons::State {
     ComPtr<IWICImagingFactory> factory;
     IconImages images;
-    std::map<UINT, std::array<Bitmap, 5>> bitmaps;
+    std::map<UINT, std::array<Bitmap, kMenuIconCount>> bitmaps;
 
     explicit State(IWICImagingFactory* imaging) : factory(imaging)
     {
@@ -75,10 +77,22 @@ struct MenuIcons::State {
         case MenuIcon::folder: images.load(StockIcon::folder, size, result); break;
         case MenuIcon::information: images.load(StockIcon::information, size, result); break;
         case MenuIcon::shield: images.load(StockIcon::shield, size, result); break;
+        case MenuIcon::configuration_file:
+            try {
+                images.load(IconGroup{jmd::system_directory() / L"shell32.dll", kConfigurationFileIcon}, size, result);
+            } catch (const ConfigError&) {}
+            catch (const std::system_error&) {}
+            if (!result) { images.load(StockIcon::document, size, result); }
+            break;
         case MenuIcon::quit:
             check(render_svg_data(factory.Get(),
                 R"(<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M3 3L13 13M13 3L3 13" fill="none" stroke="#d72626" stroke-width="2.5" stroke-linecap="round"/></svg>)",
                 size, result), "Render Quit menu icon");
+            break;
+        case MenuIcon::restart:
+            check(render_svg_data(factory.Get(),
+                R"(<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M13.5 4.5V8H10M13.5 8A5.5 5.5 0 1 0 11.9 11.9" fill="none" stroke="#1672c4" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>)",
+                size, result), "Render Restart / Reload menu icon");
             break;
         }
         return result;
@@ -120,7 +134,7 @@ void MenuIcons::initialize(IWICImagingFactory* factory)
 HBITMAP MenuIcons::get(MenuIcon icon, UINT dpi)
 {
     const auto index = static_cast<std::size_t>(icon);
-    check(state_ && index < 5 ? S_OK : E_INVALIDARG, "Menu icon request");
+    check(state_ && index < kMenuIconCount ? S_OK : E_INVALIDARG, "Menu icon request");
     dpi = dpi ? dpi : 96;
     int dimension = GetSystemMetricsForDpi(SM_CXSMICON, dpi);
     if (dimension <= 0) { dimension = MulDiv(16, static_cast<int>(dpi), 96); }

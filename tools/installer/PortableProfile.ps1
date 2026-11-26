@@ -458,10 +458,53 @@ function Initialize-LauncherInstalledDemo {
     return "Color demo: $summary"
 }
 
-function Initialize-LauncherInstalledDemoIcon {
-    param([Parameter(Mandatory)][string]$PackageDirectory, [Parameter(Mandatory)][string]$UserDataDirectory)
-    Initialize-LauncherInstalledConfiguration -TemplatePath (Join-Path $PackageDirectory 'resources\many-colors.svg') `
-        -UserDataDirectory (Join-Path $UserDataDirectory 'Icons') -FileName 'many-colors.svg'
+function Initialize-LauncherInstalledIcons {
+    param([string]$InstalledDirectory, [string]$PackageDirectory, [string]$UserDataDirectory)
+    Initialize-LauncherPortableProfileApi
+    $source = Join-Path $InstalledDirectory 'examples\Icons'
+    $destination = Join-Path $UserDataDirectory 'Icons'
+    if ([LauncherSetup.PortableProfileFiles]::Attributes($source) -eq -1) {
+        $legacyIcon = Join-Path $PackageDirectory 'resources\many-colors.svg'
+        return Initialize-LauncherInstalledConfiguration -TemplatePath $legacyIcon -UserDataDirectory $destination -FileName 'many-colors.svg'
+    }
+    $pins = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::OrdinalIgnoreCase)
+    $createdDirectories = [Collections.Generic.List[string]]::new()
+    $copy = {
+        param([string]$From, [string]$To)
+        [void](Lock-LauncherPortableProfileDirectory $From $pins $null)
+        [void](Lock-LauncherPortableProfileDirectory $To $pins $createdDirectories -Create)
+        foreach ($path in [IO.Directory]::GetFileSystemEntries($From)) {
+            $name = [IO.Path]::GetFileName($path)
+            $target = Join-Path $To $name
+            $attributes = [LauncherSetup.PortableProfileFiles]::Attributes($path)
+            if ($attributes -eq -1 -or ($attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "Bundled icon entries must be regular files or directories: $path"
+            }
+            if ($attributes -band [IO.FileAttributes]::Directory) {
+                & $copy $path $target
+                continue
+            }
+            $null = Initialize-LauncherInstalledConfiguration -TemplatePath $path -UserDataDirectory $To -FileName $name
+            if ($name -ieq 'desktop.ini') {
+                $bundledIni = [LauncherSetup.PortableProfileFiles]::OpenRead($path)
+                $installedIni = $null
+                try {
+                    $installedIni = [LauncherSetup.PortableProfileFiles]::OpenRead($target)
+                    $matches = $installedIni.Hash() -ceq $bundledIni.Hash()
+                } finally {
+                    if ($installedIni) { $installedIni.Dispose() }
+                    $bundledIni.Dispose()
+                }
+                if ($matches) {
+                    [IO.File]::SetAttributes($target, ([IO.File]::GetAttributes($target) -bor [IO.FileAttributes]'Hidden, System'))
+                    [IO.File]::SetAttributes($To, ([IO.File]::GetAttributes($To) -bor [IO.FileAttributes]::ReadOnly))
+                }
+            }
+        }
+    }
+    try { & $copy $source $destination }
+    finally { Close-LauncherPortableProfilePins @() $pins }
+    return "Starter icons available in: $destination"
 }
 
 function Get-LauncherInstalledStarterReplacements {

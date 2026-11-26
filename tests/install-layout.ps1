@@ -152,6 +152,19 @@ $release12 = NewRelease '1.2' 'Release12'
 $releaseHash = Hash (Join-Path $release10 'Launcher.exe')
 $buildHash = Hash (Join-Path $SourceDirectory 'Launcher.exe')
 Assert-LauncherNormalBuild (Join-Path $SourceDirectory 'Launcher.exe')
+$unnumberedSource = NewRelease '1.1.0.0' 'UnnumberedAcceptance'
+$numberedSource = NewRelease '1.1.0.41' 'NumberedAcceptance'
+$numberedCase = NewCase 'reject-unnumbered-over-numbered'
+$numberedActive = Join-Path $numberedCase.Install 'Launcher.exe'
+[IO.File]::Copy((Join-Path $numberedSource 'Launcher.exe'), $numberedActive)
+$numberedHash = Hash $numberedActive
+$rejected = $false
+try { $null = AcceptBuild $numberedCase $unnumberedSource }
+catch { $rejected = $_.Exception.Message -like 'Cannot accept an unnumbered build*' }
+Check $rejected 'Acceptance did not reject an unnumbered build over a numbered build of the same source version.'
+Check ((Hash $numberedActive) -eq $numberedHash) 'Rejected acceptance changed the active numbered executable.'
+Check (@(Get-ChildItem -LiteralPath $numberedCase.Install -Force).Count -eq 1) 'Rejected acceptance changed the installation directory.'
+Check (@(Get-ChildItem -LiteralPath $numberedCase.Data -Force).Count -eq 0) 'Rejected acceptance changed personal data.'
 foreach ($marker in @(@{ Name = 'SpecialBuild'; Flag = 0x20 }, @{ Name = 'PrivateBuild'; Flag = 0x08 })) {
     $specialSource = NewSpecialRelease $marker.Name $marker.Flag
     $specialVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $specialSource 'Launcher.exe'))
@@ -548,11 +561,15 @@ if (Test-Path -LiteralPath $extractorSource -PathType Leaf) {
     $guideNames = @('Launcher.md', 'LauncherDrop.md', 'Installer.md', 'SvgExtractor.md', 'advanced-icon-catalog.md') + $htmlGuideNames
     $maintenanceNames = @('Maintenance.ps1', 'Uninstall.cmd', 'Discovery.ps1', 'Processes.ps1', 'Lifecycle.ps1', 'Deployment.ps1', 'Registration.ps1', 'WindowTextQuery.cs')
     $bundledSupportNames = @('LauncherSvgExtractor.exe') + @($guideNames | ForEach-Object { 'docs\' + $_ }) + $maintenanceNames
+    $runnables = @('Launcher.exe', 'LauncherSvgExtractor.exe', 'Uninstall.cmd', 'Maintenance.ps1')
     foreach ($bundle in @($bundled, $bundledBeta)) {
         [IO.File]::Copy($extractorSource, (Join-Path $bundle 'LauncherSvgExtractor.exe'))
         [void][IO.Directory]::CreateDirectory((Join-Path $bundle 'docs'))
         foreach ($guide in $guideNames) { WriteText (Join-Path $bundle ('docs\' + $guide)) "$bundle $guide" }
         foreach ($name in $maintenanceNames) { WriteText (Join-Path $bundle $name) "$bundle unexecuted maintenance fixture $name" }
+        foreach ($name in $runnables) {
+            Set-Content -LiteralPath (Join-Path $bundle $name) -Stream Zone.Identifier -Encoding Ascii -Value '[ZoneTransfer]', 'ZoneId=3'
+        }
     }
     [IO.File]::AppendAllText((Join-Path $bundledBeta 'LauncherSvgExtractor.exe'), 'updated companion fixture')
     $companionCase = NewCase 'bundled-companion'
@@ -560,9 +577,19 @@ if (Test-Path -LiteralPath $extractorSource -PathType Leaf) {
     foreach ($name in $bundledSupportNames) {
         Check ((Hash (Join-Path $companionCase.Install $name)) -eq (Hash (Join-Path $bundled $name))) "Release installation omitted $name."
     }
+    foreach ($name in ($runnables + 'Launcher-R1.8.exe')) {
+        Check (!(Get-Item -LiteralPath (Join-Path $companionCase.Install $name) -Stream Zone.Identifier -ErrorAction SilentlyContinue)) "Release installation kept the download marker on $name."
+    }
+    $installedRelease = Join-Path $companionCase.Install 'Launcher-R1.8.exe'
+    Set-Content -LiteralPath $installedRelease -Stream Zone.Identifier -Encoding Ascii -Value '[ZoneTransfer]', 'ZoneId=3'
+    $null = InstallRelease $companionCase $bundled
+    Check (!(Get-Item -LiteralPath $installedRelease -Stream Zone.Identifier -ErrorAction SilentlyContinue)) 'Reinstalling an identical release kept the download marker.'
     $null = AcceptBuild $companionCase $bundledBeta
     foreach ($name in $bundledSupportNames) {
         Check ((Hash (Join-Path $companionCase.Install $name)) -eq (Hash (Join-Path $bundledBeta $name))) "Development acceptance did not refresh $name."
+    }
+    foreach ($name in ($runnables + 'Launcher-R1.9.exe')) {
+        Check (!(Get-Item -LiteralPath (Join-Path $companionCase.Install $name) -Stream Zone.Identifier -ErrorAction SilentlyContinue)) "Development acceptance kept the download marker on $name."
     }
     $companionHash = Hash (Join-Path $companionCase.Install 'LauncherSvgExtractor.exe')
     $failed = $false

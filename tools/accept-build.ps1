@@ -25,9 +25,22 @@ if ($ConfigurationPath -and $ConfigurationPath.Contains('"')) { throw 'Configura
 foreach ($name in @('Launcher.default.toml', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt', 'examples\basic_colors.toml', 'examples\extra_colors.toml', 'examples\colors-light.toml', 'examples\colors-dark.toml')) {
     if (!(Test-Path -LiteralPath (Join-Path $source $name) -PathType Leaf)) { throw "Missing bundled file: $name" }
 }
-$release = Get-LauncherInstalledRelease $install
 $active = Join-Path $install 'Launcher.exe'
 $legacy = Join-Path $install 'Launcher-WIP.exe'
+# An ordinary build has revision zero. Installing it over a numbered build of
+# the same source version makes that older package look like an upgrade to the
+# updater, even when the ordinary build contains newer changes.
+if (Test-Path -LiteralPath $active -PathType Leaf) {
+    $candidateVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($sourceExe)
+    $activeVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($active)
+    if ($candidateVersion.FilePrivatePart -eq 0 -and $activeVersion.FilePrivatePart -gt 0 -and
+        $candidateVersion.FileMajorPart -eq $activeVersion.FileMajorPart -and
+        $candidateVersion.FileMinorPart -eq $activeVersion.FileMinorPart -and
+        $candidateVersion.FileBuildPart -eq $activeVersion.FileBuildPart) {
+        throw 'Cannot accept an unnumbered build over a numbered build of the same version: the updater could reinstall the older package. Build a numbered prerelease and accept that build instead.'
+    }
+}
+$release = Get-LauncherInstalledRelease $install
 $transition = $release -and (Test-Path -LiteralPath $active -PathType Leaf) -and
     (Get-FileHash -LiteralPath $active -Algorithm SHA256).Hash -eq $release.Hash
 Stop-LauncherExecutables (@($active, $legacy, $sourceExe) + @($release | ForEach-Object { $_.Path }))

@@ -38,8 +38,9 @@ docs\Installer.html for transfer details and existing-profile protection.
 For a separate portable trial when AppData already holds another profile, copy
 Launcher.default.toml to Launcher.toml beside the versioned EXE before starting.
 Otherwise the AppData profile is used when no adjacent Launcher.toml exists.
-Edit Launcher.toml, then choose Restart. Keep relative icon files beneath Icon
-or Icons so setup can transfer them coherently on a fresh installation.
+Edit Launcher.toml, then choose Restart / Reload. Keep relative icon files
+beneath Icon or Icons so setup can transfer them coherently on a fresh
+installation.
 For repair, retained-version selection and removal, see docs\Installer.html.
 Installed copies appear as Długosz Launcher in Programs and Features / Installed
 apps. Choose Uninstall there, or use the included Uninstall.cmd with the exact

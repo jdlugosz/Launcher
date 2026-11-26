@@ -143,8 +143,8 @@ find it, it offers to create the configuration in AppData or exit.
 
 For an independent portable trial when AppData already has your normal profile,
 copy `Launcher.default.toml` to `Launcher.toml` in the extracted folder first.
-Edit that adjacent file and choose **Restart** to reload it. Runtime adjustments
-use its sibling `Launcher.runtime.toml`. Put relative artwork under `Icon` or
+Edit that adjacent file and choose **Restart / Reload** to reload it. Runtime
+adjustments use its sibling `Launcher.runtime.toml`. Put relative artwork under `Icon` or
 `Icons` if you want fresh setup to transfer it with the profile. The `examples`
 folder contains browsable palettes and is not searched automatically.
 
@@ -175,8 +175,10 @@ after `%STOP`.
 
 The original configuration is saved under the profile's `Backups` directory as
 `Launcher.before-setup-<date>-<unique-id>.toml`. These backups are inactive.
-The generated swatch icon is seeded in `Icons\many-colors.svg`, preserving an
-existing edited icon. Older `Demos\ManyColors` data is copied to the flat demo
+Setup copies missing files from the installed `examples\Icons` folder to the
+user's `Icons` folder. It includes the swatch SVG, folder icon and Windows
+folder customization. Existing user artwork and customization are preserved.
+Older `Demos\ManyColors` data is copied to the flat demo
 and runtime filenames; originals remain for custom configurations and recovery.
 
 ## Retained versions, repair and removal

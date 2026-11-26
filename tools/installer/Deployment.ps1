@@ -50,6 +50,7 @@ function Exit-LauncherInstallationLock($Mutex) {
 }
 
 function Test-LauncherManagedRelativePath([string]$Path) {
+    if ($Path -match '\Aexamples\\Icons\\(?:desktop\.ini|folder\.ico|many-colors\.svg)\z') { return $true }
     return $Path -match '\A(?:Launcher(?:-R\d+\.\d+(?:\.\d+){0,2})?\.exe|Launcher Setup\.exe|LauncherDrop\.exe|LauncherSvgExtractor\.exe|Launcher\.(?:installed\.)?default\.toml|LICENSE\.txt|THIRD-PARTY-NOTICES\.txt|README\.txt|Install\.(?:ps1|cmd)|Uninstall\.cmd|Maintenance\.ps1|Registration\.ps1|Discovery\.ps1|Deployment\.ps1|Processes\.ps1|Lifecycle\.ps1|Worker\.ps1|Presentation\.ps1|PortableProfile\.ps1|WindowTextQuery\.cs|ArchiveRecovery\.ps1|ArchiveRestoreJournal\.ps1|ArchiveSigner\.cer|docs\\(?:(?:Launcher|LauncherDrop|Installer|SvgExtractor|advanced-icon-catalog)\.(?:md|html)|(?:FileLocations|Configuration|LaunchTargets|Appearance)\.html)|examples\\(?:basic_colors|extra_colors|colors-light|colors-dark|demo_many_colors)\.toml|examples\\demo_many_colors\.cmd)\z'
 }
 
@@ -124,6 +125,9 @@ function Get-LauncherPayload {
         'examples\basic_colors.toml', 'examples\extra_colors.toml', 'examples\colors-light.toml',
         'examples\colors-dark.toml',
         'Maintenance.ps1', 'Uninstall.cmd', 'Discovery.ps1', 'Processes.ps1', 'Lifecycle.ps1', 'Deployment.ps1', 'Registration.ps1', 'WindowTextQuery.cs')
+    if (Get-LauncherSetupEntry (Join-Path $package 'examples\Icons')) {
+        $required += @('examples\Icons\desktop.ini', 'examples\Icons\folder.ico', 'examples\Icons\many-colors.svg')
+    }
     # Older archives used Launcher.html for the entire user guide.
     $referenceGuides = @('docs\Configuration.html', 'docs\LaunchTargets.html', 'docs\Appearance.html')
     foreach ($name in $referenceGuides) {
@@ -150,7 +154,8 @@ function Get-LauncherPayload {
         $files.Add([pscustomobject]@{
             RelativePath = $name; SourcePath = $path
             Sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash
-            PreserveExisting = $name.StartsWith('examples\', [StringComparison]::OrdinalIgnoreCase)
+            PreserveExisting = $name.StartsWith('examples\', [StringComparison]::OrdinalIgnoreCase) -and
+                !$name.StartsWith('examples\Icons\', [StringComparison]::OrdinalIgnoreCase)
         })
     }
     $reader = { param($Path) [Diagnostics.FileVersionInfo]::GetVersionInfo($Path) }
@@ -536,11 +541,12 @@ function Install-LauncherPayload {
             if ($destination -eq $releasePath -and $existing -and $originalHash -ne $file.Sha256) {
                 throw "A versioned executable already exists with different contents: $destination. Package a new revision before installing."
             }
-            $replaceMarkedRelease = $existing -and $destination -eq $releasePath -and
+            $isRunnable = [IO.Path]::GetExtension($file.RelativePath) -in @('.exe', '.cmd', '.ps1')
+            $reuseExisting = $existing -and ($file.PreserveExisting -or
+                ($ArchiveRestore -and $destination -ine $active -and $originalHash -ceq $file.Sha256))
+            $replaceMarkedFile = $reuseExisting -and $isRunnable -and
                 (Get-Item -LiteralPath $destination -Stream Zone.Identifier -ErrorAction SilentlyContinue)
-            $skip = $existing -and $file.PreserveExisting -and !$replaceMarkedRelease
-            if ($ArchiveRestore -and $existing -and $destination -ine $active -and $destination -ine $releasePath -and
-                $originalHash -ceq $file.Sha256) { $skip = $true }
+            $skip = $reuseExisting -and !$replaceMarkedFile
             if ($ArchiveRestore -and $existing -and !$skip -and $destination -ine $active -and $destination -ine $releasePath -and
                 $originalHash -cne $file.Sha256 -and (!$ArchiveRestore.Owned.ContainsKey($file.RelativePath) -or
                     $ArchiveRestore.Owned[$file.RelativePath] -cne $originalHash)) {
@@ -556,14 +562,14 @@ function Install-LauncherPayload {
                     $target = if ($versionEntry.Skip) { $releasePath } else { $versionEntry.Stage }
                     $aliasKind = New-LauncherSetupAlias -Path $stage -Target $target -HardLinkCreator $AliasHardLinkCreator
                 } else {
-                    $copySource = if ($replaceMarkedRelease) { $destination } else { $file.SourcePath }
+                    $copySource = if ($replaceMarkedFile) { $destination } else { $file.SourcePath }
                     [IO.File]::Copy($copySource, $stage, $false)
                 }
                 if ((Get-FileHash -LiteralPath $stage -Algorithm SHA256 -ErrorAction Stop).Hash -ne $file.Sha256) {
                     throw "Bundled file changed while staging: $($file.RelativePath)"
                 }
-                if ($destination -eq $releasePath) {
-                    # The active alias is staged from this verified copy on the next pass.
+                if ($isRunnable -and $destination -ne $active) {
+                    # The active alias inherits its versioned target's streams.
                     Unblock-File -LiteralPath $stage -ErrorAction Stop
                 }
             }

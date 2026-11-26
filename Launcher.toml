@@ -33,7 +33,7 @@ position = 0.5 # Position along the usable edge: 0=start, 0.5=center, 1=end.
 [grid]
 # Integer from 1 through 128 or "auto". Automatic dimensions also stop at 128.
 # All tabs share the largest required grid.
-columns = 6
+columns = 7
 rows = "auto"
 flow = "row-major" # Also "column-major".
 icon_size_dip = "desktop" # Sample desktop icons once at startup, or specify DIPs.
@@ -76,6 +76,7 @@ items = [
     { label = "File Explorer", target = "explorer.exe" },
     { label = "Character Map", target = "charmap.exe" },
     { label = "Windows Settings", target = "ms-settings:" },
+    { label = "All Control Panel Tasks (God Mode)", target = 'shell:::{ED7BA470-8E54-465E-825C-99712043E01C}' },
     { label = "Recycle Bin", icon = { stock = "recycle" }, target = "shell:RecycleBinFolder" },
 ]
 

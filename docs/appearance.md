@@ -80,7 +80,7 @@ Find readable copies of the bundled palettes in `examples` beside the executable
 Copy one to your profile's color-file search location as `colors-custom.toml`,
 edit it, and select `"custom"`. An edited copy of `basic_colors.toml` or
 `extra_colors.toml` in the same location loads automatically. Save edits and
-choose **Restart**. The log records the file or embedded resource loaded.
+choose **Restart / Reload**. The log records the file or embedded resource loaded.
 
 ### Define and override colors
 

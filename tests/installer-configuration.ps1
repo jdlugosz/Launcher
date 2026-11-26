@@ -93,10 +93,17 @@ foreach ($scenario in @('clean', 'portable', 'existing', 'upgrade', 'repeat', 's
     $demo = Join-Path $script:userDataDirectory 'Demos\demo_many_colors.toml'
     $demoRuntime = Join-Path $script:userDataDirectory 'Demos\demo_many_colors.runtime.toml'
     $icon = Join-Path $script:userDataDirectory 'Icons\many-colors.svg'
+    $installedIcons = Join-Path $install 'examples\Icons'
+    $profileIcons = Join-Path $script:userDataDirectory 'Icons'
     Text (Join-Path $script:packageDirectory 'Launcher.default.toml') 'download template must not seed the installed profile'
     Text (Join-Path $script:packageDirectory 'Launcher.installed.default.toml') 'download installed-template decoy must not seed the profile'
     Text (Join-Path $install 'examples\demo_many_colors.toml') 'installed demo decoy must not seed the working copy'
-    Text (Join-Path $script:packageDirectory 'resources\many-colors.svg') '<svg/>'
+    if ($scenario -ne 'failed-icon') {
+        Text (Join-Path $installedIcons 'many-colors.svg') '<svg/>'
+        Text (Join-Path $installedIcons 'desktop.ini') "[.ShellClassInfo]`nIconFile=folder.ico`nIconIndex=0`n"
+        Text (Join-Path $installedIcons 'folder.ico') 'sample-icon-bytes'
+        Text (Join-Path $installedIcons 'nested\example.svg') '<svg><!-- nested --></svg>'
+    }
     Text (Join-Path $install 'Launcher.default.toml') 'portable template must not seed the installed profile'
     Text $template $installedSource
     Text $demoTemplate "schema_version = 1`n# installed demo for $scenario`n[[tabs]]`nname='Many colors'`n"
@@ -104,6 +111,7 @@ foreach ($scenario in @('clean', 'portable', 'existing', 'upgrade', 'repeat', 's
     if ($scenario -eq 'existing') { Text $configuration 'existing user configuration' }
     if ($scenario -eq 'repeat') { Text $configuration 'existing repeated personal configuration' }
     if ($scenario -eq 'repeat') { Text $icon '<svg><!-- My edited demo icon --></svg>' }
+    if ($scenario -eq 'repeat') { Text (Join-Path $profileIcons 'desktop.ini') 'my own folder appearance' }
     if ($scenario -eq 'stock-links') { Text $configuration $legacyStockSource }
     if ($scenario -in @('upgrade', 'repeat')) {
         Text $demo '# Preserve my edited demo working copy.'
@@ -112,7 +120,6 @@ foreach ($scenario in @('clean', 'portable', 'existing', 'upgrade', 'repeat', 's
         $demoRuntimeHash = Hash $demoRuntime
     }
     if ($scenario -eq 'failed-demo') { [IO.File]::Delete($demoTemplate) }
-    if ($scenario -eq 'failed-icon') { [IO.File]::Delete((Join-Path $script:packageDirectory 'resources\many-colors.svg')) }
     if ($scenario -eq 'failed') { [IO.File]::Delete($template) }
     $script:installRequest = [pscustomobject]@{
         DestinationDirectory = $install; RestartInstances = @()
@@ -143,6 +150,18 @@ foreach ($scenario in @('clean', 'portable', 'existing', 'upgrade', 'repeat', 's
     Check (Test-Path -LiteralPath $configuration -PathType Leaf) 'Setup finished without creating the initiating user configuration.'
     Check (Test-Path -LiteralPath $demo -PathType Leaf) 'Setup enabled launch before installing the personal demo.'
     Check (Test-Path -LiteralPath $icon -PathType Leaf) 'Setup enabled launch before installing the demo icon.'
+    foreach ($name in @('folder.ico', 'nested\example.svg')) {
+        Check ((Hash (Join-Path $profileIcons $name)) -ceq (Hash (Join-Path $installedIcons $name))) "Setup did not seed the bundled icon file: $name"
+    }
+    $ini = Join-Path $profileIcons 'desktop.ini'
+    if ($scenario -eq 'repeat') {
+        Check ([IO.File]::ReadAllText($ini) -ceq 'my own folder appearance') 'Setup replaced the existing folder appearance.'
+    } else {
+        Check ((Hash $ini) -ceq (Hash (Join-Path $installedIcons 'desktop.ini'))) 'Setup changed the bundled folder customization bytes.'
+        $iniFlags = [IO.FileAttributes]'Hidden, System'
+        Check (([IO.File]::GetAttributes($ini) -band $iniFlags) -eq $iniFlags) 'Desktop.ini lacks the Windows folder customization attributes.'
+        Check (([IO.File]::GetAttributes($profileIcons) -band [IO.FileAttributes]::ReadOnly) -ne 0) 'Icons lacks the Windows folder customization attribute.'
+    }
     if ($scenario -eq 'repeat') { Check ([IO.File]::ReadAllText($icon).Contains('My edited demo icon')) 'Setup replaced an edited personal icon.' }
     if ($scenario -in @('upgrade', 'repeat')) {
         Check ((Hash $demo) -ceq $demoHash -and (Hash $demoRuntime) -ceq $demoRuntimeHash) 'An upgrade refreshed existing demo edits or saved runtime settings.'

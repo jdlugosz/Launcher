@@ -1,6 +1,7 @@
 #requires -Version 5.1
 [CmdletBinding()]
-param([string]$RequestPath, [string]$ResultPath, [switch]$DisableLauncherArchiveSupport)
+param([string]$RequestPath, [string]$ResultPath, [switch]$DisableLauncherArchiveSupport,
+    [string]$VerifiedLauncherExecutable)
 
 # The wizard stays in the initiating user's context. This worker only deploys
 # program files, scope-correct registration and the product recovery shortcut.
@@ -436,6 +437,12 @@ if ($MyInvocation.InvocationName -ne '.') {
         $request = [IO.File]::ReadAllText($RequestPath) | ConvertFrom-Json
         if ((ConvertTo-LauncherWorkerPath $request.PackageDirectory) -ine (ConvertTo-LauncherWorkerPath $PSScriptRoot)) {
             throw 'The installation request does not refer to this Setup package.'
+        }
+        if ($VerifiedLauncherExecutable) {
+            $launcher = Get-LauncherPackageExecutable -PackageDirectory $PSScriptRoot
+            if ([IO.Path]::GetFileName($launcher) -ine $VerifiedLauncherExecutable) {
+                throw 'The Launcher executable does not match the verified packing list.'
+            }
         }
         $request.PackageDirectory = $PSScriptRoot
         $result = Invoke-LauncherInstallWorker -Request $request -ResultPath $ResultPath -RecoveryShortcut {

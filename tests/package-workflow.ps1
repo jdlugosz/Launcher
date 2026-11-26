@@ -50,7 +50,9 @@ $callingBuild = Join-Path $fixture 'build\calling'
 [void][IO.Directory]::CreateDirectory($callingBuild)
 Set-Content -LiteralPath (Join-Path $fixture 'CMakeLists.txt') -Value 'project(Launcher VERSION 1.1.0 LANGUAGES NONE)'
 Set-Content -LiteralPath (Join-Path $fixture 'vcpkg.json') -Value '{"version-semver":"1.1.0"}'
-Set-Content -LiteralPath (Join-Path $callingBuild 'CMakeCache.txt') -Value @("CMAKE_HOME_DIRECTORY:INTERNAL=$fixture", 'LAUNCHER_VERSION_TEST_HOOKS:BOOL=OFF', 'LAUNCHER_BUILD_INSTRUMENTATION:STRING=', 'VCPKG_MANIFEST_FEATURES:STRING=extra')
+Set-Content -LiteralPath (Join-Path $callingBuild 'CMakeCache.txt') -Value @("CMAKE_HOME_DIRECTORY:INTERNAL=$fixture",
+    'LAUNCHER_VERSION_TEST_HOOKS:BOOL=OFF', 'LAUNCHER_BUILD_INSTRUMENTATION:STRING=', 'VCPKG_MANIFEST_FEATURES:STRING=extra',
+    'LAUNCHER_SETUP_VERSION:STRING=1.5.0.10', 'LAUNCHER_DROP_VERSION:STRING=1.3.0.4', 'LAUNCHER_EXTRACTOR_VERSION:STRING=1.2.0.5')
 Invoke-FixtureGit @('init', '--quiet')
 Invoke-FixtureGit @('config', 'user.name', 'Launcher package test')
 Invoke-FixtureGit @('config', 'user.email', 'test@example.invalid')
@@ -108,6 +110,12 @@ Remove-Item -LiteralPath (Join-Path $fixture 'fail-next')
 & $driver -Kind Prerelease -SourceDirectory $fixture -CallingBuildDirectory $callingBuild -CMake $mock
 $third = Get-Content -LiteralPath (Join-Path $durable 'prerelease-3.json') -Raw | ConvertFrom-Json
 Check ($third.Status -eq 'Complete' -and $third.Version -eq '1.1.0.3') 'The next package must skip the failed reservation.'
+Check ($first.SetupVersion -ceq '1.5.0.11' -and $failure.SetupVersion -ceq '1.5.0.12' -and $third.SetupVersion -ceq '1.5.0.13') 'Setup needs its own durable sequence, including failed attempts.'
+Check ($third.DropVersion -ceq $first.DropVersion -and $third.ExtractorVersion -ceq $first.ExtractorVersion) 'Unchanged companion versions must survive Launcher package increments.'
+$configured = Get-Content -LiteralPath (Join-Path $third.BuildDirectory 'configured.txt')
+foreach ($componentOption in @('-DLAUNCHER_SETUP_VERSION=1.5.0.13', '-DLAUNCHER_DROP_VERSION=1.3.0.4', '-DLAUNCHER_EXTRACTOR_VERSION=1.2.0.5')) {
+    Check ($configured -ccontains $componentOption) "The isolated build did not receive $componentOption."
+}
 Check ($firstHash -ceq (Get-FileHash -LiteralPath $first.Archive -Algorithm SHA256).Hash) 'A later package must not replace any prior archive.'
 Check ($third.BuildDirectory -ne $first.BuildDirectory -and $third.BuildDirectory -ne $callingBuild) 'Each package needs its own compilation tree.'
 
@@ -141,6 +149,16 @@ $rejected = $false
 try { & $driver -Kind Release -SourceDirectory $fixture -CallingBuildDirectory $callingBuild -CMake $CMake } catch { $rejected = $_.Exception.Message -like '*Package command failed*' }
 Check $rejected 'The final package target must enforce the existing release gate.'
 Check (@(Get-ChildItem -LiteralPath $durable -Filter 'release-*.json').Count -eq 0) 'A rejected release must not reserve or build a final package.'
+
+Add-Content -LiteralPath (Join-Path $callingBuild 'CMakeCache.txt') -Value @(
+    'LAUNCHER_SIGN_PACKING_LIST_SCRIPT:FILEPATH=fixture-signer.ps1',
+    'LAUNCHER_PACKING_LIST_SIGNING_CERTIFICATE:FILEPATH=fixture.cer')
+& $driver -Kind Prerelease -SourceDirectory $fixture -CallingBuildDirectory $callingBuild -CMake $mock
+$signedList = Get-Content -LiteralPath (Join-Path $durable 'prerelease-6.json') -Raw | ConvertFrom-Json
+Check ($signedList.SetupVersion -ceq '1.5.0.10') 'The signed packing-list package must keep the selected Setup version.'
+$signedConfiguration = Get-Content -LiteralPath (Join-Path $signedList.BuildDirectory 'configured.txt')
+Check ($signedConfiguration -ccontains '-DLAUNCHER_SIGN_PACKING_LIST_SCRIPT=fixture-signer.ps1' -and
+    $signedConfiguration -ccontains '-DLAUNCHER_PACKING_LIST_SIGNING_CERTIFICATE=fixture.cer') 'The isolated build must receive the packing-list signer settings.'
 
 Set-Content -LiteralPath (Join-Path $fixture 'CMakeLists.txt') -Value 'project(Launcher VERSION 1.2.3 LANGUAGES NONE)'
 Set-Content -LiteralPath (Join-Path $fixture 'vcpkg.json') -Value '{"version-semver":"1.2.3"}'

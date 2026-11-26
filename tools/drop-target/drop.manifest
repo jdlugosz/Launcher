@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity version="@LAUNCHER_BINARY_VERSION@" processorArchitecture="amd64" name="LauncherDrop" type="win32" />
+  <assemblyIdentity version="@LAUNCHER_DROP_VERSION@" processorArchitecture="amd64" name="LauncherDrop" type="win32" />
   <description>Generate Launcher configuration entries from dropped Shell items</description>
   <dependency>
     <dependentAssembly>

@@ -4,8 +4,8 @@
 reusable Windows Shell objects into editable entries for `Launcher.toml`.
 The starter layout opens it with `target = '$EXE\LauncherDrop.exe'`; `$EXE`
 locates the bundled helper beside the running Launcher in any installation folder.
-It is a separate native Windows utility, using its own red target-on-a-stem icon
-and Launcher's version. The larger drop zone uses a pale Windows accent tint,
+It is a separate native Windows utility with its own version and red target
+icon. The larger drop zone uses a pale Windows accent tint,
 a large Launcher icon on the left, and red target rings on the right. It follows
 accent/theme changes, uses system colors in high contrast, and strengthens its
 highlight when a supported drop is over the zone.
@@ -16,6 +16,11 @@ highlight when a supported drop is over the zone.
 4. Use **Open Launcher.toml in Notepad** or **Other editors**, and paste inside
    the desired tab's `items = [ ... ]` array. Save, then quit and restart Launcher.
 
+The blue **?** button at the bottom left opens **About Launcher Drop**, with
+the version, author, a short reminder of this workflow, and a link to this guide.
+Hover over it to see the version, or press **F1** to open About. The bundled
+`docs/LauncherDrop.html` guide is self-contained and works offline.
+
 ```toml
     { target = 'C:\Program Files\Example\Example.exe' },
     { target = 'D:\Documents\Notes.pdf' },
@@ -24,6 +29,17 @@ highlight when a supported drop is over the zone.
 Launcher supplies the icon and label when those fields are omitted. Shortcut
 paths are retained, preserving their arguments, working directory, and icon.
 The chooser also preserves shortcuts rather than following their targets.
+The framed **Start Menu combines these three sources** section opens Explorer:
+**All applications** opens the virtual Applications folder; **Your shortcuts**
+and **All users' shortcuts** open the two physical Start menu shortcut folders.
+These shortcut folders contain only part of the Start menu. Drag shortcuts
+from either folder, or applications from Applications, Start, or search results.
+**Add files...** and **Copy All** use standard Windows open-file and copy icons.
+**Copy All** is pale green and **Clear** is pale warm orange; high contrast uses
+system colors.
+Registered applications use their Windows application identity; no desktop
+shortcut or manually located executable is needed.
+
 Folders can be dragged to the zone. Virtual items use their absolute Shell
 parsing name when Windows can reopen that name as the same item. Temporary
 file-content transfers without a persistent Shell identity are unsupported.

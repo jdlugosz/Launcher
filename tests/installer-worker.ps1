@@ -433,6 +433,30 @@ file = "native.log"
                 if (!$child.HasExited) { $child.Kill(); $child.WaitForExit() }
                 $child.Dispose()
             }
+
+            $modified = Join-Path $fixture 'modified package'
+            Copy-Item -LiteralPath $PackageDirectory -Destination $modified -Recurse
+            $changedList = Join-Path $modified 'Launcher.payload.sha256'
+            $changedFiles = @($changedList, (Join-Path $modified 'Worker.ps1'))
+            $changedSignature = Join-Path $modified 'Launcher.payload.p7s'
+            if ([IO.File]::Exists($changedSignature)) { $changedFiles += $changedSignature }
+            $probeSetup = Join-Path $modified 'Launcher Setup.exe'
+            foreach ($file in $changedFiles) {
+                $original = [IO.File]::ReadAllBytes($file)
+                $altered = [byte[]]$original.Clone()
+                $altered[0] = $altered[0] -bxor 1
+                [IO.File]::WriteAllBytes($file, $altered)
+                [IO.File]::Delete($resultPath)
+                $child = Start-Process -FilePath $probeSetup -ArgumentList ('--worker "{0}" "{1}"' -f $requestPath, $resultPath) -WindowStyle Hidden -PassThru
+                try {
+                    Check ($child.WaitForExit(10000)) 'Native verification did not exit promptly for a changed package.'
+                    Check ($child.ExitCode -eq 2 -and ![IO.File]::Exists($resultPath)) 'Setup handed an altered package to the worker.'
+                } finally {
+                    if (!$child.HasExited) { $child.Kill(); $child.WaitForExit() }
+                    $child.Dispose()
+                }
+                [IO.File]::WriteAllBytes($file, $original)
+            }
         }
     }
     Write-Output ('Installer worker passed: {0} checks; personal profiles, elevation and unrelated running applications were untouched.' -f $script:checks)

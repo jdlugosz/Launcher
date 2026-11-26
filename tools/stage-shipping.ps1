@@ -5,6 +5,11 @@ param(
     [Parameter(Mandatory)][string] $Configuration,
     [Parameter(Mandatory)][string] $PackageName,
     [Parameter(Mandatory)][string] $CMake,
+    [Parameter(Mandatory)][ValidatePattern('\A\d+\.\d+\.\d+\.\d+\z')][string] $DropVersion,
+    [Parameter(Mandatory)][ValidatePattern('\A\d+\.\d+\.\d+\.\d+\z')][string] $SetupVersion,
+    [Parameter(Mandatory)][ValidatePattern('\A\d+\.\d+\.\d+\.\d+\z')][string] $ExtractorVersion,
+    [string] $SignedExecutableDirectory,
+    [string] $PackingListSignerSha256,
     [switch] $ReleasePackage,
     [string] $Version,
     [string] $Git,
@@ -19,11 +24,15 @@ if ($Configuration -ne 'Release') { throw 'Shipping targets require the Release 
 if ($PackageName -notmatch '^Launcher-R([0-9]+\.[0-9]+(?:\.[0-9]+){0,2})-windows-x64$') { throw 'Invalid shipping package name.' }
 $displayVersion = $Matches[1]
 $mainName = "Launcher-R$displayVersion.exe"
-$expectedVersion = [Version]$displayVersion
-$expectedPatch = [Math]::Max(0, $expectedVersion.Build)
-$expectedRevision = [Math]::Max(0, $expectedVersion.Revision)
+$executableVersions = [ordered]@{
+    $mainName = $displayVersion
+    'LauncherDrop.exe' = $DropVersion
+    'LauncherSvgExtractor.exe' = $ExtractorVersion
+    'Launcher Setup.exe' = $SetupVersion
+}
 $build = [IO.Path]::GetFullPath($BuildDirectory).TrimEnd('\', '/')
 if (!(Test-Path -LiteralPath (Join-Path $build 'CMakeCache.txt') -PathType Leaf)) { throw 'BuildDirectory must be a configured CMake build directory.' }
+$binaryDirectory = if ($SignedExecutableDirectory) { [IO.Path]::GetFullPath($SignedExecutableDirectory) } else { Join-Path $build $Configuration }
 $repository = Split-Path -Parent $PSScriptRoot
 if ($ReleasePackage) {
     & $CMake "-DSOURCE_DIR=$repository" "-DRELEASE_VERSION=$Version" "-DGIT_EXECUTABLE=$Git" -P (Join-Path $PSScriptRoot 'verify-release.cmake')
@@ -36,6 +45,37 @@ if ($ReleasePackage) {
 $output = Join-Path $build ('shipping\' + $Configuration)
 $stage = Join-Path $output $PackageName
 $archive = Join-Path $output ($PackageName + '.zip')
+
+function Assert-ShippingExecutable([string] $File, [string] $VersionLabel) {
+    Assert-LauncherNormalBuild $File
+    $metadata = [Diagnostics.FileVersionInfo]::GetVersionInfo($File)
+    if ($metadata.IsDebug) { throw "Debug executable cannot be shipped: $File" }
+    $expected = [version]$VersionLabel
+    $fixed = [version]::new($expected.Major, $expected.Minor, [Math]::Max(0, $expected.Build), [Math]::Max(0, $expected.Revision))
+    if ($metadata.FileVersion -cne $VersionLabel -or (Get-LauncherExactVersion $metadata -RequireFixed) -ne $fixed) {
+        throw "Executable file version does not match its selected version ($VersionLabel): $File"
+    }
+    if ($metadata.ProductVersion -cne "$($expected.Major).$($expected.Minor)" -or
+        $metadata.ProductMajorPart -ne $expected.Major -or $metadata.ProductMinorPart -ne $expected.Minor -or
+        $metadata.ProductBuildPart -ne 0 -or $metadata.ProductPrivatePart -ne 0) {
+        throw "Executable product version does not match its selected series: $File"
+    }
+    if ($metadata.Comments -cnotin @('Launcher distribution: Prerelease', 'Launcher distribution: Beta', 'Launcher distribution: Release', 'Launcher distribution: Special')) {
+        throw "Executable distribution kind is missing or invalid: $File"
+    }
+    if ($ReleasePackage) {
+        if ($metadata.IsPreRelease -or $metadata.Comments -cne 'Launcher distribution: Release') {
+            throw "Executable does not match the verified release version: $File"
+        }
+    } elseif ($metadata.Comments -ceq 'Launcher distribution: Release') {
+        throw 'Final-release executables require the explicit release package gates.'
+    }
+    if ($SignedExecutableDirectory) {
+        $signature = Get-AuthenticodeSignature -LiteralPath $File
+        if ($signature.Status -ne 'Valid') { throw "Shipping executable signature is $($signature.Status): $File" }
+    }
+    return $metadata.Comments
+}
 
 function Assert-NoReparseAncestors([string] $Path) {
     $current = [IO.Path]::GetFullPath($Path)
@@ -89,6 +129,11 @@ function Assert-CleanPayload([string] $Directory) {
         'docs\Configuration.html', 'docs\LaunchTargets.html', 'docs\Appearance.html',
         'examples\basic_colors.toml', 'examples\extra_colors.toml', 'examples\colors-light.toml', 'examples\colors-dark.toml',
         'examples\demo_many_colors.toml', 'examples\demo_many_colors.cmd', 'resources\many-colors.svg')
+    $iconFiles = @('examples\Icons\many-colors.svg', 'examples\Icons\desktop.ini', 'examples\Icons\folder.ico')
+    $required += $iconFiles
+    $packingFiles = @('Launcher.payload.sha256')
+    if ($PackingListSignerSha256) { $packingFiles += 'Launcher.payload.p7s' }
+    $required += $packingFiles
     if ($ArchiveBuildId) {
         $required += @('ArchiveRecovery.ps1', 'ArchiveRestoreJournal.ps1', 'ArchiveSigner.cer', 'Launcher.archive.json')
         $metadata = Get-Content -LiteralPath (Join-Path $Directory 'Launcher.archive.json') -Raw | ConvertFrom-Json
@@ -104,10 +149,37 @@ function Assert-CleanPayload([string] $Directory) {
     foreach ($name in $required) {
         if (!(Test-Path -LiteralPath (Join-Path $Directory $name) -PathType Leaf)) { throw "Shipping payload is missing $name." }
     }
-    foreach ($name in @($mainName, 'LauncherDrop.exe', 'LauncherSvgExtractor.exe')) {
+    foreach ($name in $packingFiles) {
+        $generated = Join-Path (Join-Path $build $Configuration) $name
+        if ((Get-FileHash -LiteralPath (Join-Path $Directory $name)).Hash -cne (Get-FileHash -LiteralPath $generated).Hash) {
+            throw "Staged packing list differs from the generated file: $name"
+        }
+    }
+    $list = Join-Path $Directory 'Launcher.payload.sha256'
+    if ($PackingListSignerSha256) {
+        & (Join-Path $PSScriptRoot 'sign-packing-list.ps1') -Manifest $list `
+            -Signature (Join-Path $Directory 'Launcher.payload.p7s') -SignerSha256 $PackingListSignerSha256
+    }
+    if ((Get-Content -LiteralPath $list -TotalCount 1) -cne 'Launcher Setup payload v1') { throw 'Shipping packing list has the wrong format.' }
+    $records = Get-Content -LiteralPath $list | Select-Object -Skip 1
+    $expected = @($required | Where-Object { $_ -cmatch '\.(?:exe|ps1|cmd|cs)$' -and $_ -cne 'Launcher Setup.exe' })
+    $expected += $iconFiles
+    if ($ArchiveBuildId) { $expected += @('ArchiveSigner.cer', 'Launcher.archive.json') }
+    foreach ($record in $records) {
+        if ($record -cnotmatch '\A([0-9a-f]{64}) \*(.+)\z') { throw 'Malformed shipping packing list record.' }
+        $hash, $name = $Matches[1], $Matches[2]
+        if ($name -cnotin $expected) { throw "Unexpected or repeated shipping packing list member: $name" }
+        $expected = @($expected | Where-Object { $_ -cne $name })
+        if ((Get-FileHash -LiteralPath (Join-Path $Directory $name)).Hash.ToLowerInvariant() -cne $hash) {
+            throw "Shipping file differs from its packing list hash: $name"
+        }
+    }
+    if ($expected.Count) { throw "Shipping packing list is missing: $($expected -join ', ')" }
+    foreach ($name in $executableVersions.Keys) {
         $file = Join-Path $Directory $name
-        Assert-LauncherNormalBuild $file
-        if ([Diagnostics.FileVersionInfo]::GetVersionInfo($file).IsDebug) { throw "Debug executable cannot be shipped: $file" }
+        if ((Assert-ShippingExecutable $file $executableVersions[$name]) -cne $distributionComment) {
+            throw "Staged executable distribution differs from Launcher: $file"
+        }
     }
     if ((Get-FileHash -LiteralPath (Join-Path $Directory 'LICENSE.txt')).Hash -ne (Get-FileHash -LiteralPath $license).Hash) {
         throw 'Staged license does not match the selected source license.'
@@ -158,38 +230,17 @@ function Assert-ArchiveFiles([string] $Path, $Expected) {
 # Validate binaries before replacing any prior stage, including instrumentation
 # recorded from compiler/linker flags rather than just the CMake scenario option.
 $distributionComment = ''
-foreach ($name in @('Launcher.exe', 'LauncherDrop.exe', 'LauncherSvgExtractor.exe')) {
-    $file = Join-Path (Join-Path $build $Configuration) $name
-    Assert-LauncherNormalBuild $file
-    if ([Diagnostics.FileVersionInfo]::GetVersionInfo($file).IsDebug) { throw "Debug executable cannot be shipped: $file" }
-    $binaryVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($file)
-    if ($name -ne 'LauncherSvgExtractor.exe') {
-        $expectedProduct = "$($expectedVersion.Major).$($expectedVersion.Minor)"
-        if ($binaryVersion.ProductVersion -cne $expectedProduct -or
-            $binaryVersion.ProductMajorPart -ne $expectedVersion.Major -or $binaryVersion.ProductMinorPart -ne $expectedVersion.Minor -or
-            $binaryVersion.ProductBuildPart -ne 0 -or $binaryVersion.ProductPrivatePart -ne 0) {
-            throw "Executable product version does not match the Launcher series: $file"
-        }
-        if ($binaryVersion.FileVersion -cne $displayVersion -or
-            $binaryVersion.FileMajorPart -ne $expectedVersion.Major -or $binaryVersion.FileMinorPart -ne $expectedVersion.Minor -or
-            $binaryVersion.FileBuildPart -ne $expectedPatch -or $binaryVersion.FilePrivatePart -ne $expectedRevision) {
-            throw "Executable file version does not match the package name: $file"
-        }
-    }
-    if ($binaryVersion.Comments -cnotin @('Launcher distribution: Prerelease', 'Launcher distribution: Beta', 'Launcher distribution: Release', 'Launcher distribution: Special')) {
-        throw "Executable distribution kind is missing or invalid: $file"
-    }
-    if ($distributionComment -and $binaryVersion.Comments -cne $distributionComment) { throw 'Launcher and its companions have different distribution kinds.' }
-    $distributionComment = $binaryVersion.Comments
-    if ($ReleasePackage) {
-        if ($binaryVersion.IsPreRelease -or $binaryVersion.Comments -cne 'Launcher distribution: Release') {
-            throw "Executable does not match the verified release version: $file"
-        }
-    } elseif ($binaryVersion.Comments -ceq 'Launcher distribution: Release') {
-        throw 'Final-release executables require the explicit release package gates.'
-    }
+foreach ($name in $executableVersions.Keys) {
+    $sourceName = if ($name -ceq $mainName) { 'Launcher.exe' } else { $name }
+    $file = Join-Path $binaryDirectory $sourceName
+    $kind = Assert-ShippingExecutable $file $executableVersions[$name]
+    if ($distributionComment -and $kind -cne $distributionComment) { throw 'Launcher and its companions have different distribution kinds.' }
+    $distributionComment = $kind
 }
 $licenseName = if ($distributionComment -cin @('Launcher distribution: Beta', 'Launcher distribution: Release')) { 'Release.txt' } else { 'Prerelease.txt' }
+if ($licenseName -ceq 'Release.txt' -and !$PackingListSignerSha256) {
+    throw 'Beta and Release packages require a signed Setup packing list.'
+}
 $license = Join-Path $repository ('licenses\' + $licenseName)
 Assert-NoReparseAncestors $output
 [void][IO.Directory]::CreateDirectory($output)
@@ -206,10 +257,10 @@ if ($Action -eq 'Stage') {
         & $CMake --install $build --config $Configuration --prefix $fresh
         if ($LASTEXITCODE -ne 0) { throw 'Staging the explicit CMake install payload failed.' }
         Assert-CleanPayload $fresh
-        foreach ($name in @($mainName, 'LauncherDrop.exe', 'LauncherSvgExtractor.exe')) {
+        foreach ($name in $executableVersions.Keys) {
             $sourceName = $name
             if ($name -ceq $mainName) { $sourceName = 'Launcher.exe' }
-            $source = Join-Path (Join-Path $build $Configuration) $sourceName
+            $source = Join-Path $binaryDirectory $sourceName
             if ((Get-FileHash -LiteralPath (Join-Path $fresh $name)).Hash -ne (Get-FileHash -LiteralPath $source).Hash) {
                 throw "Staged executable differs from the build: $name"
             }

@@ -47,7 +47,7 @@ function Get-LauncherZipEntryPointContents {
         'Without an adjacent Launcher.toml, Launcher can use an existing profile'
         ("in $profile. Portable first use creates a missing adjacent")
         'configuration when neither location has one. Right-click Launcher to'
-        'edit its configuration, then choose Restart after saving changes.'
+        'edit its configuration, then choose Restart / Reload after saving changes.'
         ''
         'To install or upgrade instead, run Launcher Setup.exe in the versioned'
         'folder, or run Install.cmd beside this Portable.txt. Portable use creates'

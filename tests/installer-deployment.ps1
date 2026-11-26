@@ -125,8 +125,6 @@ $packageB = NewPackage 'package-B'
 [IO.File]::AppendAllText((Join-Path $packageB 'Lifecycle.ps1'), "`n# Updated graceful-close dependency fixture.`n")
 [LauncherSetup.DeploymentVersionFixture]::Configure((Join-Path $packageA 'Launcher.exe'), '1.1.0.8', 'Prerelease')
 [LauncherSetup.DeploymentVersionFixture]::Configure((Join-Path $packageB 'Launcher.exe'), '1.1.0.9', 'Prerelease')
-$markedSource = Join-Path $packageA 'Launcher.exe'
-Set-Content -LiteralPath $markedSource -Stream Zone.Identifier -Encoding Ascii -Value '[ZoneTransfer]', 'ZoneId=3'
 # Appending an overlay changes an owned PE fixture without running it or altering
 # the real build. Version resources remain available to the normal identity check.
 foreach ($name in @('Launcher.exe', 'LauncherDrop.exe', 'LauncherSvgExtractor.exe')) {
@@ -135,13 +133,18 @@ foreach ($name in @('Launcher.exe', 'LauncherDrop.exe', 'LauncherSvgExtractor.ex
 WriteText (Join-Path $packageA 'Launcher.toml') 'never install personal configuration'
 WriteText (Join-Path $packageA 'Launcher.runtime.toml') 'never install saved adjustments'
 WriteText (Join-Path $packageA 'unlisted.exe') 'never install unlisted content'
+[IO.File]::Copy((Join-Path $source 'Launcher Setup.exe'), (Join-Path $packageA 'Launcher Setup.exe'), $false)
 $manifestA = Get-LauncherPayload $packageA
-Check ($manifestA.Files.Count -eq 34) 'The explicit payload manifest has unexpected entries.'
+Check ($manifestA.Files.Count -eq 35) 'The explicit payload manifest has unexpected entries.'
 Check (@($manifestA.Files | Where-Object PreserveExisting).Count -eq 4) 'Only editable palettes should be seed-only.'
 Check (@($manifestA.Files | Where-Object RelativePath -Like 'examples\demo_many_colors.*').Count -eq 0) 'Installed payload still includes runnable demo files.'
 Check (@($manifestA.Files | Where-Object RelativePath -in @('Launcher.toml', 'Launcher.runtime.toml', 'unlisted.exe')).Count -eq 0) 'Personal/unlisted files entered the payload manifest.'
 Check (!$manifestA.IsRelease) 'The deployment check expects the normal development build as its source.'
 
+$runnableNames = @('Launcher.exe', 'LauncherDrop.exe', 'LauncherSvgExtractor.exe', 'Launcher Setup.exe', 'Uninstall.cmd', 'Maintenance.ps1')
+foreach ($name in $runnableNames) {
+    Set-Content -LiteralPath (Join-Path $packageA $name) -Stream Zone.Identifier -Encoding Ascii -Value '[ZoneTransfer]', 'ZoneId=3'
+}
 $fresh = NewInstall 'fresh'
 $script:beforeCommitCount = 0
 $script:progress = @()
@@ -152,7 +155,7 @@ $result = Install-LauncherPayload $packageA $fresh -BeforeCommit {
 } -Progress { param($Percent, $Message) $script:progress += $Percent }
 Check ($script:beforeCommitCount -eq 1) 'The publication callback must run exactly once.'
 Check ($script:progress[-1] -eq 100) 'Installation did not report completion.'
-Check ($result.FilesInstalled -eq 36 -and !$result.IsRelease -and !$result.PreviousExecutable) 'Fresh installation result is incorrect.'
+Check ($result.FilesInstalled -eq 37 -and !$result.IsRelease -and !$result.PreviousExecutable) 'Fresh installation result is incorrect.'
 Check ((Hash (Join-Path $fresh 'Lifecycle.ps1')) -ceq (Hash (Join-Path $packageA 'Lifecycle.ps1'))) 'Fresh installation omitted the graceful-close dependency.'
 Check ((Hash (Join-Path $fresh 'Launcher.installed.default.toml')) -ceq (Hash (Join-Path $packageA 'Launcher.installed.default.toml'))) 'Fresh installation omitted the installed starter.'
 Check ((Hash $result.ActiveExecutable) -eq $manifestA.Files[0].Sha256) 'Fresh active executable differs from the validated package.'
@@ -165,13 +168,24 @@ if ($result.AliasKind -eq 'HardLink') {
     Check ((Get-Item -LiteralPath $result.ActiveExecutable).LinkType -eq 'HardLink') 'The reported hard-link alias is not linked.'
 } else { Write-Output 'Hard-link alias check skipped: this test token/filesystem selected the verified-copy fallback.' }
 Check ((Hash $result.VersionedExecutable) -eq (Hash $result.ActiveExecutable)) 'The hard-link alias differs from its immutable target.'
-Check (!(Get-Item -LiteralPath $result.VersionedExecutable -Stream Zone.Identifier -ErrorAction SilentlyContinue)) 'The installed versioned executable kept its download marker.'
-Check (!(Get-Item -LiteralPath $result.ActiveExecutable -Stream Zone.Identifier -ErrorAction SilentlyContinue)) 'The active alias kept its download marker.'
-Check ([bool](Get-Item -LiteralPath $markedSource -Stream Zone.Identifier)) 'Setup removed the marker from the extracted package.'
-Set-Content -LiteralPath $result.VersionedExecutable -Stream Zone.Identifier -Encoding Ascii -Value '[ZoneTransfer]', 'ZoneId=3'
-$reinstalled = Install-LauncherPayload $packageA $fresh
-Check (!(Get-Item -LiteralPath $reinstalled.VersionedExecutable -Stream Zone.Identifier -ErrorAction SilentlyContinue)) 'Setup retained the marker on an identical existing version.'
-Check (!(Get-Item -LiteralPath $reinstalled.ActiveExecutable -Stream Zone.Identifier -ErrorAction SilentlyContinue)) 'Reactivation inherited the download marker from the existing version.'
+$installedRunnableNames = $runnableNames + [IO.Path]::GetFileName($result.VersionedExecutable)
+foreach ($name in $installedRunnableNames) {
+    Check (!(Get-Item -LiteralPath (Join-Path $fresh $name) -Stream Zone.Identifier -ErrorAction SilentlyContinue)) "Fresh Setup kept the download marker on $name."
+}
+foreach ($name in $installedRunnableNames) {
+    Set-Content -LiteralPath (Join-Path $fresh $name) -Stream Zone.Identifier -Encoding Ascii -Value '[ZoneTransfer]', 'ZoneId=3'
+}
+$unlisted = Join-Path $fresh 'unlisted.exe'
+WriteText $unlisted 'This file does not belong to the installer.'
+Set-Content -LiteralPath $unlisted -Stream Zone.Identifier -Encoding Ascii -Value '[ZoneTransfer]', 'ZoneId=3'
+$null = Install-LauncherPayload $packageA $fresh
+foreach ($name in $installedRunnableNames) {
+    Check (!(Get-Item -LiteralPath (Join-Path $fresh $name) -Stream Zone.Identifier -ErrorAction SilentlyContinue)) "Repair kept the download marker on $name."
+}
+foreach ($name in $runnableNames) {
+    Check ([bool](Get-Item -LiteralPath (Join-Path $packageA $name) -Stream Zone.Identifier)) "Setup removed the download marker from the extracted $name."
+}
+Check ([bool](Get-Item -LiteralPath $unlisted -Stream Zone.Identifier)) 'Setup removed the marker from an unrelated executable.'
 NoStaging $fresh
 
 WriteText (Join-Path $fresh 'Launcher.toml') 'personal portable configuration'
@@ -751,7 +765,10 @@ Check (![IO.File]::Exists($older.VersionedExecutable) -and (Hash $accepted.Activ
     $releaseRegistration.Writes -eq 0) 'Keep cleanup or retry affected the current build, receipt, profile, or registration.'
 $null = Install-LauncherPayload $signedRelease.Directory @installSigned -UpdaterTransactionId $signedRelease.TransactionId
 Check (![IO.File]::Exists($older.VersionedExecutable)) 'Same-byte Release repair recreated a retired executable.'
+$markedCompanion = Join-Path $releaseInstall 'LauncherDrop.exe'
+Set-Content -LiteralPath $markedCompanion -Stream Zone.Identifier -Encoding Ascii -Value '[ZoneTransfer]', 'ZoneId=3'
 Invoke-LauncherArchiveRollback @releaseArguments -Archives $releaseArchives -ProcessReader { @() }
+Check (!(Get-Item -LiteralPath $markedCompanion -Stream Zone.Identifier -ErrorAction SilentlyContinue)) 'Archived Revert kept the download marker on an unchanged companion.'
 $restoredRelease = [IO.File]::ReadAllText($releaseManifestPath) | ConvertFrom-Json
 Check ((Hash $accepted.ActiveExecutable) -ceq $older.Sha256 -and
     (Hash (Join-Path $releaseInstall 'LauncherSvgExtractor.exe')) -ceq (Hash (Join-Path $signedPrevious.Directory 'LauncherSvgExtractor.exe')) -and

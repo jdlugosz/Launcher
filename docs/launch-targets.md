@@ -12,6 +12,7 @@ items = [
     { target = "notepad.exe" },
     { label = "Home folder", target = '%USERPROFILE%' },
     { label = "Settings", target = "ms-settings:" },
+    { label = "All Control Panel Tasks (God Mode)", target = 'shell:::{ED7BA470-8E54-465E-825C-99712043E01C}' },
     { label = "My shortcut", target = 'Shortcuts\Example.lnk' },
     { label = "Notes", target = "notepad.exe", arguments = '"D:\Work Notes\Checklist.txt"' },
 ]
@@ -80,9 +81,11 @@ Launcher’s menu, specify its canonical Windows Shell verb and a label.
 { label = "Document", target = 'Documents\Notes.txt', context_verbs = [{ label = "Print", verb = "print" }] },
 ```
 
-Custom verbs require a normal target with the `"shell"` or `"adobeCC"`
-handler. They preserve the item's launch options. Windows reports an error
-when the target cannot perform that verb.
+Custom verbs require `target` and support the `"shell"` and `"adobeCC"`
+handlers. Launcher uses `"shell"` by default for ordinary items, including
+the example above. Use `kind = "adobeCC"` for Adobe discovery. Custom verbs
+preserve the item's launch options. Windows reports an error when the target
+cannot perform that verb.
 
 ## Path macros and environment variables
 

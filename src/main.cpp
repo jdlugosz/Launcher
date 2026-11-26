@@ -97,6 +97,7 @@ constexpr UINT kRestartCommand = 5;
 constexpr UINT kHideCommand = 6;
 constexpr UINT kAboutCommand = 7;
 constexpr UINT kSnapshotCommand = 8;
+constexpr UINT kConfigurationFileMenu = 9;
 constexpr int kSnapshotHotkey = 1;
 constexpr UINT kIconOpenCommand = 10;
 constexpr UINT kIconAdministratorCommand = 11;
@@ -7083,6 +7084,52 @@ private:
         }
     }
 
+    std::wstring about_menu_label(const std::wstring& version, std::wstring_view folder_label,
+        std::wstring_view file_label) const
+    {
+        constexpr std::wstring_view label = L"About…";
+        auto text = std::wstring(label) + L"\u2003v." + version;
+        NONCLIENTMETRICSW metrics{sizeof(metrics)};
+        if (!SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, dpi_)) { return text; }
+        const struct MenuFontDC {
+            HWND owner;
+            HFONT font;
+            HDC dc = GetDC(owner);
+            HGDIOBJ previous = dc && font ? SelectObject(dc, font) : nullptr;
+            ~MenuFontDC()
+            {
+                if (previous && previous != HGDI_ERROR) { SelectObject(dc, previous); }
+                if (dc) { ReleaseDC(owner, dc); }
+                if (font) { DeleteObject(font); }
+            }
+        } measurement{window_, CreateFontIndirectW(&metrics.lfMenuFont)};
+        if (!measurement.previous || measurement.previous == HGDI_ERROR) { return text; }
+        const auto width = [dc = measurement.dc](std::wstring_view value) {
+            if (value.empty()) { return 0L; }
+            RECT bounds{};
+            DrawTextW(dc, value.data(), static_cast<int>(value.size()), &bounds, DT_CALCRECT | DT_SINGLELINE);
+            return bounds.right;
+        };
+        // Fit the complete label to the native text area. Each narrower
+        // space takes up what the previous width couldn't fill.
+        const auto limit = std::max(width(folder_label), width(file_label));
+        auto measured = width(text);
+        auto insert_at = label.size() + 1;
+        for (const auto space : {L'\u2003', L'\u2009', L'\u200a'}) { // Em, thin, and hair.
+            for (;;) {
+                text.insert(insert_at, 1, space);
+                const auto candidate = width(text);
+                if (candidate > limit || candidate <= measured) {
+                    text.erase(insert_at, 1);
+                    break;
+                }
+                measured = candidate;
+                ++insert_at;
+            }
+        }
+        return text;
+    }
+
     void context_menu(LPARAM position)
     {
         if (interaction_hold_) {
@@ -7114,11 +7161,13 @@ private:
                 }
             }
         }
-        HMENU menu = CreatePopupMenu();
+        const bool extended = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+        LazyShellMenu config_shell{window_, config_path_.native(), nullptr, extended};
+        OwnedPopupMenu dock_menu;
+        const HMENU menu = dock_menu.menu;
         if (menu == nullptr) {
             return;
         }
-        const bool extended = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
         ComPtr<IWICBitmap> snapshot;
         const UINT snapshot_dpi = dpi_;
         if (extended) {
@@ -7128,17 +7177,39 @@ private:
             AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         }
         AppendMenuW(menu, MF_STRING, kEditConfigurationCommand, L"Edit configuration");
-        AppendMenuW(menu, MF_STRING, kConfigurationFolderCommand, L"Open configuration folder");
+        constexpr wchar_t folder_label[] = L"Open configuration folder";
+        AppendMenuW(menu, MF_STRING, kConfigurationFolderCommand, folder_label);
+        auto file_label = config_path_.filename().native() + L" file";
+        for (std::size_t ampersand = 0; (ampersand = file_label.find(L'&', ampersand)) != std::wstring::npos; ampersand += 2) {
+            file_label.insert(ampersand, 1, L'&');
+        }
+        {
+            OwnedPopupMenu submenu;
+            MENUITEMINFOW row{sizeof(row)};
+            row.fMask = MIIM_ID | MIIM_STRING | MIIM_SUBMENU;
+            row.wID = kConfigurationFileMenu;
+            row.dwTypeData = file_label.data();
+            row.hSubMenu = submenu.menu;
+            if (submenu.menu && AppendMenuW(submenu.menu, MF_STRING | MF_GRAYED, 0, L"Loading Windows commands...") &&
+                    InsertMenuItemW(menu, static_cast<UINT>(GetMenuItemCount(menu)), TRUE, &row)) {
+                config_shell.menu = std::exchange(submenu.menu, nullptr);
+            }
+        }
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, kAdjustmentsCommand, L"Adjust sizes...");
-        AppendMenuW(menu, MF_STRING, kAboutCommand, L"About…");
+        const auto& build = launcher::current_build_info();
+        const auto about_label = about_menu_label(build.file_version, folder_label, config_shell.menu ? file_label : std::wstring_view{});
+        AppendMenuW(menu, MF_STRING, kAboutCommand, about_label.c_str());
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, kHideCommand, L"Hide");
-        AppendMenuW(menu, MF_STRING | (restart_worker_.joinable() ? MF_GRAYED : 0U), kRestartCommand, L"Restart");
+        AppendMenuW(menu, MF_STRING | (restart_worker_.joinable() ? MF_GRAYED : 0U), kRestartCommand, L"Restart / Reload");
         AppendMenuW(menu, MF_STRING, kQuitCommand, L"Quit");
         decorate_context_menu(menu, {
             {kEditConfigurationCommand, launcher::MenuIcon::edit},
             {kConfigurationFolderCommand, launcher::MenuIcon::folder},
+            {kConfigurationFileMenu, launcher::MenuIcon::configuration_file},
             {kAboutCommand, launcher::MenuIcon::information},
+            {kRestartCommand, launcher::MenuIcon::restart},
             {kQuitCommand, launcher::MenuIcon::quit}});
         // Save screen coordinates before menu-open expands a collapsed dock.
         menu_active_ = true;
@@ -7147,9 +7218,12 @@ private:
         apply_state();
         sync_timer();
         SetForegroundWindow(window_);
-        const UINT command = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
-            screen.x, screen.y, window_, nullptr);
-        DestroyMenu(menu);
+        UINT command = 0;
+        {
+            ShellMenuFrame forwarding(active_shell_frames_, config_shell.menu ? &config_shell : nullptr);
+            command = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                screen.x, screen.y, window_, nullptr);
+        }
         if (window_ == nullptr) {
             return;
         }
@@ -7176,6 +7250,15 @@ private:
                 if (window_ == nullptr) {
                     return;
                 }
+            } else if (config_shell.shell && config_shell.shell->owns(command)) {
+                const HRESULT invoked = config_shell.shell->invoke(command, screen, {}, config_directory_.native());
+                if (window_ == nullptr) { return; }
+                if (FAILED(invoked) && invoked != HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
+                    log_.result("Windows configuration file command failed", invoked);
+                    MessageBoxW(window_, L"Windows could not complete this command.",
+                        L"Launcher", MB_OK | MB_ICONERROR);
+                    if (window_ == nullptr) { return; }
+                }
             } else if (command == kSnapshotCommand && snapshot) {
                 save_window_snapshot(snapshot.Get(), snapshot_dpi);
                 if (window_ == nullptr) { return; }
@@ -7187,7 +7270,7 @@ private:
             } else if (command == kAboutCommand) {
                 const auto update_status = files_.portable() ? L"Last checked for updates: never" : launcher::last_automatic_check_text();
                 launcher::AboutReviewStatus review_status(files_);
-                if (launcher::show_about(window_, launcher::current_build_info(), [&review_status](HWND dialog) {
+                if (launcher::show_about(window_, build, [&review_status](HWND dialog) {
                         review_status.attach(dialog);
                     }, [this](HWND dialog) {
                         return launcher::check_for_updates(dialog, files_);
@@ -7233,7 +7316,9 @@ private:
                     while (GetMenuItemCount(lazy.menu) > 0 && DeleteMenu(lazy.menu, 0, MF_BYPOSITION)) {}
                     AppendMenuW(lazy.menu, MF_STRING | MF_GRAYED, 0, L"Windows commands unavailable");
                 }
-                scenario_checkpoint(lazy.first_command == kIconShellFirst ? "root-shell-opened" : "child-shell-opened");
+                if (active_version_menu_) {
+                    scenario_checkpoint(lazy.first_command == kIconShellFirst ? "root-shell-opened" : "child-shell-opened");
+                }
                 break;
             }
         }

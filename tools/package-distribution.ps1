@@ -66,6 +66,12 @@ $reservation = $null
 try {
     $reservation = New-LauncherPackageReservation $StateDirectory $version $actualKind $commit
     $receipt = $reservation.Receipt
+    # In signed mode Setup is bound to the packing-list signer rather than to this package.
+    $setupVersion = if ($cache['LAUNCHER_SIGN_PACKING_LIST_SCRIPT']) { $cache.LAUNCHER_SETUP_VERSION }
+        else { New-LauncherSetupVersion $StateDirectory ([version]$cache.LAUNCHER_SETUP_VERSION) }
+    $receipt.SetupVersion = $setupVersion
+    $receipt.DropVersion = $cache.LAUNCHER_DROP_VERSION
+    $receipt.ExtractorVersion = $cache.LAUNCHER_EXTRACTOR_VERSION
     $display = "$(([Version]$version).Major).$(([Version]$version).Minor)"
     if ($reservation.Revision -gt 0) { $display = "$version.$($reservation.Revision)" }
     elseif (([Version]$version).Build -ne 0) { $display += ".$(([Version]$version).Build)" }
@@ -77,11 +83,14 @@ try {
     Write-LauncherPackageReceipt $reservation.Path $receipt
     Write-Output "Reserved $actualKind $($receipt.Version); receipt: $($reservation.Path)"
     $arguments = @('-S', $source, '-B', $build, '-G', 'Ninja Multi-Config', '-DCMAKE_CONFIGURATION_TYPES=Release', '-DCMAKE_DEFAULT_BUILD_TYPE=Release',
-        "-DBUILD_TESTING=$buildTesting", "-DLAUNCHER_PACKAGE_REVISION=$($reservation.Revision)", '-DLAUNCHER_BUILD_INSTRUMENTATION=', '-DLAUNCHER_VERSION_TEST_HOOKS=OFF')
+        "-DBUILD_TESTING=$buildTesting", "-DLAUNCHER_PACKAGE_REVISION=$($reservation.Revision)", "-DLAUNCHER_SETUP_VERSION=$setupVersion",
+        '-DLAUNCHER_BUILD_INSTRUMENTATION=', '-DLAUNCHER_VERSION_TEST_HOOKS=OFF')
     foreach ($name in @('CMAKE_CXX_COMPILER', 'CMAKE_MAKE_PROGRAM', 'CMAKE_TOOLCHAIN_FILE', 'VCPKG_TARGET_TRIPLET', 'VCPKG_HOST_TRIPLET',
         'VCPKG_INSTALLED_DIR', 'VCPKG_EXECUTABLE', 'VCPKG_MANIFEST_FEATURES', 'LAUNCHER_USE_STD_MODULE',
         'LAUNCHER_UPDATER_INFO_URL', 'LAUNCHER_UPDATER_SETUP_URL', 'LAUNCHER_UPDATER_SIGNER_SHA256',
-        'LAUNCHER_ARCHIVE_SIGNING_CERTIFICATE', 'LAUNCHER_ARCHIVE_ADDITIONAL_SIGNING_CERTIFICATE')) {
+        'LAUNCHER_ARCHIVE_SIGNING_CERTIFICATE', 'LAUNCHER_ARCHIVE_ADDITIONAL_SIGNING_CERTIFICATE',
+        'LAUNCHER_DROP_VERSION', 'LAUNCHER_EXTRACTOR_VERSION', 'LAUNCHER_SIGN_EXE_SCRIPT', 'LAUNCHER_SIGNED_EXE_DIRECTORY',
+        'LAUNCHER_SIGN_PACKING_LIST_SCRIPT', 'LAUNCHER_PACKING_LIST_SIGNING_CERTIFICATE')) {
         if ($cache.ContainsKey($name) -and $cache[$name]) { $arguments += "-D$name=$($cache[$name])" }
     }
     if ($Kind -eq 'Release') { $arguments += '-DLAUNCHER_RELEASE_PACKAGE=ON' }

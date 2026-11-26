@@ -3,8 +3,14 @@
 1 ICON "launcher.ico"
 
 1 VERSIONINFO
- FILEVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,@LAUNCHER_PACKAGE_REVISION@
- PRODUCTVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,0,0
+ FILEVERSION @LAUNCHER_SETUP_VERSION_RESOURCE@
+ PRODUCTVERSION @LAUNCHER_SETUP_PRODUCT_VERSION_RESOURCE@
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+#if @LAUNCHER_PRERELEASE@
+ FILEFLAGS VS_FF_PRERELEASE
+#else
+ FILEFLAGS 0
+#endif
  FILEOS VOS_NT_WINDOWS32
  FILETYPE VFT_APP
 BEGIN
@@ -13,10 +19,13 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "FileDescription", "Launcher Setup"
-            VALUE "FileVersion", "@LAUNCHER_DISPLAY_VERSION@"
+            VALUE "FileVersion", "@LAUNCHER_SETUP_VERSION@"
+            VALUE "InternalName", "LauncherSetup"
+            VALUE "LegalCopyright", L"Copyright © 2026 John Długosz"
             VALUE "OriginalFilename", "Launcher Setup.exe"
             VALUE "ProductName", "Launcher Setup"
-            VALUE "ProductVersion", "@PROJECT_VERSION_MAJOR@.@PROJECT_VERSION_MINOR@"
+            VALUE "ProductVersion", "@LAUNCHER_SETUP_PRODUCT_VERSION@"
+            VALUE "Comments", "Launcher distribution: @LAUNCHER_DISTRIBUTION_KIND@"
         END
     END
     BLOCK "VarFileInfo"

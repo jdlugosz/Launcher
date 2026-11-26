@@ -4,6 +4,11 @@ param(
     [Parameter(Mandatory)][string] $Archive,
     [Parameter(Mandatory)][string] $SourceDirectory,
     [Parameter(Mandatory)][string] $BuildDirectory,
+    [Parameter(Mandatory)][ValidatePattern('\A\d+\.\d+\.\d+\.\d+\z')][string] $DropVersion,
+    [Parameter(Mandatory)][ValidatePattern('\A\d+\.\d+\.\d+\.\d+\z')][string] $SetupVersion,
+    [Parameter(Mandatory)][ValidatePattern('\A\d+\.\d+\.\d+\.\d+\z')][string] $ExtractorVersion,
+    [string] $SignedExecutableDirectory,
+    [string] $PackingListSignerSha256,
     [string] $LicenseFile,
     [string] $ArchiveBuildId
 )
@@ -31,7 +36,12 @@ $rootName = [IO.Path]::GetFileName($stage)
 Check ($rootName -cmatch '^Launcher-R([0-9]+\.[0-9]+(?:\.[0-9]+){0,2})-windows-x64$') 'Shipping root must include its executable version.'
 $displayVersion = $Matches[1]
 $mainName = "Launcher-R$displayVersion.exe"
-$expectedVersion = [Version]$displayVersion
+$executableVersions = [ordered]@{
+    $mainName = $displayVersion
+    'LauncherDrop.exe' = $DropVersion
+    'LauncherSvgExtractor.exe' = $ExtractorVersion
+    'Launcher Setup.exe' = $SetupVersion
+}
 $stageEntry = Get-Item -LiteralPath $stage -Force
 Check ($stageEntry.PSIsContainer -and !($stageEntry.Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Shipping stage must be a real directory.'
 Check (![string]::IsNullOrEmpty($rootName)) 'Shipping stage must have a named top-level folder.'
@@ -54,12 +64,15 @@ $required = @(
     'Discovery.ps1', 'Presentation.ps1', 'Deployment.ps1', 'Lifecycle.ps1', 'Processes.ps1', 'Worker.ps1', 'PortableProfile.ps1', 'WindowTextQuery.cs',
     'Maintenance.ps1', 'Uninstall.cmd', 'Registration.ps1',
     'examples/basic_colors.toml', 'examples/extra_colors.toml', 'examples/colors-light.toml', 'examples/colors-dark.toml',
-    'examples/demo_many_colors.toml', 'examples/demo_many_colors.cmd', 'resources/many-colors.svg', 'docs/Launcher.md', 'docs/LauncherDrop.md', 'docs/Installer.md',
+    'examples/demo_many_colors.toml', 'examples/demo_many_colors.cmd', 'resources/many-colors.svg',
+    'examples/Icons/many-colors.svg', 'examples/Icons/desktop.ini', 'examples/Icons/folder.ico', 'docs/Launcher.md', 'docs/LauncherDrop.md', 'docs/Installer.md',
     'docs/SvgExtractor.md', 'docs/advanced-icon-catalog.md',
     'docs/Launcher.html', 'docs/LauncherDrop.html', 'docs/Installer.html', 'docs/SvgExtractor.html', 'docs/advanced-icon-catalog.html', 'docs/FileLocations.html',
     'docs/Configuration.html', 'docs/LaunchTargets.html', 'docs/Appearance.html'
 )
 if ($ArchiveBuildId) { $required += @('ArchiveRecovery.ps1', 'ArchiveRestoreJournal.ps1', 'ArchiveSigner.cer', 'Launcher.archive.json') }
+$required += 'Launcher.payload.sha256'
+if ($PackingListSignerSha256) { $required += 'Launcher.payload.p7s' }
 $allowed = $required
 $files = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
 $directories = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -70,7 +83,7 @@ while ($pending.Count) {
         Check (!($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) "Shipping stage contains a reparse point: $($entry.FullName)"
         $relative = $entry.FullName.Substring($stage.Length + 1).Replace('\', '/')
         if ($entry.PSIsContainer) {
-            Check ($relative -cin @('examples', 'docs', 'resources')) "Unexpected shipping directory: $relative"
+            Check ($relative -cin @('examples', 'examples/Icons', 'docs', 'resources')) "Unexpected shipping directory: $relative"
             [void]$directories.Add($relative)
             $pending.Push($entry.FullName)
         } else {
@@ -90,11 +103,13 @@ if (Test-Path -LiteralPath (Join-Path $build 'Launcher.exe') -PathType Leaf) {
     $binaryDirectory = $build
     $buildRoot = Split-Path -Parent $build
 }
+$executableDirectory = if ($SignedExecutableDirectory) { [IO.Path]::GetFullPath($SignedExecutableDirectory) } else { $binaryDirectory }
 $sources = @{
-    $mainName = Join-Path $binaryDirectory 'Launcher.exe'
-    'LauncherDrop.exe' = Join-Path $binaryDirectory 'LauncherDrop.exe'
-    'LauncherSvgExtractor.exe' = Join-Path $binaryDirectory 'LauncherSvgExtractor.exe'
-    'Launcher Setup.exe' = Join-Path $binaryDirectory 'Launcher Setup.exe'
+    'Launcher.payload.sha256' = Join-Path $binaryDirectory 'Launcher.payload.sha256'
+    $mainName = Join-Path $executableDirectory 'Launcher.exe'
+    'LauncherDrop.exe' = Join-Path $executableDirectory 'LauncherDrop.exe'
+    'LauncherSvgExtractor.exe' = Join-Path $executableDirectory 'LauncherSvgExtractor.exe'
+    'Launcher Setup.exe' = Join-Path $executableDirectory 'Launcher Setup.exe'
     'Launcher.default.toml' = Join-Path $source 'Launcher.toml'
     'Launcher.installed.default.toml' = Join-Path $binaryDirectory 'Launcher.installed.default.toml'
     'README.txt' = Join-Path $buildRoot 'generated-resources\README.txt'
@@ -120,6 +135,9 @@ $sources = @{
     'examples/demo_many_colors.toml' = Join-Path $source 'examples\demo_many_colors.toml'
     'examples/demo_many_colors.cmd' = Join-Path $source 'examples\demo_many_colors.cmd'
     'resources/many-colors.svg' = Join-Path $buildRoot 'generated-resources\many-colors.svg'
+    'examples/Icons/many-colors.svg' = Join-Path $buildRoot 'generated-resources\many-colors.svg'
+    'examples/Icons/desktop.ini' = Join-Path $source 'examples\Icons\desktop.ini'
+    'examples/Icons/folder.ico' = Join-Path $source 'resources\launcher.ico'
     'docs/Launcher.md' = Join-Path $source 'README.md'
     'docs/LauncherDrop.md' = Join-Path $source 'tools\drop-target\README.md'
     'docs/Installer.md' = Join-Path $source 'tools\installer\README.md'
@@ -135,6 +153,7 @@ $sources = @{
     'docs/LaunchTargets.html' = Join-Path $binaryDirectory 'docs\LaunchTargets.html'
     'docs/Appearance.html' = Join-Path $binaryDirectory 'docs\Appearance.html'
 }
+if ($PackingListSignerSha256) { $sources['Launcher.payload.p7s'] = Join-Path $binaryDirectory 'Launcher.payload.p7s' }
 if ($ArchiveBuildId) {
     $sources['ArchiveRecovery.ps1'] = Join-Path $buildRoot 'generated-resources\ArchiveRecovery.ps1'
     $sources['ArchiveRestoreJournal.ps1'] = Join-Path $source 'tools\installer\ArchiveRestoreJournal.ps1'
@@ -151,13 +170,16 @@ foreach ($name in $required) {
 # the system ANSI code page. Check the compiled resource, including its Unicode.
 $productName = 'D' + [char]0x0142 + 'ugosz Launcher'
 $copyright = 'Copyright ' + [char]0x00a9 + ' 2026 John D' + [char]0x0142 + 'ugosz'
-foreach ($name in @($mainName, 'LauncherDrop.exe', 'LauncherSvgExtractor.exe')) {
+$mainMetadata = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $stage $mainName))
+foreach ($name in $executableVersions.Keys) {
     $version = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $stage $name))
     $expectedProduct = $productName
     $expectedCopyright = $copyright
     if ($name -ceq 'LauncherSvgExtractor.exe') {
         $expectedProduct += ' SVG Extractor'
         $expectedCopyright = 'Copyright (c) 2026 John D' + [char]0x0142 + 'ugosz'
+    } elseif ($name -ceq 'Launcher Setup.exe') {
+        $expectedProduct = 'Launcher Setup'
     }
     Check ($version.ProductName -ceq $expectedProduct) "Incorrect product identity in $name."
     Check ($version.LegalCopyright -ceq $expectedCopyright) "Missing or incorrect copyright in $name."
@@ -165,24 +187,23 @@ foreach ($name in @($mainName, 'LauncherDrop.exe', 'LauncherSvgExtractor.exe')) 
     if ($name -ceq $mainName) { $originalName = 'Launcher.exe' }
     $internalName = [IO.Path]::GetFileNameWithoutExtension($originalName)
     if ($name -ceq 'LauncherSvgExtractor.exe') { $internalName = $originalName }
+    elseif ($name -ceq 'Launcher Setup.exe') { $internalName = 'LauncherSetup' }
     Check ($version.InternalName -ceq $internalName) "Incorrect internal name in $name."
     Check ($version.OriginalFilename -ceq $originalName) "Incorrect original filename in $name."
-    if ($name -ceq 'LauncherSvgExtractor.exe') { continue }
+    $versionLabel = $executableVersions[$name]
+    $expectedVersion = [Version]$versionLabel
     Check ($version.ProductVersion -ceq "$($expectedVersion.Major).$($expectedVersion.Minor)") "Incorrect product series in $name."
     Check ($version.ProductMajorPart -eq $expectedVersion.Major -and $version.ProductMinorPart -eq $expectedVersion.Minor -and
         $version.ProductBuildPart -eq 0 -and $version.ProductPrivatePart -eq 0) "Incorrect numeric product version in $name."
-    Check ($version.FileVersion -ceq $displayVersion -and $version.FileMajorPart -eq $expectedVersion.Major -and
+    Check ($version.FileVersion -ceq $versionLabel -and $version.FileMajorPart -eq $expectedVersion.Major -and
         $version.FileMinorPart -eq $expectedVersion.Minor -and $version.FileBuildPart -eq [Math]::Max(0, $expectedVersion.Build) -and
         $version.FilePrivatePart -eq [Math]::Max(0, $expectedVersion.Revision)) "Incorrect file version in $name."
     Check ($version.Comments -cin @('Launcher distribution: Prerelease', 'Launcher distribution: Beta', 'Launcher distribution: Release', 'Launcher distribution: Special')) "Missing distribution kind in $name."
-    Check ($version.IsPreRelease -eq ($version.Comments -cne 'Launcher distribution: Release')) "Incorrect prerelease flag in $name."
+    Check ($version.Comments -ceq $mainMetadata.Comments) "Executable distribution differs from Launcher: $name."
+    if ($name -cne 'LauncherSvgExtractor.exe') {
+        Check ($version.IsPreRelease -eq ($version.Comments -cne 'Launcher distribution: Release')) "Incorrect prerelease flag in $name."
+    }
 }
-
-$extractorMetadata = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $stage 'LauncherSvgExtractor.exe'))
-Check ($extractorMetadata.ProductVersion -ceq '1.1') 'Incorrect SVG Extractor product version.'
-Check ($extractorMetadata.FileVersion -cmatch '^1\.1\.0\.[1-9][0-9]*$') 'SVG Extractor needs its own four-part file version.'
-$mainMetadata = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $stage $mainName))
-Check ($extractorMetadata.Comments -ceq $mainMetadata.Comments) 'SVG Extractor distribution differs from Launcher.'
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [IO.Compression.ZipFile]::OpenRead($archivePath)

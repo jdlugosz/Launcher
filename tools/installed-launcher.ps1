@@ -100,6 +100,7 @@ function Get-LauncherOptionalCompanionFiles([string]$SourceDirectory) {
         'docs\Launcher.html', 'docs\LauncherDrop.html', 'docs\Installer.html', 'docs\SvgExtractor.html',
         'docs\advanced-icon-catalog.html', 'docs\FileLocations.html',
         'docs\Configuration.html', 'docs\LaunchTargets.html', 'docs\Appearance.html',
+        'examples\Icons\many-colors.svg', 'examples\Icons\desktop.ini', 'examples\Icons\folder.ico',
         'Maintenance.ps1', 'Uninstall.cmd', 'Discovery.ps1', 'Processes.ps1', 'Lifecycle.ps1', 'Deployment.ps1', 'Registration.ps1', 'WindowTextQuery.cs')) {
         $path = Join-Path $SourceDirectory $name
         if (!(Test-Path -LiteralPath $path -PathType Leaf)) { continue }
@@ -139,8 +140,16 @@ function Copy-LauncherImmutable([string] $Source, [string] $Destination) {
             throw "Preserved file already exists with different contents: $Destination"
         }
     } else { [IO.File]::Copy($Source, $Destination, $false) }
-    if ((Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash -ne $hash) {
-        throw "Copied file failed verification: $Destination"
+    try {
+        if ((Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash -ne $hash) {
+            throw "Copied file failed verification: $Destination"
+        }
+        if ([IO.Path]::GetExtension($Destination) -in @('.exe', '.cmd', '.ps1')) {
+            Unblock-File -LiteralPath $Destination -ErrorAction Stop
+        }
+    } catch {
+        if (!$existing) { [IO.File]::Delete($Destination) }
+        throw
     }
     return $hash
 }

@@ -2,6 +2,7 @@
 
 #include <windows.h>
 #include <shlobj.h>
+#include <propkey.h>
 #include <wrl/client.h>
 
 #include <memory>
@@ -29,6 +30,28 @@ inline std::wstring shell_target(IShellItem* item) {
     TaskString path(name);
     if (SUCCEEDED(path_result) && path && *path) { return path.get(); }
 
+    // Applications (including Start/search results) can expose a bare AUMID
+    // even when asked for a desktop-absolute parsing name. Qualify it in the
+    // Applications namespace instead of treating it as an executable path.
+    Microsoft::WRL::ComPtr<IShellItem2> properties;
+    PWSTR id = nullptr;
+    if (SUCCEEDED(item->QueryInterface(IID_PPV_ARGS(&properties))) &&
+        SUCCEEDED(properties->GetString(PKEY_AppUserModel_ID, &id))) {
+        TaskString app_id(id);
+        if (app_id && *app_id) {
+            std::wstring target = L"shell:AppsFolder\\" + std::wstring(app_id.get());
+            Microsoft::WRL::ComPtr<IShellItem2> application;
+            if (SUCCEEDED(SHCreateItemFromParsingName(target.c_str(), nullptr, IID_PPV_ARGS(&application)))) {
+                PWSTR recovered_id = nullptr;
+                const HRESULT read = application->GetString(PKEY_AppUserModel_ID, &recovered_id);
+                TaskString owned_id(recovered_id);
+                if (SUCCEEDED(read) && owned_id && std::wstring_view(owned_id.get()) == app_id.get()) {
+                    return target;
+                }
+            }
+        }
+    }
+
     name = nullptr;
     const HRESULT result = item->GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING, &name);
     TaskString parsing_name(name);
@@ -51,7 +74,7 @@ inline std::wstring shell_target(IShellItem* item) {
     return target;
 }
 
-inline std::wstring format_entry(std::wstring_view target) {
+inline std::wstring quoted_value(std::wstring_view target, bool escape_macros) {
     if (target.empty() || target.find(L'\0') != target.npos) {
         throw std::runtime_error("The target is empty or contains a NUL character.");
     }
@@ -59,12 +82,12 @@ inline std::wstring format_entry(std::wstring_view target) {
     for (const wchar_t ch : target) {
         if (ch == L'\'' || ch < 0x20 || ch == 0x7f) { basic = true; }
     }
-    std::wstring result = L"    { target = ";
+    std::wstring result;
     result += basic ? L'"' : L'\'';
     constexpr wchar_t hex[] = L"0123456789abcdef";
     for (const wchar_t ch : target) {
-        if (ch == L'$') { result += L"$$"; }
-        else if (ch == L'%') { result += L"$/"; }
+        if (escape_macros && ch == L'$') { result += L"$$"; }
+        else if (escape_macros && ch == L'%') { result += L"$/"; }
         else if (basic && (ch == L'\\' || ch == L'"')) { result += L'\\'; result += ch; }
         else if (basic && (ch < 0x20 || ch == 0x7f)) {
             result += L"\\u00";
@@ -73,8 +96,24 @@ inline std::wstring format_entry(std::wstring_view target) {
         } else { result += ch; }
     }
     result += basic ? L'"' : L'\'';
-    result += L" },\r\n";
     return result;
+}
+
+inline std::wstring format_entry(std::wstring_view target, std::wstring_view label = {}) {
+    auto result = L"    { target = " + quoted_value(target, true);
+    if (!label.empty()) { result += L", label = " + quoted_value(label, false); }
+    return result + L" },\r\n";
+}
+
+inline std::wstring shell_entry(IShellItem* item) {
+    const auto target = shell_target(item);
+    if (target.starts_with(L"shell:AppsFolder\\")) {
+        PWSTR caption = nullptr;
+        const HRESULT read = item->GetDisplayName(SIGDN_NORMALDISPLAY, &caption);
+        TaskString owned(caption);
+        if (SUCCEEDED(read) && owned && *owned) { return format_entry(target, owned.get()); }
+    }
+    return format_entry(target);
 }
 
 } // namespace launcher::drop

@@ -4,7 +4,11 @@
 
 Right-click a tab or an empty part of the panel and choose **Edit configuration**.
 **Open configuration folder** opens the same file's parent in Explorer and selects
-the file. Save your changes, then choose **Restart** to reload the configuration,
+the file. The submenu labeled with the active filename, such as **Launcher.toml file**,
+contains the file's Windows commands, including **Open with** and any installed
+Git commands available for that file.
+
+Save your changes, then choose **Restart / Reload** to reload the configuration,
 palettes, and saved adjustments. The current dock stays available while the
 replacement loads. A configuration error leaves the current dock running and
 shows the error. **Quit** cancels a restart in progress.
@@ -27,8 +31,8 @@ Launcher.exe "D:\Layouts\Studio.toml"
 `--config "D:\Layouts\Studio.toml"` selects the same file. Relative names
 are looked up in the portable executable directory when applicable, then the
 user's Launcher AppData folder. Create an explicitly named profile before
-launching it. Multiple profiles can run at the same time. **Restart** reloads
-only the drawer and profile you use it on.
+launching it. Multiple profiles can run at the same time. **Restart / Reload**
+reloads only the drawer and profile you use it on.
 
 Setup preserves existing settings and can update exact stock guide or demo
 entries. Its configuration backups are named

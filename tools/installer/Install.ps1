@@ -490,7 +490,7 @@ function Test-LauncherUnchangedUpgradeProfile {
     try {
         $startup = Get-LauncherStartupPlan $Discovery $Request.DestinationDirectory -StartOnSignIn $StartOnSignIn
         if ($startup.Action -cnotin @('None', 'Keep')) { return $false }
-        foreach ($relative in @('Launcher.toml', 'Demos\demo_many_colors.toml', 'Icons\many-colors.svg')) {
+        foreach ($relative in @('Launcher.toml', 'Demos\demo_many_colors.toml', 'Icons\many-colors.svg', 'Icons\desktop.ini', 'Icons\folder.ico')) {
             $path = Join-Path $script:userDataDirectory $relative
             [void](Assert-LauncherSetupDirectory ([IO.Path]::GetDirectoryName($path)))
             $entry = Get-LauncherSetupEntry $path
@@ -605,7 +605,8 @@ function Complete-Installation {
             -TemplatePath (Join-Path $script:packageDirectory 'examples\demo_many_colors.toml') `
             -UserDataDirectory $script:userDataDirectory
         $script:finishDetails.Text += "`r`n`r`n" + $demoResult
-        $iconResult = Initialize-LauncherInstalledDemoIcon -PackageDirectory $script:packageDirectory -UserDataDirectory $script:userDataDirectory
+        $iconResult = Initialize-LauncherInstalledIcons -InstalledDirectory $script:installRequest.DestinationDirectory `
+            -PackageDirectory $script:packageDirectory -UserDataDirectory $script:userDataDirectory
         $script:finishDetails.Text += "`r`n`r`n" + $iconResult
         # Adopt a portable configuration first. Otherwise seed only a missing
         # default for the initiating user, never the elevated worker's account.

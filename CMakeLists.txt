@@ -19,6 +19,44 @@ project(Launcher VERSION 1.1.0 LANGUAGES CXX RC)
 set(LAUNCHER_DISTRIBUTION_KIND "Prerelease" CACHE STRING "Distribution kind: Prerelease, Beta or Special (Release requires LAUNCHER_RELEASE_PACKAGE)")
 set_property(CACHE LAUNCHER_DISTRIBUTION_KIND PROPERTY STRINGS Prerelease Beta Special)
 set(LAUNCHER_PACKAGE_REVISION "0" CACHE STRING "Reserved fourth version component; zero for ordinary development builds")
+set(LAUNCHER_DROP_VERSION "1.1.0.45" CACHE STRING "Independent Launcher Drop file version")
+set(LAUNCHER_EXTRACTOR_VERSION "1.1.0.38" CACHE STRING "Independent SVG Extractor file version")
+set(LAUNCHER_SETUP_VERSION "1.1.0.46" CACHE STRING "Independent Launcher Setup file version")
+foreach(component IN ITEMS DROP EXTRACTOR SETUP)
+    set(version "${LAUNCHER_${component}_VERSION}")
+    if(NOT version MATCHES "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$")
+        message(FATAL_ERROR "LAUNCHER_${component}_VERSION requires four numeric components.")
+    endif()
+    set(LAUNCHER_${component}_PRODUCT_VERSION "${CMAKE_MATCH_1}.${CMAKE_MATCH_2}")
+    set(LAUNCHER_${component}_PRODUCT_VERSION_RESOURCE "${CMAKE_MATCH_1},${CMAKE_MATCH_2},0,0")
+    string(REPLACE "." "," LAUNCHER_${component}_VERSION_RESOURCE "${version}")
+    string(REPLACE "." ";" components "${version}")
+    foreach(part IN LISTS components)
+        if(part GREATER 65535)
+            message(FATAL_ERROR "LAUNCHER_${component}_VERSION components cannot exceed 65535.")
+        endif()
+    endforeach()
+endforeach()
+set(LAUNCHER_SIGN_EXE_SCRIPT "" CACHE FILEPATH "Optional PowerShell script to Authenticode-sign one EXE in place")
+set(LAUNCHER_SIGNED_EXE_DIRECTORY "" CACHE PATH "Durable signed EXE store shared by package build trees")
+set(LAUNCHER_SIGN_PACKING_LIST_SCRIPT "" CACHE FILEPATH "Optional PowerShell script to sign the Setup packing list with detached CMS")
+set(LAUNCHER_PACKING_LIST_SIGNING_CERTIFICATE "" CACHE FILEPATH "DER public certificate for Setup packing-list signatures")
+if(LAUNCHER_SIGN_PACKING_LIST_SCRIPT OR LAUNCHER_PACKING_LIST_SIGNING_CERTIFICATE)
+    if(NOT EXISTS "${LAUNCHER_SIGN_PACKING_LIST_SCRIPT}" OR IS_DIRECTORY "${LAUNCHER_SIGN_PACKING_LIST_SCRIPT}" OR
+       NOT EXISTS "${LAUNCHER_PACKING_LIST_SIGNING_CERTIFICATE}" OR IS_DIRECTORY "${LAUNCHER_PACKING_LIST_SIGNING_CERTIFICATE}")
+        message(FATAL_ERROR "Configure both LAUNCHER_SIGN_PACKING_LIST_SCRIPT and LAUNCHER_PACKING_LIST_SIGNING_CERTIFICATE to sign the Setup packing list.")
+    endif()
+endif()
+if(LAUNCHER_SIGN_EXE_SCRIPT OR LAUNCHER_SIGNED_EXE_DIRECTORY)
+    if(NOT EXISTS "${LAUNCHER_SIGN_EXE_SCRIPT}" OR IS_DIRECTORY "${LAUNCHER_SIGN_EXE_SCRIPT}" OR NOT LAUNCHER_SIGNED_EXE_DIRECTORY)
+        message(FATAL_ERROR "Configure both LAUNCHER_SIGN_EXE_SCRIPT and LAUNCHER_SIGNED_EXE_DIRECTORY to sign EXEs.")
+    endif()
+    if(NOT LAUNCHER_SIGN_PACKING_LIST_SCRIPT)
+        message(FATAL_ERROR "Signing EXEs requires a signed Setup packing list.")
+    endif()
+    set(LAUNCHER_SIGNED_BUILD_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/signed")
+    set(LAUNCHER_SIGNED_CHECK_ARGUMENTS -SignedExecutableDirectory "${LAUNCHER_SIGNED_BUILD_DIRECTORY}")
+endif()
 if(NOT LAUNCHER_PACKAGE_REVISION MATCHES "^(0|[1-9][0-9]*)$" OR LAUNCHER_PACKAGE_REVISION GREATER 65535)
     message(FATAL_ERROR "LAUNCHER_PACKAGE_REVISION must be an integer from 0 to 65535.")
 endif()
@@ -35,6 +73,9 @@ endif()
 # The source and vcpkg keep three components; numbered packages reserve the
 # fourth before resource compilation in their own build tree.
 set(LAUNCHER_BINARY_VERSION "${PROJECT_VERSION}.${LAUNCHER_PACKAGE_REVISION}")
+if(LAUNCHER_SIGN_EXE_SCRIPT)
+    set(launcher_stamp_signed_version "${LAUNCHER_BINARY_VERSION}")
+endif()
 set(LAUNCHER_DISPLAY_VERSION "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}")
 if(LAUNCHER_PACKAGE_REVISION GREATER 0)
     set(LAUNCHER_DISPLAY_VERSION "${LAUNCHER_BINARY_VERSION}")
@@ -79,6 +120,11 @@ function(launcher_validate_archive_signer path)
         set(${ARGV1} "${certificate_hex}" PARENT_SCOPE)
     endif()
 endfunction()
+if(LAUNCHER_SIGN_PACKING_LIST_SCRIPT)
+    launcher_validate_archive_signer("${LAUNCHER_PACKING_LIST_SIGNING_CERTIFICATE}")
+    file(SHA256 "${LAUNCHER_PACKING_LIST_SIGNING_CERTIFICATE}" LAUNCHER_PACKING_LIST_SIGNER_SHA256)
+    set(LAUNCHER_PACKING_CHECK_ARGUMENTS -PackingListSignerSha256 "${LAUNCHER_PACKING_LIST_SIGNER_SHA256}")
+endif()
 if(LAUNCHER_ARCHIVE_BUILD_ID OR LAUNCHER_ARCHIVE_SIGNING_CERTIFICATE OR LAUNCHER_ARCHIVE_ADDITIONAL_SIGNING_CERTIFICATE)
     string(LENGTH "${LAUNCHER_ARCHIVE_BUILD_ID}" archive_build_id_length)
     if(NOT LAUNCHER_ARCHIVE_BUILD_ID MATCHES "^[a-z0-9][a-z0-9_-]*$" OR
@@ -148,6 +194,8 @@ foreach(palette_file IN LISTS LAUNCHER_PALETTE_FILES)
 endforeach()
 add_custom_target(LauncherColorResources DEPENDS ${LAUNCHER_COMPACT_COLOR_FILES})
 set(LAUNCHER_DEMO_ICON "${LAUNCHER_GENERATED_RESOURCES}/many-colors.svg")
+set(LAUNCHER_ICONS_DESKTOP_INI "${CMAKE_CURRENT_SOURCE_DIR}/examples/Icons/desktop.ini")
+set(LAUNCHER_ICONS_FOLDER_ICON "${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher.ico")
 add_custom_command(OUTPUT "${LAUNCHER_DEMO_ICON}"
     COMMAND "${LAUNCHER_POWERSHELL_EXECUTABLE}" -NoProfile -ExecutionPolicy Bypass
         -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/build-demo-icon.ps1"
@@ -157,7 +205,7 @@ add_custom_target(LauncherDemoIcon DEPENDS "${LAUNCHER_DEMO_ICON}")
 set(LAUNCHER_COLORS_RC "${LAUNCHER_GENERATED_RESOURCES}/colors.generated.rc")
 configure_file(resources/color_resources.rc.in "${LAUNCHER_COLORS_RC}" @ONLY)
 set_source_files_properties("${LAUNCHER_COLORS_RC}" PROPERTIES OBJECT_DEPENDS
-    "${LAUNCHER_COMPACT_COLOR_FILES};${LAUNCHER_DEMO_ICON};${CMAKE_CURRENT_SOURCE_DIR}/examples/demo_many_colors.toml;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher_resource.h")
+    "${LAUNCHER_COMPACT_COLOR_FILES};${CMAKE_CURRENT_SOURCE_DIR}/examples/demo_many_colors.toml;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher_resource.h")
 configure_file(resources/launcher_version.h.in
     "${LAUNCHER_GENERATED_RESOURCES}/launcher_version.h" @ONLY)
 configure_file(resources/app.manifest.in
@@ -184,6 +232,7 @@ add_custom_target(LauncherBuildStamp
         "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}"
         "-DBUILD_CONFIGURATION=$<CONFIG>"
         "-DRELEASE_VERSION=$<IF:$<BOOL:${LAUNCHER_RELEASE_PACKAGE}>,${PROJECT_VERSION},>"
+        "-DSIGNED_VERSION=${launcher_stamp_signed_version}"
         "-DBUILD_INSTRUMENTATION=${LAUNCHER_BUILD_INSTRUMENTATION}"
         "-DBUILD_FLAGS=${CMAKE_CXX_FLAGS} ${CMAKE_EXE_LINKER_FLAGS} $<$<CONFIG:Debug>:${CMAKE_CXX_FLAGS_DEBUG} ${CMAKE_EXE_LINKER_FLAGS_DEBUG}>$<$<CONFIG:Release>:${CMAKE_CXX_FLAGS_RELEASE} ${CMAKE_EXE_LINKER_FLAGS_RELEASE}>$<$<CONFIG:RelWithDebInfo>:${CMAKE_CXX_FLAGS_RELWITHDEBINFO} ${CMAKE_EXE_LINKER_FLAGS_RELWITHDEBINFO}>"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/generate-build-info.cmake"
@@ -204,6 +253,9 @@ foreach(configuration IN LISTS LAUNCHER_RESOURCE_CONFIGURATIONS)
         "${LAUNCHER_GENERATED_RESOURCES}/${configuration}/launcher_build.h;${LAUNCHER_GENERATED_RESOURCES}/launcher.generated.manifest;${LAUNCHER_GENERATED_RESOURCES}/launcher_version.h;${LAUNCHER_GENERATED_RESOURCES}/UpdaterBootstrap.ps1;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher.rc;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher.ico;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher-recovery.ico;${CMAKE_CURRENT_SOURCE_DIR}/resources/no-action-ding.wav;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher_resource.h;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending_overlay.rc;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending_overlay_resource.h;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending-blinds-4.svg;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending-blinds-5.svg;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending-blinds-6.svg")
 endforeach()
 set(LAUNCHER_RC "${LAUNCHER_GENERATED_RESOURCES}/$<CONFIG>/launcher.generated.rc")
+# CMake can inspect target sources without a configuration while resolving
+# dependencies on package outputs. The resource itself is config-specific.
+set_source_files_properties("${LAUNCHER_GENERATED_RESOURCES}/launcher.generated.rc" PROPERTIES GENERATED TRUE)
 function(launcher_resources target)
     target_sources(${target} PRIVATE "${LAUNCHER_RC}")
     target_include_directories(${target} PRIVATE resources "${LAUNCHER_GENERATED_RESOURCES}")
@@ -277,7 +329,7 @@ target_compile_definitions(LauncherOptions INTERFACE
 target_compile_options(LauncherOptions INTERFACE
     "$<$<COMPILE_LANGUAGE:CXX>:/W4;/WX;/Zi>")
 target_link_options(LauncherOptions INTERFACE
-    /DEBUG:FULL /DYNAMICBASE /NXCOMPAT
+    "$<$<NOT:$<AND:$<CONFIG:Release>,$<BOOL:$<TARGET_PROPERTY:LAUNCHER_NO_RELEASE_PDB>>>>:/DEBUG:FULL>" /DYNAMICBASE /NXCOMPAT
     "$<$<NOT:$<CONFIG:Debug>>:/OPT:REF>"
     "$<$<NOT:$<CONFIG:Debug>>:/OPT:ICF>")
 
@@ -292,7 +344,7 @@ add_library(LauncherCore STATIC
 target_include_directories(LauncherCore PUBLIC include PRIVATE resources)
 # Every executable using the core receives the same embedded stock palettes.
 target_sources(LauncherCore INTERFACE "$<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXECUTABLE>:${LAUNCHER_COLORS_RC}>")
-add_dependencies(LauncherCore LauncherColorResources LauncherDemoIcon)
+add_dependencies(LauncherCore LauncherColorResources)
 target_link_libraries(LauncherCore PUBLIC LauncherOptions tomlplusplus::tomlplusplus PRIVATE LauncherResources shell32 ole32)
 launcher_use_std_module(LauncherCore)
 if(LAUNCHER_USE_JMD_MODULES)
@@ -393,6 +445,7 @@ add_custom_command(TARGET Launcher POST_BUILD
 add_custom_command(TARGET Launcher POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:Launcher>/resources"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${LAUNCHER_DEMO_ICON}" "$<TARGET_FILE_DIR:Launcher>/resources/many-colors.svg")
+add_dependencies(Launcher LauncherDemoIcon)
 # The sample may change on an up-to-date build; never copy over user settings.
 add_custom_target(LauncherConfiguration ALL
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different
@@ -408,6 +461,11 @@ add_custom_target(LauncherConfiguration ALL
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different
         ${LAUNCHER_EXAMPLE_FILES}
         "$<TARGET_FILE_DIR:Launcher>/examples"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:Launcher>/examples/Icons"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        "${LAUNCHER_DEMO_ICON}" "${LAUNCHER_ICONS_DESKTOP_INI}" "$<TARGET_FILE_DIR:Launcher>/examples/Icons"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        "${LAUNCHER_ICONS_FOLDER_ICON}" "$<TARGET_FILE_DIR:Launcher>/examples/Icons/folder.ico"
     DEPENDS Launcher
     COMMENT "Updating the bundled default, license, dependency notices and copyable examples")
 
@@ -865,6 +923,7 @@ if(NOT LAUNCHER_VERSION_TEST_HOOKS AND LAUNCHER_BUILD_INSTRUMENTATION STREQUAL "
         COMMENT "Rendering offline HTML guides from Markdown" VERBATIM)
     add_custom_target(LauncherGuides ALL DEPENDS ${LAUNCHER_HTML_GUIDE_FILES})
     add_dependencies(Launcher LauncherGuides)
+    add_dependencies(LauncherDrop LauncherGuides)
     set(LAUNCHER_EXTRACTOR_RELEASE_ARGUMENTS "")
     if(LAUNCHER_RELEASE_PACKAGE)
         list(APPEND LAUNCHER_EXTRACTOR_RELEASE_ARGUMENTS -ReleasePackage -ReleaseVersion "${PROJECT_VERSION}")
@@ -873,6 +932,7 @@ if(NOT LAUNCHER_VERSION_TEST_HOOKS AND LAUNCHER_BUILD_INSTRUMENTATION STREQUAL "
         COMMAND "${LAUNCHER_POWERSHELL_EXECUTABLE}" -NoProfile -ExecutionPolicy Bypass
             -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/build-svg-extractor.ps1"
             -OutputDirectory "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>"
+            -Version "${LAUNCHER_EXTRACTOR_VERSION}" -ProductVersion "${LAUNCHER_EXTRACTOR_PRODUCT_VERSION}"
             -DistributionKind "${LAUNCHER_DISTRIBUTION_KIND}"
             -CMake "${CMAKE_COMMAND}" -Git "${GIT_EXECUTABLE}"
             ${LAUNCHER_EXTRACTOR_RELEASE_ARGUMENTS}
@@ -895,12 +955,37 @@ if(NOT LAUNCHER_VERSION_TEST_HOOKS AND LAUNCHER_BUILD_INSTRUMENTATION STREQUAL "
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/advanced-icon-catalog/svg-extractor.manifest"
         COMMENT "Building the independently versioned SVG Extractor" VERBATIM)
     add_dependencies(Launcher LauncherSvgExtractor)
-    install(PROGRAMS "$<TARGET_FILE:Launcher>" DESTINATION . RENAME "${LAUNCHER_EXECUTABLE_NAME}")
-    install(PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/LauncherSvgExtractor.exe" DESTINATION .)
+    set(launcher_payload "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/Launcher.exe")
+    set(drop_payload "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/LauncherDrop.exe")
+    set(extractor_payload "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/LauncherSvgExtractor.exe")
+    set(launcher_payload_dependencies Launcher LauncherDrop LauncherSvgExtractor)
+    if(LAUNCHER_SIGN_EXE_SCRIPT)
+        function(launcher_signed_executable output source target filename version)
+            set(signed "${LAUNCHER_SIGNED_BUILD_DIRECTORY}/${filename}")
+            add_custom_command(OUTPUT "${signed}"
+                COMMAND "${LAUNCHER_POWERSHELL_EXECUTABLE}" -NoProfile -ExecutionPolicy Bypass
+                    -File "${PROJECT_SOURCE_DIR}/tools/sign-executable.ps1"
+                    -Source "${source}" -Output "${signed}" -Version "${version}"
+                    -Signer "${LAUNCHER_SIGN_EXE_SCRIPT}" -Store "${LAUNCHER_SIGNED_EXE_DIRECTORY}" -Configuration "$<CONFIG>"
+                DEPENDS "${source}" ${target} "${LAUNCHER_SIGN_EXE_SCRIPT}"
+                    "${PROJECT_SOURCE_DIR}/tools/sign-executable.ps1"
+                COMMENT "Preparing signed ${filename}" VERBATIM)
+            set(${output} "${signed}" PARENT_SCOPE)
+        endfunction()
+        launcher_signed_executable(launcher_payload "${launcher_payload}" Launcher Launcher.exe "${LAUNCHER_BINARY_VERSION}")
+        launcher_signed_executable(drop_payload "${drop_payload}" LauncherDrop LauncherDrop.exe "${LAUNCHER_DROP_VERSION}")
+        launcher_signed_executable(extractor_payload "${extractor_payload}" LauncherSvgExtractor LauncherSvgExtractor.exe "${LAUNCHER_EXTRACTOR_VERSION}")
+        add_custom_target(LauncherSignedPayload DEPENDS "${launcher_payload}" "${drop_payload}" "${extractor_payload}")
+        list(APPEND launcher_payload_dependencies LauncherSignedPayload)
+    endif()
+    install(PROGRAMS "${launcher_payload}" DESTINATION . RENAME "${LAUNCHER_EXECUTABLE_NAME}")
+    install(PROGRAMS "${drop_payload}" "${extractor_payload}" DESTINATION .)
     install(FILES Launcher.toml DESTINATION . RENAME Launcher.default.toml)
     install(FILES "${LAUNCHER_INSTALLED_STARTER}" DESTINATION .)
     install(FILES ${LAUNCHER_EXAMPLE_FILES} DESTINATION examples)
     install(FILES "${LAUNCHER_DEMO_ICON}" DESTINATION resources)
+    install(FILES "${LAUNCHER_DEMO_ICON}" "${LAUNCHER_ICONS_DESKTOP_INI}" DESTINATION examples/Icons)
+    install(FILES "${LAUNCHER_ICONS_FOLDER_ICON}" DESTINATION examples/Icons RENAME folder.ico)
     install(FILES "${LAUNCHER_GENERATED_RESOURCES}/LICENSE.txt" THIRD-PARTY-NOTICES.txt DESTINATION .)
     install(FILES "${LAUNCHER_GENERATED_RESOURCES}/README.txt" DESTINATION .)
     install(FILES tools/installer/Install.cmd tools/installer/Install.ps1
@@ -926,6 +1011,14 @@ endif()
 set(LAUNCHER_PACKAGE_NAME "Launcher-R${LAUNCHER_DISPLAY_VERSION}-windows-x64")
 if(NOT LAUNCHER_VERSION_TEST_HOOKS AND LAUNCHER_BUILD_INSTRUMENTATION STREQUAL "")
     add_subdirectory(tools/installer)
+    set(setup_payload "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/Launcher Setup.exe")
+    set(setup_payload_target LauncherSetup)
+    if(LAUNCHER_SIGN_EXE_SCRIPT)
+        launcher_signed_executable(setup_payload "${setup_payload}" LauncherSetup "Launcher Setup.exe" "${LAUNCHER_SETUP_VERSION}")
+        add_custom_target(LauncherSignedSetup ALL DEPENDS "${setup_payload}")
+        set(setup_payload_target LauncherSignedSetup)
+    endif()
+    install(PROGRAMS "${setup_payload}" DESTINATION .)
 endif()
 set(LAUNCHER_SHIPPING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/shipping/$<CONFIG>")
 set(LAUNCHER_RELEASE_PACKAGE_ARGUMENTS "")
@@ -955,20 +1048,24 @@ if(LAUNCHER_VERSION_TEST_HOOKS OR NOT LAUNCHER_BUILD_INSTRUMENTATION STREQUAL ""
     add_custom_target(LauncherZip DEPENDS LauncherStage)
     add_custom_target(LauncherShippingCheck DEPENDS LauncherZip)
 else()
+    set(component_versions -DropVersion "${LAUNCHER_DROP_VERSION}" -SetupVersion "${LAUNCHER_SETUP_VERSION}"
+        -ExtractorVersion "${LAUNCHER_EXTRACTOR_VERSION}")
     add_custom_target(LauncherStage
         COMMAND "${LAUNCHER_POWERSHELL_EXECUTABLE}" -NoProfile -ExecutionPolicy Bypass
             -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/stage-shipping.ps1" -Action Stage
             -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}" -Configuration "$<CONFIG>"
             -PackageName "${LAUNCHER_PACKAGE_NAME}" -CMake "${CMAKE_COMMAND}"
-            ${LAUNCHER_RELEASE_PACKAGE_ARGUMENTS} ${LAUNCHER_ARCHIVE_PACKAGE_ARGUMENTS}
-        DEPENDS LauncherSetup
+            ${LAUNCHER_RELEASE_PACKAGE_ARGUMENTS} ${LAUNCHER_ARCHIVE_PACKAGE_ARGUMENTS} ${component_versions}
+            ${LAUNCHER_SIGNED_CHECK_ARGUMENTS} ${LAUNCHER_PACKING_CHECK_ARGUMENTS}
+        DEPENDS ${setup_payload_target} LauncherPackingList
         COMMENT "Staging a clean extracted Launcher download" VERBATIM)
     add_custom_target(LauncherZip
         COMMAND "${LAUNCHER_POWERSHELL_EXECUTABLE}" -NoProfile -ExecutionPolicy Bypass
             -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/stage-shipping.ps1" -Action Zip
             -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}" -Configuration "$<CONFIG>"
             -PackageName "${LAUNCHER_PACKAGE_NAME}" -CMake "${CMAKE_COMMAND}"
-            ${LAUNCHER_RELEASE_PACKAGE_ARGUMENTS} ${LAUNCHER_ARCHIVE_PACKAGE_ARGUMENTS}
+            ${LAUNCHER_RELEASE_PACKAGE_ARGUMENTS} ${LAUNCHER_ARCHIVE_PACKAGE_ARGUMENTS} ${component_versions}
+            ${LAUNCHER_SIGNED_CHECK_ARGUMENTS} ${LAUNCHER_PACKING_CHECK_ARGUMENTS}
         DEPENDS LauncherStage
         COMMENT "Creating the Launcher download ZIP from its clean stage" VERBATIM)
     add_custom_target(LauncherShippingCheck
@@ -977,7 +1074,8 @@ else()
             -StageDirectory "${LAUNCHER_SHIPPING_DIRECTORY}/${LAUNCHER_PACKAGE_NAME}"
             -Archive "${LAUNCHER_SHIPPING_DIRECTORY}/${LAUNCHER_PACKAGE_NAME}.zip"
             -SourceDirectory "${CMAKE_CURRENT_SOURCE_DIR}" -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}"
-            -LicenseFile "${LAUNCHER_LICENSE_FILE}" ${LAUNCHER_ARCHIVE_PACKAGE_ARGUMENTS}
+            -LicenseFile "${LAUNCHER_LICENSE_FILE}" ${LAUNCHER_ARCHIVE_PACKAGE_ARGUMENTS} ${component_versions}
+            ${LAUNCHER_SIGNED_CHECK_ARGUMENTS} ${LAUNCHER_PACKING_CHECK_ARGUMENTS}
         COMMAND ${LAUNCHER_INSTALLER_CHECK} -NoProfile -ExecutionPolicy Bypass
             -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/package-entry-points.ps1"
             -EntryPointScript "${CMAKE_CURRENT_SOURCE_DIR}/tools/zip-entry-points.ps1"

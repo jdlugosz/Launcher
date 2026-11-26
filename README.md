@@ -28,7 +28,7 @@ configuration opens the offline documentation from its **Launcher guide** icon.
   An icon with no target is a placeholder.
 - Right-click a tab or an empty part of the dock for **Adjust sizes...**,
   **Edit configuration**, **Open configuration folder**, **About…**,
-  **Hide**, **Restart**, or **Quit**.
+  **Hide**, **Restart / Reload**, or **Quit**.
 - To bring the dock back after **Hide**, click its taskbar button.
 
 The starter's **Examples** page includes **Try the many-colors demo**. It opens
@@ -37,7 +37,7 @@ a separate dock with its own settings.
 ## Configure Launcher
 
 Choose **Edit configuration** to open the active TOML file. Save changes, then
-choose **Restart** to reload it. The [starter configuration](Launcher.toml)
+choose **Restart / Reload** to reload it. The [starter configuration](Launcher.toml)
 contains examples below its `%STOP` line. Copy an example into the active
 settings above that line before editing it.
 

@@ -33,6 +33,26 @@ function Write-LauncherPackageReceipt([string] $Path, [object] $Receipt, [switch
     }
 }
 
+# Protected by the same lock as package reservations. Setup embeds the exact
+# package payload and needs a new identity even across distribution kinds.
+function New-LauncherSetupVersion([string] $StateDirectory, [version] $MinimumVersion) {
+    $path = Join-Path $StateDirectory 'setup-version.json'
+    $exists = Test-Path -LiteralPath $path -PathType Leaf
+    $latest = $MinimumVersion
+    if ($exists) {
+        $state = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+        $previous = [version]$state.LastVersion
+        if ($state.Schema -ne 1 -or $previous.Revision -lt 0 -or $previous.Revision -gt 65535) {
+            throw "Invalid Setup version state: $path"
+        }
+        if ($previous -gt $latest) { $latest = $previous }
+    }
+    if ($latest.Revision -ge 65535) { throw 'Setup exhausted its fourth version component. Advance LAUNCHER_SETUP_VERSION.' }
+    $next = '{0}.{1}.{2}.{3}' -f $latest.Major, $latest.Minor, $latest.Build, ($latest.Revision + 1)
+    Write-LauncherPackageReceipt $path ([ordered]@{ Schema = 1; LastVersion = $next }) -Create:(!$exists)
+    return $next
+}
+
 # Caller must hold Open-LauncherPackageState until the package finishes. Each
 # reserved receipt is permanent even if configure, compilation or checking fails.
 function New-LauncherPackageReservation([string] $StateDirectory, [string] $Version, [string] $Kind, [string] $Commit) {

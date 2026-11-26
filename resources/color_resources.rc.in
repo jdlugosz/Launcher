@@ -9,4 +9,3 @@ colors-dark.toml LAUNCHER_TOML_RESOURCE "@LAUNCHER_COMPACT_COLOR_DIRECTORY@/colo
 
 // Immutable starter data for installed accounts; editable copies live in AppData.
 DEMO_CONFIGURATION RCDATA "@CMAKE_CURRENT_SOURCE_DIR@/examples/demo_many_colors.toml"
-DEMO_ICON RCDATA "@LAUNCHER_DEMO_ICON@"

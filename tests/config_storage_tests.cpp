@@ -468,6 +468,12 @@ TEST_CASE("Configuration recovery chooses the installed starter only in installe
     const auto demo_template = program / "examples" / "demo_many_colors.toml";
     const auto demo_text = "# Personal demo seed\n" + std::string(valid_default);
     write_bytes(demo_template, demo_text);
+    const auto bundled_icons = program / "examples" / "Icons";
+    fs::create_directories(bundled_icons / "nested");
+    write_bytes(bundled_icons / "many-colors.svg", "<svg/>");
+    write_bytes(bundled_icons / "desktop.ini", "[.ShellClassInfo]\r\nIconFile=folder.ico\r\nIconIndex=0\r\n");
+    write_bytes(bundled_icons / "folder.ico", std::string_view("\0\1\0\2", 4));
+    write_bytes(bundled_icons / "nested" / "sample.svg", "<svg><!-- nested --></svg>");
     const auto demo_configuration = user / "Demos" / "demo_many_colors.toml";
     const launcher::FileLookup installed_files(installed_executable(), user);
     const launcher::FileLookup portable_files(program / "Launcher.exe", user);
@@ -476,7 +482,13 @@ TEST_CASE("Configuration recovery chooses the installed starter only in installe
         result = launcher::ensure_user_configuration(user, portable_template, installed_files);
         REQUIRE(read_bytes(result) == installed_text);
         REQUIRE(read_bytes(demo_configuration).find("All bundled color names") != std::string::npos);
-        REQUIRE(fs::exists(user / "Icons" / "many-colors.svg"));
+        const auto icons = user / "Icons";
+        for (const auto& file : {"many-colors.svg", "desktop.ini", "folder.ico", "nested/sample.svg"}) {
+            REQUIRE(read_bytes(icons / file) == read_bytes(bundled_icons / file));
+        }
+        constexpr DWORD ini_flags = FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
+        REQUIRE((GetFileAttributesW((icons / "desktop.ini").c_str()) & ini_flags) == ini_flags);
+        REQUIRE((GetFileAttributesW(icons.c_str()) & FILE_ATTRIBUTE_READONLY) != 0);
         REQUIRE_FALSE(fs::exists(installed_files.runtime_path(demo_configuration)));
         const auto loaded = launcher::load_configuration_files(result, installed_files);
         const auto executable = installed_files.executable().u8string();
@@ -486,6 +498,7 @@ TEST_CASE("Configuration recovery chooses the installed starter only in installe
         result = launcher::ensure_user_configuration(user, portable_template, portable_files);
         REQUIRE(read_bytes(result) == portable_text);
         REQUIRE_FALSE(fs::exists(user / "Demos"));
+        REQUIRE_FALSE(fs::exists(user / "Icons"));
     }
     SECTION("An older installed payload falls back when no installed variant exists") {
         fs::remove(installed_template);
@@ -605,6 +618,9 @@ TEST_CASE("An existing installed demo source restores its missing icon without c
     const auto configuration = user / "Demos" / "demo_many_colors.toml";
     const auto runtime = user / "Demos" / "demo_many_colors.runtime.toml";
     const auto icon = user / "Icons" / "many-colors.svg";
+    const auto icons = fixture.path("Icons");
+    fs::create_directory(icons);
+    write_bytes(icons / "many-colors.svg", "<svg><!-- bundled --></svg>");
     fs::create_directories(configuration.parent_path());
     const std::string customized = "# Keep my unfinished edit\n[tabs\n";
     const std::string saved = "[dock]\nposition=0.19\n";
@@ -620,8 +636,7 @@ TEST_CASE("An existing installed demo source restores its missing icon without c
     REQUIRE(read_bytes(configuration) == customized);
     REQUIRE(fs::last_write_time(configuration) == original_time);
     REQUIRE(read_bytes(runtime) == saved);
-    launcher::ResourceModule module(nullptr);
-    REQUIRE(read_bytes(icon) == module.FetchText(std::uint16_t{10}, std::string("DEMO_ICON")));
+    REQUIRE(read_bytes(icon) == read_bytes(icons / "many-colors.svg"));
 
     write_bytes(icon, "# Keep my customized icon\n");
     REQUIRE(launcher::resolve_color_demo_source(fixture.path("missing-demo.toml"), files).text == customized);
@@ -668,7 +683,7 @@ TEST_CASE("Installed demo creation does not read program directory examples", "[
         REQUIRE(fs::exists(launcher::resolve_color_demo_configuration(bundled, files)));
     }
     REQUIRE(fs::exists(directory / "demo_many_colors.toml"));
-    REQUIRE(fs::exists(user / "Icons" / "many-colors.svg"));
+    REQUIRE_FALSE(fs::exists(user / "Icons"));
     REQUIRE_FALSE(fs::exists(directory / "demo_many_colors.runtime.toml"));
     REQUIRE_FALSE(fs::exists(user / "Launcher.toml"));
     REQUIRE_FALSE(fs::exists(user / "Launcher.runtime.toml"));

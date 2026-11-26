@@ -135,6 +135,79 @@ std::string starter_resource(const char* name) {
     ResourceModule module(nullptr);
     return std::string(module.FetchText(std::uint16_t{10}, std::string(name)));
 }
+
+DWORD icon_attributes(const fs::path& path) {
+    const DWORD attributes = GetFileAttributesW(path.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES) {
+        const DWORD error = GetLastError();
+        if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) {
+            storage_error("Cannot inspect starter icon path", path, {static_cast<int>(error), std::system_category()});
+        }
+    } else if (attributes & FILE_ATTRIBUTE_REPARSE_POINT) {
+        throw ConfigError("Starter icon path must not be a reparse point: " + path_text(path));
+    }
+    return attributes;
+}
+
+void create_icon_directory(const fs::path& path) {
+    std::error_code error;
+    fs::create_directories(path, error);
+    if (error) storage_error("Cannot create starter icon directory", path, error);
+    const DWORD attributes = icon_attributes(path);
+    if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        throw ConfigError("Starter icon path must be a directory: " + path_text(path));
+    }
+}
+
+void seed_icon_file(const fs::path& source, const fs::path& destination) {
+    auto missing = [&] {
+        const DWORD attributes = icon_attributes(destination);
+        if (attributes == INVALID_FILE_ATTRIBUTES) return true;
+        if (attributes & FILE_ATTRIBUTE_DIRECTORY) {
+            throw ConfigError("Starter icon path must be a regular file: " + path_text(destination));
+        }
+        return false;
+    };
+    if (!missing()) return;
+
+    const auto directory = destination.parent_path();
+    const OwnedStagingDirectory staging(create_staging_directory(directory));
+    const auto path = staging.configuration_path();
+    const bool desktop_ini = CompareStringOrdinal(destination.filename().c_str(), -1, L"desktop.ini", -1, TRUE) == CSTR_EQUAL;
+    if (!CopyFileW(source.c_str(), path.c_str(), TRUE) ||
+        !SetFileAttributesW(path.c_str(), desktop_ini ? FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM : FILE_ATTRIBUTE_NORMAL)) {
+        storage_error("Cannot stage starter icon", source, {static_cast<int>(GetLastError()), std::system_category()});
+    }
+    if (!MoveFileExW(path.c_str(), destination.c_str(), 0)) {
+        const std::error_code error(static_cast<int>(GetLastError()), std::system_category());
+        if (!missing()) return;
+        storage_error("Cannot publish starter icon", destination, error);
+    }
+    if (desktop_ini && !SetFileAttributesW(directory.c_str(), icon_attributes(directory) | FILE_ATTRIBUTE_READONLY)) {
+        storage_error("Cannot set starter icon folder attributes", directory, {static_cast<int>(GetLastError()), std::system_category()});
+    }
+}
+
+void seed_starter_icons(const fs::path& examples, const fs::path& user_directory) {
+    const auto source = examples / L"Icons";
+    const DWORD source_attributes = icon_attributes(source);
+    if (source_attributes == INVALID_FILE_ATTRIBUTES) return;
+    if (!(source_attributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        throw ConfigError("Bundled Icons path must be a directory: " + path_text(source));
+    }
+    const auto destination = user_directory / L"Icons";
+    create_icon_directory(destination);
+    for (const auto& entry : fs::recursive_directory_iterator(source)) {
+        const auto relative = entry.path().lexically_relative(source);
+        const auto target = destination / relative;
+        const DWORD attributes = icon_attributes(entry.path());
+        if (attributes == INVALID_FILE_ATTRIBUTES) {
+            throw ConfigError("Bundled starter icon disappeared: " + path_text(entry.path()));
+        }
+        if (attributes & FILE_ATTRIBUTE_DIRECTORY) create_icon_directory(target);
+        else seed_icon_file(entry.path(), target);
+    }
+}
 fs::path create_default_configuration(const FileLookup& files,
     const std::function<bool(const fs::path&)>& offer_creation) {
     const auto directory = files.portable() ? files.executable().parent_path() : files.user_directory();
@@ -189,8 +262,7 @@ FileText resolve_color_demo_source(const fs::path& bundled_demo_path, const File
     if (files.user_directory().empty()) { throw ConfigError("No user directory is available for the color demo"); }
     const auto destination = files.user_directory() / L"Demos" / L"demo_many_colors.toml";
     if (auto source = files.read_optional_text(destination, FileFallback::exact_file)) {
-        (void)seed_file(files.user_directory() / L"Icons" / L"many-colors.svg",
-            [] { return starter_resource("DEMO_ICON"); }, files, false);
+        seed_starter_icons(bundled_demo_path.parent_path(), files.user_directory());
         return std::move(*source);
     }
     const auto created = resolve_color_demo_configuration(bundled_demo_path, files);
@@ -214,7 +286,7 @@ std::filesystem::path resolve_color_demo_configuration(const fs::path& bundled_d
             }
         }
     });
-    (void)seed_file(user / L"Icons" / L"many-colors.svg", [] { return starter_resource("DEMO_ICON"); }, files, false);
+    seed_starter_icons(bundled_demo_path.parent_path(), user);
     return result;
 }
 

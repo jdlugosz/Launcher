@@ -11,6 +11,31 @@ inline COLORREF accent_tint(COLORREF accent, unsigned strength) {
     return RGB(channel(GetRValue(accent)), channel(GetGValue(accent)), channel(GetBValue(accent)));
 }
 
+inline void rounded_frame_path(Gdiplus::GraphicsPath& outline, const RECT& bounds, UINT dpi) {
+    const float scale = static_cast<float>(dpi) / 96.0f;
+    const float inset = scale, diameter = 18.0f * scale;
+    const float left = static_cast<float>(bounds.left) + inset, top = static_cast<float>(bounds.top) + inset;
+    const float right = static_cast<float>(bounds.right) - inset, bottom = static_cast<float>(bounds.bottom) - inset;
+    outline.AddArc(left, top, diameter, diameter, 180, 90);
+    outline.AddArc(right - diameter, top, diameter, diameter, 270, 90);
+    outline.AddArc(right - diameter, bottom - diameter, diameter, diameter, 0, 90);
+    outline.AddArc(left, bottom - diameter, diameter, diameter, 90, 90);
+    outline.CloseFigure();
+}
+
+inline void paint_sources_frame(HDC dc, const RECT& bounds, UINT dpi) {
+    FillRect(dc, &bounds, GetSysColorBrush(COLOR_BTNFACE));
+    HIGHCONTRASTW contrast{sizeof(contrast)};
+    SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0);
+    const auto edge = GetSysColor((contrast.dwFlags & HCF_HIGHCONTRASTON) ? COLOR_WINDOWTEXT : COLOR_3DSHADOW);
+    Gdiplus::Graphics graphics(dc);
+    graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    Gdiplus::GraphicsPath outline;
+    rounded_frame_path(outline, bounds, dpi);
+    Gdiplus::Pen border(Gdiplus::Color(255, GetRValue(edge), GetGValue(edge), GetBValue(edge)), static_cast<float>(dpi) / 96.0f);
+    graphics.DrawPath(&border, &outline);
+}
+
 inline void paint_drop_zone(HDC dc, const RECT& bounds, UINT dpi, HICON launcher, HFONT title_font, HFONT text_font, bool active) {
     HIGHCONTRASTW contrast{sizeof(contrast)};
     SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0);
@@ -27,14 +52,9 @@ inline void paint_drop_zone(HDC dc, const RECT& bounds, UINT dpi, HICON launcher
     Gdiplus::Graphics graphics(dc);
     graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     Gdiplus::GraphicsPath outline;
-    const float inset = 1.0f * scale, diameter = 18.0f * scale;
-    const float left = static_cast<float>(bounds.left) + inset, top = static_cast<float>(bounds.top) + inset;
-    const float right = static_cast<float>(bounds.right) - inset, bottom = static_cast<float>(bounds.bottom) - inset;
-    outline.AddArc(left, top, diameter, diameter, 180, 90);
-    outline.AddArc(right - diameter, top, diameter, diameter, 270, 90);
-    outline.AddArc(right - diameter, bottom - diameter, diameter, diameter, 0, 90);
-    outline.AddArc(left, bottom - diameter, diameter, diameter, 90, 90);
-    outline.CloseFigure();
+    rounded_frame_path(outline, bounds, dpi);
+    const float top = static_cast<float>(bounds.top) + scale;
+    const float right = static_cast<float>(bounds.right) - scale, bottom = static_cast<float>(bounds.bottom) - scale;
     Gdiplus::SolidBrush background(rgba(fill));
     Gdiplus::Pen border(rgba(edge), (active ? 2.0f : 1.0f) * scale);
     graphics.FillPath(&background, &outline);

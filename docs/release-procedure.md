@@ -47,10 +47,8 @@ It runs the shipping checks and prints the completed ZIP path and SHA-256.
 The invoking Ninja build tree is not reconfigured recursively. The source's
 three-part version stays in CMake and vcpkg. Numbered prerelease and Beta packages
 share the reservation sequence for the fourth File version component.
-The native Product version is the major and
-minor series, and Launcher.exe carries the package's Git provenance. The SVG
-Extractor has its own File version. The signed ZIP identifies the precise files
-that ship together.
+Launcher.exe carries the package's Git provenance. The signed ZIP identifies
+the precise files that ship together.
 
 The counter and reservation receipts live in `launcher-packages` under Git's
 common directory, shared by linked worktrees and independent of build cleanup.
@@ -63,6 +61,53 @@ third-component source version; it uses evaluation terms and retains the old EXE
 Packaging is one step in the release process. It does not decide that a candidate
 is final, change source versions, create a tag, publish a download or advance
 development to the next version.
+
+## Executable versions and signing
+
+Each shipped executable has its own File version. The native Product version
+identifies the executable's major and minor series.
+
+| Executable | File version source |
+| --- | --- |
+| `Launcher.exe` | The package version reserved by the driver. The staged copy is named `Launcher-R<version>.exe`. |
+| `LauncherDrop.exe` | `LAUNCHER_DROP_VERSION` in the calling CMake build. |
+| `LauncherSvgExtractor.exe` | `LAUNCHER_EXTRACTOR_VERSION` in the calling CMake build. |
+| `Launcher Setup.exe` | `LAUNCHER_SETUP_VERSION` with a signed packing list. The package driver reserves a version for each unsigned development package. |
+
+Use four numeric components for the component version settings. Advance Drop
+and Extractor separately when their effective build inputs change. These
+include shared code and, where embedded in the executable, distribution
+metadata. Reuse the same component version across Launcher packages that ship
+the same component bytes. Advance Setup when its own inputs change, for example
+when changing its trusted packing list certificate.
+
+To enable Authenticode signing for Release builds, set `LAUNCHER_SIGN_EXE_SCRIPT` to the
+path to a local PowerShell script. The script receives the executable path as
+its only positional argument, signs the file in place, and reports failures.
+Set `LAUNCHER_SIGNED_EXE_DIRECTORY` to a durable directory and back it up with
+the package state. The build reuses the exact signed file from this directory
+when its component version and unsigned hash match. A different executable
+under an existing component version fails the signing step. For a previously
+signed package, keep the original checked ZIP for redistribution.
+
+Configure `LAUNCHER_PACKING_LIST_SIGNING_CERTIFICATE` with a DER public RSA
+certificate and `LAUNCHER_SIGN_PACKING_LIST_SCRIPT` with a local PowerShell
+script. The script receives the packing list path and the output signature path
+as positional arguments. It writes DER CMS `SignedData` with detached `id-data`
+content and one SHA-256 signer, including the signer certificate. The signature
+covers the exact list bytes. The build verifies the signature
+against the configured certificate before staging. Authenticode signing and
+Beta or Release packaging require these settings.
+
+`Launcher.payload.sha256` identifies the exact executable and script inputs to
+the extracted package, including the final signed bytes of Launcher, Drop, and
+Extractor. `Launcher.payload.p7s` authenticates the list. Both files stay in the
+download. Setup pins the certificate and can be reused across packages carrying
+different lists signed by that certificate. For unsigned development builds,
+Setup embeds one digest authenticating the external list.
+
+Fast rollback still requires byte-identical installed companion files. Sign the
+completed ZIP separately when publishing it for archive recovery.
 
 ## Shared Updater Client
 
@@ -167,8 +212,9 @@ builds Launcher with the tagged commit identity, stages the explicit
 CMake install payload, makes the ZIP, and verifies it. Packaging checks the
 final license, even minor version, matching source/manifest versions, clean
 tree, and exact trusted signed tag again before replacing any prior output.
-Launcher and LauncherDrop File versions must match the selected release. The
-SVG Extractor keeps its own File version.
+The Launcher File version must match the selected release. Verify the separate
+File versions of Drop, Extractor, and Setup against the component settings
+and Setup reservation before publishing.
 
 Run the appropriate automated checks against this final rebuilt mode, including
 startup, version/Git provenance and final-release installer behavior. Candidate

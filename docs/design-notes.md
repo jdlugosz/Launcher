@@ -547,6 +547,76 @@ existing personal AppData settings; users add targets there rather than having
 the bundled sample replace their file. Adobe resolution is now implemented in
 the WIP; the separate Adobe example keeps its test tab out of personal settings.
 
+## Item actions after the upcoming release
+
+Add `action` so a document item can customize its normal click while keeping
+the document in `target`. In this example, clicking opens the SVG in
+Notepad++, and **Windows commands** operates on the SVG. Windows supplies the
+available **Open with**, **Send to**, and other commands for that file.
+
+```toml
+items = [
+    { target = 'D:\John-Documents\launcher-logo.svg', icon = 'Icons\SVG_Logo.svg', action = 'notepad++.exe' },
+]
+```
+
+### Single-action forms
+
+The string names an executable and passes the resolved target as its sole
+argument. Use the existing executable lookup rules. The table form adds an
+optional menu label and an argument list.
+
+```toml
+action = { executable = 'notepad++.exe', arguments = ['-n12', '{target}'], label = 'Edit in Notepad++' }
+```
+
+Each array element is one argument. Substitute `{target}` with the fully
+resolved target, including the selected concrete version for a discovered
+target, before applying Windows argument quoting. Omitting `arguments` in
+the action table is equivalent to `['{target}']`. An explicit empty array
+passes zero arguments. The existing top-level `arguments` field retains its
+raw-string behavior for the item's ordinary launch.
+
+A table such as `{ verb = 'edit', label = 'Edit with Windows' }` would use a
+registered Shell verb on the resolved target. Use the same meaning of `verb`
+as in [`context_verbs`](launch-targets.md#alternate-actions-and-shell-commands).
+
+### Menu behavior
+
+Use the document's resolved target for icon and tooltip inference,
+**Reveal in Explorer**, and the native **Windows commands** submenu.
+Keep **Open** available as the document's normal Windows Open command.
+Show the click action as the bold default row in Launcher’s menu under its
+label, such as **Edit in Notepad++**. Use the executable's name for an
+omitted program-action label. Existing `shift_target` and `context_verbs`
+keep their behavior.
+
+### Multiple actions and scripting
+
+An ordered array of actions can extend the single-action forms in a later
+version. The first entry runs on normal click, and each entry appears in
+Launcher’s menu in configuration order. Give entries distinctive labels
+when the same executable performs different tasks.
+
+Use the executable form to call a saved PowerShell script that takes a
+`-Target` parameter.
+
+```toml
+action = { executable = 'powershell.exe', arguments = ['-NoProfile', '-File', 'D:\Tools\Process-Svg.ps1', '-Target', '{target}'] }
+```
+
+For a later inline form, consider
+`action = { powershell = 'Get-Item -LiteralPath $Target' }`.
+Bind the filename to `$Target` as data and execute the configured script text
+as written. Consider a raw Windows command-line template separately if a
+program requires special argument parsing.
+
+Exercise normal click and both menu paths with a document and a separate
+executable. Check that the executable receives the document path as one
+argument and that the native menu still identifies the document. Include
+spaces and Unicode in the filename and check a discovered target's selected
+version.
+
 ## Icon image ownership
 
 The window resolves item actions and explicit overrides, then requests a

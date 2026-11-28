@@ -221,6 +221,38 @@ fs::path create_default_configuration(const FileLookup& files,
 
 } // namespace
 
+fs::path backup_configuration(const fs::path& source) {
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    const auto timestamp = std::format(L"{:04}-{:02}-{:02}_{:02}-{:02}-{:02}.{:03}",
+        now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, now.wMilliseconds);
+    const auto directory = source.parent_path();
+    const auto stem = source.stem().wstring() + L"." + timestamp;
+    const auto extension = source.extension().wstring();
+
+    const OwnedStagingDirectory staging(create_staging_directory(directory));
+    const auto staged = staging.configuration_path();
+    if (!CopyFileW(source.c_str(), staged.c_str(), TRUE)) {
+        storage_error("Cannot copy the configuration", source, {static_cast<int>(GetLastError()), std::system_category()});
+    }
+    if (!SetFileAttributesW(staged.c_str(), FILE_ATTRIBUTE_NORMAL)) {
+        storage_error("Cannot prepare the configuration backup", source, {static_cast<int>(GetLastError()), std::system_category()});
+    }
+
+    // Rapid clicks, a second instance, or a clock change can reuse a timestamp.
+    for (unsigned attempt = 0; attempt < 64; ++attempt) {
+        const auto suffix = attempt == 0 ? std::wstring{} : L"." + std::to_wstring(attempt + 1);
+        const auto destination = directory / (stem + suffix + extension);
+        if (MoveFileExW(staged.c_str(), destination.c_str(), 0)) { return destination; }
+        const DWORD error = GetLastError();
+        if (error != ERROR_ALREADY_EXISTS && error != ERROR_FILE_EXISTS &&
+            !(error == ERROR_ACCESS_DENIED && GetFileAttributesW(destination.c_str()) != INVALID_FILE_ATTRIBUTES)) {
+            storage_error("Cannot save the configuration backup", destination, {static_cast<int>(error), std::system_category()});
+        }
+    }
+    throw ConfigError("Cannot find a free backup name beside '" + path_text(source) + "'");
+}
+
 fs::path ensure_user_configuration(const fs::path& user_directory,
     const fs::path& bundled_default_path, const FileLookup& lookup) {
     if (user_directory.empty()) { throw ConfigError("User configuration directory must not be empty"); }

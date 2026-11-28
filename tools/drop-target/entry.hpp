@@ -5,6 +5,7 @@
 #include <propkey.h>
 #include <wrl/client.h>
 
+#include <filesystem>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -74,7 +75,7 @@ inline std::wstring shell_target(IShellItem* item) {
     return target;
 }
 
-inline std::wstring quoted_value(std::wstring_view target, bool escape_macros) {
+inline std::wstring quoted_value(std::wstring_view target, bool escape_macros, bool expand_environment = false) {
     if (target.empty() || target.find(L'\0') != target.npos) {
         throw std::runtime_error("The target is empty or contains a NUL character.");
     }
@@ -87,7 +88,7 @@ inline std::wstring quoted_value(std::wstring_view target, bool escape_macros) {
     constexpr wchar_t hex[] = L"0123456789abcdef";
     for (const wchar_t ch : target) {
         if (escape_macros && ch == L'$') { result += L"$$"; }
-        else if (escape_macros && ch == L'%') { result += L"$/"; }
+        else if (escape_macros && !expand_environment && ch == L'%') { result += L"$/"; }
         else if (basic && (ch == L'\\' || ch == L'"')) { result += L'\\'; result += ch; }
         else if (basic && (ch < 0x20 || ch == 0x7f)) {
             result += L"\\u00";
@@ -105,6 +106,8 @@ inline std::wstring format_entry(std::wstring_view target, std::wstring_view lab
     return result + L" },\r\n";
 }
 
+std::wstring shortcut_entry(const std::wstring& path);
+
 inline std::wstring shell_entry(IShellItem* item) {
     const auto target = shell_target(item);
     if (target.starts_with(L"shell:AppsFolder\\")) {
@@ -112,6 +115,13 @@ inline std::wstring shell_entry(IShellItem* item) {
         const HRESULT read = item->GetDisplayName(SIGDN_NORMALDISPLAY, &caption);
         TaskString owned(caption);
         if (SUCCEEDED(read) && owned && *owned) { return format_entry(target, owned.get()); }
+    }
+    const std::filesystem::path path(target);
+    if (path.is_absolute() && _wcsicmp(path.extension().c_str(), L".lnk") == 0) {
+        const DWORD attributes = GetFileAttributesW(target.c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY)) {
+            return shortcut_entry(target);
+        }
     }
     return format_entry(target);
 }

@@ -11,6 +11,7 @@ import std;
 #include "entry.hpp"
 #include "editors.hpp"
 #include "configuration.hpp"
+#include "status-edit.hpp"
 #include "launcher/config.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -67,6 +68,82 @@ struct ConfigurationFixture {
 
 } // namespace
 
+TEST_CASE("Drop status wraps paths and scrolls without truncating long messages", "[drop-target][status]") {
+    struct ParentWindow {
+        HWND value = CreateWindowExW(0, L"STATIC", nullptr, WS_POPUP, 0, 0, 640, 480,
+            nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        ~ParentWindow() { if (value) { DestroyWindow(value); } }
+    } parent;
+    REQUIRE(parent.value);
+    const auto font = static_cast<HFONT>(GetStockObject(ANSI_FIXED_FONT));
+    const auto dc = GetDC(parent.value);
+    REQUIRE(dc);
+    const auto old_font = SelectObject(dc, font);
+    TEXTMETRICW metrics{};
+    const auto measured = GetTextMetricsW(dc, &metrics);
+    SelectObject(dc, old_font);
+    ReleaseDC(parent.value, dc);
+    REQUIRE(measured);
+    const auto status = CreateWindowExW(0, L"EDIT", L"",
+        WS_CHILD | WS_VISIBLE | launcher::drop::status_edit_style,
+        0, 0, 22 * metrics.tmAveCharWidth, launcher::drop::status_lines * metrics.tmHeight,
+        parent.value, nullptr, GetModuleHandleW(nullptr), nullptr);
+    REQUIRE(status);
+    SendMessageW(status, WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
+    launcher::drop::configure_status_edit(status);
+    const auto line_count = [&] { return SendMessageW(status, EM_GETLINECOUNT, 0, 0); };
+    const auto first_visible = [&] { return SendMessageW(status, EM_GETFIRSTVISIBLELINE, 0, 0); };
+    const auto has_scrollbar = [&] { return (GetWindowLongPtrW(status, GWL_STYLE) & WS_VSCROLL) != 0; };
+    const auto set_status = [&](const wchar_t* text) {
+        REQUIRE(SetWindowTextW(status, text));
+        launcher::drop::fit_status_scrollbar(status);
+    };
+
+    set_status(L"First\r\nSecond\r\nThird");
+    CHECK(line_count() == launcher::drop::status_lines);
+    CHECK_FALSE(has_scrollbar());
+    set_status(L"First\r\nSecond\r\nThird\r\nFourth");
+    REQUIRE(line_count() == launcher::drop::status_lines + 1);
+    CHECK(has_scrollbar());
+    SendMessageW(status, WM_VSCROLL, SB_BOTTOM, 0);
+    CHECK(first_visible() == 1);
+
+    const std::wstring ordinary = L"123456789012345 wordsword here";
+    set_status(ordinary.c_str());
+    REQUIRE(line_count() == 2);
+    const auto second_line = SendMessageW(status, EM_LINEINDEX, 1, 0);
+    REQUIRE(second_line > 0);
+    CHECK(ordinary[second_line - 1] == L' ');
+    CHECK(first_visible() == 0);
+    CHECK_FALSE(has_scrollbar());
+
+    std::wstring path = L"\\\\?\\D:\\Directory\\";
+    while (path.size() + 21 < 32767) { path += L"Subfolder-\U0001F680\\"; }
+    path.resize(32767 - 13, L'x');
+    path += L"Launcher.toml";
+    REQUIRE(path.size() == 32767);
+    const std::wstring message = L"Backed up to " + path;
+    set_status(message.c_str());
+    CHECK(GetWindowTextLengthW(status) == message.size());
+    std::wstring actual(message.size() + 1, L'\0');
+    const auto copied = GetWindowTextW(status, actual.data(), static_cast<int>(actual.size()));
+    REQUIRE(copied == message.size());
+    actual.resize(copied);
+    CHECK(actual == message);
+    REQUIRE(line_count() > launcher::drop::status_lines);
+    const auto third_line = SendMessageW(status, EM_LINEINDEX, 2, 0);
+    REQUIRE(third_line > 0);
+    CHECK(message[third_line - 1] == L'\\');
+    CHECK(has_scrollbar());
+    SCROLLINFO bar{sizeof(bar), SIF_RANGE | SIF_PAGE | SIF_POS};
+    REQUIRE(GetScrollInfo(status, SB_VERT, &bar));
+    CHECK(bar.nMax - bar.nMin >= launcher::drop::status_lines);
+    SendMessageW(status, WM_VSCROLL, SB_BOTTOM, 0);
+    CHECK(first_visible() == line_count() - launcher::drop::status_lines);
+    REQUIRE(GetScrollInfo(status, SB_VERT, &bar));
+    CHECK(bar.nPos > 0);
+}
+
 TEST_CASE("Drop configuration shares portable lookup and first-use seeding", "[drop-target][storage]") {
     ConfigurationFixture fixture;
     const auto portable = fixture.program / "Launcher.toml";
@@ -107,6 +184,44 @@ TEST_CASE("Drop configuration shares portable lookup and first-use seeding", "[d
         REQUIRE_FALSE(std::filesystem::exists(portable));
         REQUIRE_FALSE(std::filesystem::exists(fixture.user));
     }
+}
+
+TEST_CASE("Drop configuration backups preserve exact bytes under unique dated names", "[drop-target][storage][backup]") {
+    ConfigurationFixture fixture;
+    const auto source = fixture.program / L"Team & \u7ec4.toml";
+    struct Cleanup {
+        std::vector<std::filesystem::path> files;
+        ~Cleanup() {
+            for (const auto& file : files) {
+                std::error_code ignored;
+                std::filesystem::remove(file, ignored);
+            }
+        }
+    } cleanup{{source}};
+    const std::string original = "\xef\xbb\xbf# Original bytes, including the BOM\r\n\r\n";
+    fixture.write(source, original);
+    const auto first = launcher::backup_configuration(source);
+    cleanup.files.push_back(first);
+    const auto second = launcher::backup_configuration(source);
+    cleanup.files.push_back(second);
+    REQUIRE(first.parent_path() == source.parent_path());
+    CHECK(first.extension() == source.extension());
+    CHECK(first.filename().wstring().starts_with(source.stem().wstring() + L"."));
+    CHECK(first != second);
+    CHECK(fixture.read(first) == original);
+    CHECK(fixture.read(second) == original);
+    CHECK(fixture.read(source) == original);
+
+    fixture.write(source, "# Edited");
+    const auto third = launcher::backup_configuration(source);
+    cleanup.files.push_back(third);
+    CHECK(third != first);
+    CHECK(third != second);
+    CHECK(fixture.read(first) == original);
+    CHECK(fixture.read(third) == "# Edited");
+    REQUIRE(std::filesystem::remove(source));
+    CHECK_THROWS_AS(launcher::backup_configuration(source), launcher::ConfigError);
+    CHECK(std::distance(std::filesystem::directory_iterator(fixture.program), std::filesystem::directory_iterator{}) == 3);
 }
 
 TEST_CASE("Dropped targets survive TOML parsing and Launcher's macro processing", "[drop-target][config]") {
@@ -251,20 +366,68 @@ TEST_CASE("Applications drops retain registered identities without shortcut file
     INFO("Applications checked: " << checked);
     REQUIRE(checked > 0);
 }
-TEST_CASE("Dropped shortcuts retain their own path and launch settings", "[drop-target][shell]") {
+TEST_CASE("Dropped shortcuts emit the link and its direct launch settings", "[drop-target][shell][shortcuts]") {
     OleSession ole;
-    const auto directory = std::filesystem::temp_directory_path() / (L"LauncherDrop-" + std::to_wstring(GetCurrentProcessId()));
-    REQUIRE(std::filesystem::create_directory(directory));
-    struct Cleanup {
-        std::filesystem::path directory;
-        ~Cleanup() { std::error_code ignored; std::filesystem::remove_all(directory, ignored); }
-    } cleanup{directory};
-    const auto shortcut = directory / L"John's shortcut.lnk";
+    ConfigurationFixture fixture;
+    const auto shortcut = fixture.program / L"John's shortcut.LNK";
+    struct RemoveFixtureFile {
+        std::filesystem::path path;
+        ~RemoveFixtureFile() { std::error_code ignored; std::filesystem::remove(path, ignored); }
+    } cleanup{shortcut};
+    wchar_t module[32768]{};
+    const DWORD length = GetModuleFileNameW(nullptr, module, static_cast<DWORD>(std::size(module)));
+    REQUIRE(length > 0);
+    REQUIRE(length < std::size(module));
+    constexpr wchar_t arguments[] = LR"("$Something\with spaces\%TEMP%\John's.txt" -load "saved profile")";
+    const auto working = fixture.program;
+    const auto icon_file = fixture.program / L"Icons $1.dll";
     ComPtr<IShellLinkW> link;
     REQUIRE(SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link))));
-    REQUIRE(SUCCEEDED(link->SetPath(L"C:\\Windows\\System32\\notepad.exe")));
-    REQUIRE(SUCCEEDED(link->SetArguments(L"\"C:\\Notes\\example.txt\"")));
-    REQUIRE(SUCCEEDED(link->SetWorkingDirectory(directory.c_str())));
+    REQUIRE(SUCCEEDED(link->SetPath(module)));
+    REQUIRE(SUCCEEDED(link->SetArguments(arguments)));
+    REQUIRE(SUCCEEDED(link->SetWorkingDirectory(working.c_str())));
+
+    int icon_selector = 0;
+    bool custom_icon = false;
+    bool unsupported_settings = false;
+    auto expected_show = launcher::LaunchShow::normal;
+    SECTION("Default icon and window settings") {}
+    SECTION("Custom icon by group index and a minimized window") {
+        icon_selector = 3;
+        custom_icon = true;
+        expected_show = launcher::LaunchShow::minimized;
+        REQUIRE(SUCCEEDED(link->SetShowCmd(SW_SHOWMINNOACTIVE)));
+    }
+    SECTION("Custom icon by resource ID with unrepresentable shortcut settings") {
+        icon_selector = -102;
+        custom_icon = true;
+        unsupported_settings = true;
+        REQUIRE(SUCCEEDED(link->SetShowCmd(SW_SHOWMAXIMIZED)));
+        REQUIRE(SUCCEEDED(link->SetHotkey(MAKEWORD('P', HOTKEYF_CONTROL | HOTKEYF_ALT))));
+        REQUIRE(SUCCEEDED(link->SetDescription(L"Custom shortcut tooltip")));
+        ComPtr<IPropertyStore> properties;
+        REQUIRE(SUCCEEDED(link.As(&properties)));
+        wchar_t app_id[] = L"LauncherDrop.Tests.Shortcut";
+        PROPVARIANT id{};
+        id.vt = VT_LPWSTR;
+        id.pwszVal = app_id;
+        REQUIRE(SUCCEEDED(properties->SetValue(PKEY_AppUserModel_ID, id)));
+        REQUIRE(SUCCEEDED(properties->Commit()));
+        ComPtr<IShellLinkDataList> data;
+        DWORD flags = 0;
+        REQUIRE(SUCCEEDED(link.As(&data)));
+        REQUIRE(SUCCEEDED(data->GetFlags(&flags)));
+        // MS-SHLLINK ShimDataBlock. The test reads the shortcut without launching it.
+        struct ShimBlock {
+            DWORD size = 0x88;
+            DWORD signature = 0xA0000008;
+            wchar_t layer[64] = L"WIN7RTM";
+        } shim;
+        static_assert(sizeof(shim) == 0x88);
+        REQUIRE(SUCCEEDED(data->AddDataBlock(&shim)));
+        REQUIRE(SUCCEEDED(data->SetFlags(flags | SLDF_RUNAS_USER | SLDF_RUN_WITH_SHIMLAYER)));
+    }
+    if (custom_icon) { REQUIRE(SUCCEEDED(link->SetIconLocation(icon_file.c_str(), icon_selector))); }
     ComPtr<IPersistFile> persisted;
     REQUIRE(SUCCEEDED(link.As(&persisted)));
     REQUIRE(SUCCEEDED(persisted->Save(shortcut.c_str(), TRUE)));
@@ -272,6 +435,66 @@ TEST_CASE("Dropped shortcuts retain their own path and launch settings", "[drop-
     REQUIRE(SUCCEEDED(SHCreateItemFromParsingName(shortcut.c_str(), nullptr, IID_PPV_ARGS(&item))));
     REQUIRE(launcher::drop::shell_target(item.Get()) == shortcut.wstring());
     REQUIRE(std::filesystem::exists(shortcut));
+    const auto entries = launcher::drop::shell_entry(item.Get());
+    REQUIRE(entries.starts_with(L"    # The shortcut itself\r\n    { target = "));
+    const auto heading = entries.find(L"    # What the shortcut referred to\r\n    { target = ");
+    REQUIRE(heading != std::wstring::npos);
+    if (unsupported_settings) {
+        const auto warning = entries.find(L"    # Warning: ");
+        REQUIRE(warning != std::wstring::npos);
+        REQUIRE(warning > heading);
+        CHECK(entries.find(L"Run as administrator", warning) != std::wstring::npos);
+        CHECK(entries.find(L"embedded compatibility shim", warning) != std::wstring::npos);
+        CHECK(entries.find(L"shortcut key", warning) != std::wstring::npos);
+        CHECK(entries.find(L"maximized", warning) != std::wstring::npos);
+        CHECK(entries.find(L"taskbar application identity", warning) != std::wstring::npos);
+    } else if (expected_show == launcher::LaunchShow::normal) {
+        CHECK(entries.find(L"    # Warning: ") == std::wstring::npos);
+    }
+
+    const auto config = launcher::parse_configuration("[[tabs]]\nname='Dropped'\nitems=[\n" + utf8(entries) + "]\n");
+    const auto& items = config.tabs.front().items;
+    REQUIRE(items.size() == 2);
+    REQUIRE(items[0].launch.has_value());
+    CHECK(items[0].launch->target == utf8(shortcut.wstring()));
+    CHECK(items[0].launch->arguments.empty());
+    CHECK(items[0].launch->working_directory.empty());
+    CHECK_FALSE(items[0].icon_explicit);
+    REQUIRE(items[1].launch.has_value());
+    CHECK(items[1].launch->target == utf8(module));
+    CHECK(items[1].launch->arguments == utf8(arguments));
+    CHECK(items[1].launch->working_directory == utf8(working.wstring()));
+    CHECK(items[1].launch->show == expected_show);
+    CHECK(items[1].icon_explicit == custom_icon);
+    if (unsupported_settings) {
+        CHECK(items[1].label == "Custom shortcut tooltip");
+    }
+    if (custom_icon) {
+        const auto& icon = std::get<launcher::IconGroup>(items[1].icon_source);
+        CHECK(icon.path == icon_file);
+        if (icon_selector < 0) {
+            CHECK(std::get<launcher::IconResourceId>(icon.selector).value == -icon_selector);
+        } else {
+            CHECK(std::get<launcher::IconIndex>(icon.selector).value == icon_selector);
+        }
+    }
+}
+
+TEST_CASE("Dropped shortcuts retain an entry when the link cannot be read", "[drop-target][shell][shortcuts]") {
+    OleSession ole;
+    ConfigurationFixture fixture;
+    const auto shortcut = fixture.program / "invalid.lnk";
+    fixture.write(shortcut, "This is not a Shell link.");
+    ComPtr<IShellItem> item;
+    REQUIRE(SUCCEEDED(SHCreateItemFromParsingName(shortcut.c_str(), nullptr, IID_PPV_ARGS(&item))));
+    const auto entries = launcher::drop::shell_entry(item.Get());
+    std::filesystem::remove(shortcut);
+    CHECK(entries.find(L"# The shortcut itself") != std::wstring::npos);
+    CHECK(entries.find(L"# What the shortcut referred to\r\n    # Warning: ") != std::wstring::npos);
+    const auto config = launcher::parse_configuration("[[tabs]]\nname='Dropped'\nitems=[\n" + utf8(entries) + "]\n");
+    REQUIRE(config.tabs.front().items.size() == 1);
+    REQUIRE(config.tabs.front().items[0].launch.has_value());
+    CHECK(config.tabs.front().items[0].launch->target == utf8(shortcut.wstring()));
 }
 
 TEST_CASE("Editor discovery excludes missing programs and passes executable paths intact", "[drop-target][editors]") {

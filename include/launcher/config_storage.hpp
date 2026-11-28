@@ -19,6 +19,9 @@ std::optional<FileText> resolve_configuration_source(const std::filesystem::path
 // Shares the creation policy, but releases the probe before returning the path.
 std::filesystem::path resolve_configuration_path(const std::filesystem::path& argument, const FileLookup& files,
     const std::function<bool(const std::filesystem::path&)>& offer_creation = {});
+// Copies the selected configuration beside the original under a local timestamp.
+// The complete backup is published without replacing any existing file.
+std::filesystem::path backup_configuration(const std::filesystem::path& source);
 FileText resolve_color_demo_source(const std::filesystem::path& bundled_demo_path, const FileLookup& files);
 
 // Returns user_directory/Launcher.toml. Existing files are never overwritten or

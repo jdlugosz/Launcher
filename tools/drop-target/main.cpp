@@ -13,6 +13,7 @@ import std;
 #include "drop-zone.hpp"
 #include "configuration.hpp"
 #include "drop_version.h"
+#include "status-edit.hpp"
 
 #include <commctrl.h>
 #include <shellapi.h>
@@ -30,11 +31,29 @@ using Microsoft::WRL::ComPtr;
 constexpr wchar_t window_class[] = L"LauncherDropWindow";
 constexpr wchar_t window_title[] = L"Launcher Drop";
 constexpr int add_id = 201, copy_id = 202, clear_id = 203, notepad_id = 204, editors_id = 206, zone_id = 207,
-    user_programs_id = 208, common_programs_id = 209, applications_id = 210, sources_frame_id = 211, help_id = 212;
+    user_programs_id = 208, common_programs_id = 209, applications_id = 210, sources_frame_id = 211, help_id = 212,
+    backup_id = 213, status_id = 214;
 constexpr std::size_t text_limit = 16 * 1024 * 1024;
+constexpr int action_padding = 8, action_icon_size = 16, action_icon_gap = 6;
+
+int button_label_width(HDC dc, HWND button) {
+    wchar_t label[80]{};
+    const int length = GetWindowTextW(button, label, static_cast<int>(std::size(label)));
+    RECT measured{};
+    DrawTextW(dc, label, length, &measured, DT_CALCRECT | DT_SINGLELINE);
+    return measured.right;
+}
 
 std::wstring wide_error(const std::exception& error) {
     const std::string text(error.what());
+    const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.c_str(), -1, nullptr, 0);
+    if (size) {
+        std::wstring result(size, L'\0');
+        if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.c_str(), -1, result.data(), size)) {
+            result.pop_back();
+            return result;
+        }
+    }
     return {text.begin(), text.end()};
 }
 
@@ -127,7 +146,10 @@ public:
         return created;
     }
 
-    void status(const std::wstring& text) { SetWindowTextW(status_, text.c_str()); }
+    void status(const std::wstring& text) {
+        SetWindowTextW(status_, text.c_str());
+        launcher::drop::fit_status_scrollbar(status_);
+    }
     void drag_feedback(bool active) {
         drag_active_ = active;
         SetWindowTextW(zone_, active ? L"Release to append Launcher entries" : L"Drop programs, documents, folders, or shortcuts here");
@@ -179,12 +201,15 @@ private:
         editor_ = control(L"EDIT", L"", ES_MULTILINE | ES_AUTOVSCROLL | ES_AUTOHSCROLL | WS_VSCROLL | WS_HSCROLL | WS_TABSTOP, 205, WS_EX_CLIENTEDGE);
         SendMessageW(editor_, EM_SETLIMITTEXT, text_limit, 0);
         SetWindowSubclass(editor_, editor_procedure, 1, 0);
-        add_ = control(L"BUTTON", L"&Add files...", WS_TABSTOP, add_id);
+        add_ = control(L"BUTTON", L"&Add files...", WS_TABSTOP | BS_LEFT, add_id);
         copy_ = control(L"BUTTON", L"&Copy All", WS_TABSTOP, copy_id);
         clear_ = control(L"BUTTON", L"C&lear", WS_TABSTOP, clear_id);
-        notepad_ = control(L"BUTTON", L"Open Launcher.toml in &Notepad", WS_TABSTOP, notepad_id);
-        editors_ = control(L"BUTTON", L"Other &editors", WS_TABSTOP | BS_SPLITBUTTON, editors_id);
         help_ = control(L"BUTTON", L"Help / About Launcher Drop", WS_TABSTOP | BS_ICON, help_id);
+        const auto filename = std::filesystem::path(configuration_).filename();
+        const bool standard_configuration = CompareStringOrdinal(filename.c_str(), -1, L"Launcher.toml", -1, TRUE) == CSTR_EQUAL;
+        backup_ = control(L"BUTTON", standard_configuration ? L"&Back up Launcher.toml" : L"&Back up configuration", WS_TABSTOP, backup_id);
+        notepad_ = control(L"BUTTON", standard_configuration ? L"Open Launcher.toml in &Notepad" : L"Open configuration in &Notepad", WS_TABSTOP, notepad_id);
+        editors_ = control(L"BUTTON", L"Other &editors", WS_TABSTOP | BS_SPLITBUTTON, editors_id);
         tooltip_ = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
             CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, window_, nullptr, instance_, nullptr);
         if (!tooltip_) { throw std::runtime_error("Cannot create the Help tooltip."); }
@@ -206,9 +231,12 @@ private:
         if (!toolbar_) { throw std::runtime_error("Cannot load standard button icons."); }
         SendMessageW(toolbar_, TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0);
         SendMessageW(toolbar_, TB_LOADIMAGES, IDB_STD_SMALL_COLOR, reinterpret_cast<LPARAM>(HINST_COMMCTRL));
-        status_ = control(L"STATIC", L"Ready. Drop one or more items, then copy the entries into your configuration.", 0);
+        status_ = control(L"EDIT", L"", launcher::drop::status_edit_style, status_id);
+        launcher::drop::configure_status_edit(status_);
+        SetWindowSubclass(status_, editor_procedure, 1, 0);
         update_fonts();
         layout();
+        status(L"Ready. Drop one or more items, then copy the entries into your configuration.");
         ComPtr<IDropTarget> target;
         target.Attach(new DropTarget(*this));
         check(RegisterDragDrop(zone_, target.Get()), "Cannot register the drop zone.");
@@ -235,10 +263,11 @@ private:
             if (launcher) { DestroyIcon(launcher); }
             throw std::runtime_error("Cannot create the helper fonts or Launcher icon.");
         }
-        for (const HWND child : {zone_, hint_, add_, copy_, clear_, notepad_, editors_, help_, sources_label_, applications_, user_programs_, common_programs_, status_}) {
+        for (const HWND child : {zone_, hint_, add_, copy_, clear_, backup_, notepad_, editors_, help_, sources_label_, applications_, user_programs_, common_programs_, status_}) {
             SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(regular), TRUE);
         }
         SendMessageW(editor_, WM_SETFONT, reinterpret_cast<WPARAM>(mono), TRUE);
+        SendMessageW(status_, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(0, scaled(4)));
         if (font_) { DeleteObject(font_); }
         if (editor_font_) { DeleteObject(editor_font_); }
         if (zone_font_) { DeleteObject(zone_font_); }
@@ -264,14 +293,14 @@ private:
         const auto standard = reinterpret_cast<HIMAGELIST>(SendMessageW(toolbar_, TB_GETIMAGELIST, 0, 0));
         const HICON icon = ImageList_GetIcon(standard, index, ILD_TRANSPARENT);
         if (!icon) { throw std::runtime_error("Cannot load a standard button icon."); }
-        const auto images = ImageList_Create(scaled(16), scaled(16), ILC_COLOR32 | ILC_MASK, 1, 0);
+        const auto images = ImageList_Create(scaled(action_icon_size), scaled(action_icon_size), ILC_COLOR32 | ILC_MASK, 1, 0);
         const int added = images ? ImageList_AddIcon(images, icon) : -1;
         DestroyIcon(icon);
         if (added < 0) {
             if (images) { ImageList_Destroy(images); }
             throw std::runtime_error("Cannot prepare a button icon.");
         }
-        BUTTON_IMAGELIST image{images, {scaled(8), 0, scaled(6), 0}, BUTTON_IMAGELIST_ALIGN_LEFT};
+        BUTTON_IMAGELIST image{images, {scaled(action_padding), 0, scaled(action_icon_gap), 0}, BUTTON_IMAGELIST_ALIGN_LEFT};
         SendMessageW(button, BCM_SETIMAGELIST, 0, reinterpret_cast<LPARAM>(&image));
         if (previous) { ImageList_Destroy(previous); }
         previous = images;
@@ -294,8 +323,11 @@ private:
         RECT text = draw.rc;
         if (pressed) { OffsetRect(&text, scaled(1), scaled(1)); }
         if (copy) {
-            ImageList_Draw(copy_images_, 0, draw.hdc, text.left + scaled(8), (text.top + text.bottom - scaled(16)) / 2, ILD_TRANSPARENT);
-            text.left += scaled(28);
+            const int icon_size = scaled(action_icon_size);
+            ImageList_Draw(copy_images_, 0, draw.hdc, text.left + scaled(action_padding),
+                (text.top + text.bottom - icon_size) / 2, ILD_TRANSPARENT);
+            text.left += scaled(action_padding) + icon_size + scaled(action_icon_gap);
+            text.right -= scaled(action_padding);
         }
         SetBkMode(draw.hdc, TRANSPARENT);
         SetTextColor(draw.hdc, GetSysColor((draw.uItemState & CDIS_DISABLED) ? COLOR_GRAYTEXT : COLOR_BTNTEXT));
@@ -314,12 +346,44 @@ private:
         return CDRF_SKIPDEFAULT;
     }
 
+    LRESULT paint_backup_button(const NMCUSTOMDRAW& draw) {
+        if (draw.dwDrawStage == CDDS_PREPAINT) { return CDRF_NOTIFYPOSTPAINT; }
+        if (draw.dwDrawStage != CDDS_POSTPAINT) { return CDRF_DODEFAULT; }
+
+        HIGHCONTRASTW contrast{sizeof(contrast)};
+        SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0);
+        const COLORREF rgb = (contrast.dwFlags & HCF_HIGHCONTRASTON)
+            ? GetSysColor(COLOR_BTNTEXT) : backup_succeeded_ ? RGB(0, 120, 61) : RGB(196, 27, 47);
+        const Gdiplus::Color color(255, GetRValue(rgb), GetGValue(rgb), GetBValue(rgb));
+        const float scale = static_cast<float>(GetDpiForWindow(window_)) / 96.0f;
+        const float offset = (draw.uItemState & CDIS_SELECTED) ? scale : 0.0f;
+        const float x = static_cast<float>(draw.rc.left) + 18.0f * scale + offset;
+        const float y = static_cast<float>(draw.rc.top + draw.rc.bottom) / 2.0f + offset;
+
+        Gdiplus::Graphics graphics(draw.hdc);
+        graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        Gdiplus::Pen pen(color, 4.0f * scale);
+        pen.SetStartCap(Gdiplus::LineCapRound);
+        pen.SetEndCap(Gdiplus::LineCapRound);
+        pen.SetLineJoin(Gdiplus::LineJoinRound);
+        if (backup_succeeded_) {
+            const Gdiplus::PointF points[] = {
+                {x - 6.0f * scale, y}, {x - 1.5f * scale, y + 4.0f * scale}, {x + 6.5f * scale, y - 5.0f * scale}
+            };
+            graphics.DrawLines(&pen, points, static_cast<INT>(std::size(points)));
+        } else {
+            graphics.DrawLine(&pen, x, y - 6.5f * scale, x, y + 0.5f * scale);
+            Gdiplus::SolidBrush dot(color);
+            graphics.FillEllipse(&dot, x - 2.2f * scale, y + 3.6f * scale, 4.4f * scale, 4.4f * scale);
+        }
+        return CDRF_DODEFAULT;
+    }
+
     void layout() {
         RECT bounds{};
         GetClientRect(window_, &bounds);
         const int margin = scaled(14), gap = scaled(8), button_height = scaled(30);
         const int width = bounds.right - 2 * margin;
-        const int bottom = bounds.bottom - margin - scaled(32);
         MoveWindow(zone_, margin, margin, width, scaled(128), TRUE);
         MoveWindow(sources_frame_, margin, scaled(152), width, scaled(84), TRUE);
         MoveWindow(sources_label_, margin + scaled(12), scaled(163), width - scaled(24), scaled(20), TRUE);
@@ -330,17 +394,39 @@ private:
             source_x += source_width + gap;
         }
         MoveWindow(hint_, margin, scaled(248), width, scaled(26), TRUE);
-        const int buttons_y = bottom - 2 * gap - 2 * button_height;
+        const int row_height = button_height + gap;
+        const int buttons_y = bounds.bottom - margin - button_height - 2 * row_height;
         MoveWindow(editor_, margin, scaled(282), width, std::max(scaled(70), buttons_y - gap - scaled(282)), TRUE);
+
+        const HDC dc = GetDC(window_);
+        const auto old_font = SelectObject(dc, font_);
+        TEXTMETRICW metrics{};
+        GetTextMetricsW(dc, &metrics);
+        const int em = scaled(12); // The 9-point button font at the current DPI.
+        const int editor_width = button_label_width(dc, notepad_) + 2 * em;
+        const int editor_x = bounds.right - margin - editor_width;
+        const int icon_width = scaled(action_icon_size) + scaled(action_icon_gap);
         int x = margin;
-        for (const auto [child, button_width] : {std::pair{add_, 128}, {copy_, 116}, {clear_, 76}}) {
-            MoveWindow(child, x, buttons_y, scaled(button_width), button_height, TRUE);
-            x += scaled(button_width) + gap;
+        for (const HWND child : {add_, copy_, clear_}) {
+            // The native Add button has theme insets in addition to the icon margins.
+            const int native_inset = child == add_ ? scaled(6) : 0;
+            const int button_width = button_label_width(dc, child) + 2 * scaled(action_padding) +
+                (child == clear_ ? 0 : icon_width) + native_inset;
+            MoveWindow(child, x, buttons_y, button_width, button_height, TRUE);
+            x += button_width + (child == clear_ ? 0 : gap);
         }
-        MoveWindow(notepad_, bounds.right - margin - scaled(246), buttons_y, scaled(246), button_height, TRUE);
-        MoveWindow(editors_, bounds.right - margin - scaled(246), buttons_y + button_height + gap, scaled(246), button_height, TRUE);
-        MoveWindow(help_, margin, buttons_y + button_height + gap, scaled(32), button_height, TRUE);
-        MoveWindow(status_, margin, bottom, width, scaled(32), TRUE);
+        SelectObject(dc, old_font);
+        ReleaseDC(window_, dc);
+
+        const int help_width = scaled(32);
+        MoveWindow(help_, x + (editor_x - x - help_width) / 2, buttons_y, help_width, button_height, TRUE);
+        MoveWindow(backup_, editor_x, buttons_y, editor_width, button_height, TRUE);
+        MoveWindow(notepad_, editor_x, buttons_y + row_height, editor_width, button_height, TRUE);
+        MoveWindow(editors_, editor_x, buttons_y + 2 * row_height, editor_width, button_height, TRUE);
+        const int status_height = launcher::drop::status_lines * metrics.tmHeight;
+        const int status_y = buttons_y + row_height + (row_height + button_height - status_height) / 2;
+        MoveWindow(status_, margin, status_y, editor_x - margin - gap, status_height, TRUE);
+        launcher::drop::fit_status_scrollbar(status_);
         // Static controls preserve old pixels on resize, including the old
         // rounded edge. Repaint their full surfaces after every layout pass.
         RedrawWindow(window_, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
@@ -420,6 +506,18 @@ private:
         status(L"Opened in " + editor.name + L": " + configuration_);
     }
 
+    void back_up_configuration() {
+        try {
+            const auto backup = launcher::backup_configuration(configuration_);
+            status(L"Backed up to " + backup.wstring());
+            backup_succeeded_ = true;
+        } catch (const std::exception& error) {
+            backup_succeeded_ = false;
+            status(L"Backup failed. " + wide_error(error));
+        }
+        InvalidateRect(backup_, nullptr, TRUE);
+    }
+
     void open_documentation(HWND owner) {
         std::wstring executable(32768, L'\0');
         const DWORD length = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
@@ -451,7 +549,7 @@ private:
     void show_about() {
         const std::wstring content = std::wstring(L"Version " LAUNCHER_DROP_VERSION L"\n") + LAUNCHER_DROP_COPYRIGHT +
             L"\n\nCreates Launcher entries for programs, documents, folders, and shortcuts.\n\n"
-            L"Drop items here, then Copy All and paste the entries into a tab's items list in your Launcher configuration. Save the file to keep your changes.";
+            L"Drop items here, then Copy All. Back up your configuration before opening it in an editor. Paste the entries into a tab's items list and save.";
         TASKDIALOGCONFIG dialog{sizeof(dialog)};
         dialog.hwndParent = window_;
         dialog.dwFlags = TDF_ENABLE_HYPERLINKS | TDF_USE_HICON_MAIN | TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
@@ -522,7 +620,7 @@ private:
             initialize();
             return 0;
         case WM_SIZE:
-            if (editor_) { layout(); }
+            if (status_ && wparam != SIZE_MINIMIZED) { layout(); }
             return 0;
         case WM_DRAWITEM: {
             const auto& item = *reinterpret_cast<DRAWITEMSTRUCT*>(lparam);
@@ -536,12 +634,22 @@ private:
             }
             break;
         }
+        case WM_CTLCOLORSTATIC:
+            if (status_ && reinterpret_cast<HWND>(lparam) == status_) {
+                const auto dc = reinterpret_cast<HDC>(wparam);
+                SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
+                SetBkColor(dc, GetSysColor(COLOR_BTNFACE));
+                return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_BTNFACE));
+            }
+            break;
         case WM_DWMCOLORIZATIONCOLORCHANGED:
         case WM_SETTINGCHANGE:
         case WM_SYSCOLORCHANGE:
         case WM_THEMECHANGED:
             if (zone_) { InvalidateRect(zone_, nullptr, FALSE); }
             if (sources_frame_) { InvalidateRect(sources_frame_, nullptr, TRUE); }
+            if (backup_) { InvalidateRect(backup_, nullptr, TRUE); }
+            if (status_) { InvalidateRect(status_, nullptr, TRUE); }
             break;
         case WM_GETMINMAXINFO: {
             auto& limits = *reinterpret_cast<MINMAXINFO*>(lparam);
@@ -572,6 +680,7 @@ private:
                     return 0;
                 case notepad_id: open_notepad(); return 0;
                 case editors_id: choose_editor(); return 0;
+                case backup_id: back_up_configuration(); return 0;
                 }
             }
             break;
@@ -579,6 +688,9 @@ private:
             const auto& notification = *reinterpret_cast<NMHDR*>(lparam);
             if (notification.code == NM_CUSTOMDRAW && (notification.idFrom == copy_id || notification.idFrom == clear_id)) {
                 return paint_action_button(*reinterpret_cast<NMCUSTOMDRAW*>(lparam), notification.idFrom == copy_id);
+            }
+            if (notification.code == NM_CUSTOMDRAW && notification.idFrom == backup_id) {
+                return paint_backup_button(*reinterpret_cast<NMCUSTOMDRAW*>(lparam));
             }
             if (notification.idFrom == editors_id && notification.code == BCN_DROPDOWN) { choose_editor(); return 0; }
             break;
@@ -629,7 +741,7 @@ private:
     }
 
     HWND window_ = nullptr, zone_ = nullptr, hint_ = nullptr, editor_ = nullptr;
-    HWND add_ = nullptr, copy_ = nullptr, clear_ = nullptr, notepad_ = nullptr, editors_ = nullptr, status_ = nullptr;
+    HWND add_ = nullptr, copy_ = nullptr, clear_ = nullptr, backup_ = nullptr, notepad_ = nullptr, editors_ = nullptr, status_ = nullptr;
     HWND user_programs_ = nullptr, common_programs_ = nullptr;
     HWND sources_frame_ = nullptr, sources_label_ = nullptr, applications_ = nullptr, toolbar_ = nullptr;
     HWND help_ = nullptr, tooltip_ = nullptr;
@@ -637,7 +749,7 @@ private:
     HINSTANCE instance_ = nullptr;
     HFONT font_ = nullptr, editor_font_ = nullptr, zone_font_ = nullptr;
     HICON launcher_icon_ = nullptr, help_icon_ = nullptr;
-    bool drop_registered_ = false, drag_active_ = false;
+    bool drop_registered_ = false, drag_active_ = false, backup_succeeded_ = false;
     std::wstring configuration_;
     std::wstring tooltip_text_;
 };

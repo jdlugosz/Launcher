@@ -16,7 +16,7 @@ add_custom_command(OUTPUT "${drop_flags}"
 file(GENERATE OUTPUT "${drop_resource}" CONTENT
     "#include \"drop_build_flags.h\"\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/drop.rc\"\n")
 set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/drop.generated.rc" "${CMAKE_CURRENT_BINARY_DIR}/drop_build_flags.h" PROPERTIES GENERATED TRUE)
-add_executable(LauncherDrop WIN32 main.cpp "${drop_resource}" "${drop_flags}")
+add_executable(LauncherDrop WIN32 main.cpp shortcut.cpp "${drop_resource}" "${drop_flags}")
 set_target_properties(LauncherDrop PROPERTIES CXX_SCAN_FOR_MODULES ${LAUNCHER_USE_STD_MODULE}
     RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/$<CONFIG>" LAUNCHER_NO_RELEASE_PDB ON)
 target_link_libraries(LauncherDrop PRIVATE LauncherCore shell32 ole32 uuid user32 gdi32 comctl32 advapi32 gdiplus dwmapi)
@@ -29,7 +29,7 @@ set_property(SOURCE "${drop_resource}" PROPERTY OBJECT_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/drop.rc;${LAUNCHER_GENERATED_RESOURCES}/drop.generated.manifest;${CMAKE_CURRENT_SOURCE_DIR}/drop.ico;${PROJECT_SOURCE_DIR}/resources/launcher.ico;${CMAKE_CURRENT_BINARY_DIR}/drop_version.h;${drop_flags}")
 
 if(BUILD_TESTING)
-    add_executable(LauncherDropTests tests.cpp)
+    add_executable(LauncherDropTests tests.cpp shortcut.cpp)
     set_target_properties(LauncherDropTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/$<CONFIG>")
     target_link_libraries(LauncherDropTests PRIVATE LauncherCore Catch2::Catch2WithMain shell32 ole32 uuid advapi32)
     launcher_use_std_module(LauncherDropTests)

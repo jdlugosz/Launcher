@@ -13,10 +13,19 @@ highlight when a supported drop is over the zone.
 1. Drop one or more items onto the top zone, or use **Add files...**.
 2. Repeat as needed. New entries always append at the end of the text.
 3. Edit the text if desired, then **Copy All** or select and cut/copy normally.
-4. Use **Open Launcher.toml in Notepad** or **Other editors**, and paste inside
+4. Click **Back up Launcher.toml** to save a dated copy beside the selected
+   configuration. The red exclamation mark changes to a green check when
+   the backup succeeds, and the status area shows the copy's path. Scroll the
+   status area if the path takes more than three lines.
+5. Use **Open Launcher.toml in Notepad** or **Other editors**, and paste inside
    the desired tab's `items = [ ... ]` array. Save, then quit and restart Launcher.
 
-The blue **?** button at the bottom left opens **About Launcher Drop**, with
+Backup names use the local date and time, for example
+`Launcher.2026-11-27_14-49-25.123.toml`. Each click creates a new copy.
+When using `--config`, the button backs up the selected file with its own name
+and extension.
+
+The blue **?** button between **Clear** and **Back up** opens **About Launcher Drop**, with
 the version, author, a short reminder of this workflow, and a link to this guide.
 Hover over it to see the version, or press **F1** to open About. The bundled
 `docs/LauncherDrop.html` guide is self-contained and works offline.
@@ -26,9 +35,25 @@ Hover over it to see the version, or press **F1** to open About. The bundled
     { target = 'D:\Documents\Notes.pdf' },
 ```
 
-Launcher supplies the icon and label when those fields are omitted. Shortcut
-paths are retained, preserving their arguments, working directory, and icon.
-The chooser also preserves shortcuts rather than following their targets.
+Launcher supplies the icon and label when those fields are omitted. For a
+Windows `.lnk` file, Drop writes two alternatives. Paste the entry you want.
+
+```toml
+    # The shortcut itself
+    { target = 'C:\Users\Example\Desktop\Editor.lnk' },
+    # What the shortcut referred to
+    { target = 'C:\Apps\Editor.exe', arguments = '-load "Work Profile"', working_directory = 'C:\Work', icon = { file = 'C:\Apps\Editor.dll', id = 102 } },
+```
+
+The shortcut entry keeps the original Windows behavior. The direct entry can
+copy the target, arguments, **Start in** directory, shortcut description as a
+tooltip, and a custom icon selected with **Change Icon**. Drop adds warning
+comments for settings it cannot reproduce, such as a shortcut key, a maximized
+window, **Run as administrator**, or a compatibility shim stored in the link.
+If Windows cannot read a reusable direct target, Drop still writes the shortcut
+entry and explains why it could not write the second one. **Add files...** also
+keeps the selected `.lnk` available for this conversion.
+
 The framed **Start Menu combines these three sources** section opens Explorer:
 **All applications** opens the virtual Applications folder; **Your shortcuts**
 and **All users' shortcuts** open the two physical Start menu shortcut folders.

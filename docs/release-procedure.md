@@ -11,9 +11,11 @@ Every binary download contains the selected document under the common name
 `LICENSE.txt` identifies the current source terms; it is not the file copied
 into binary downloads. Both canonical documents remain in source control.
 
-The build configuration `Release` means optimized binaries. The distribution
-kind chooses the legal terms. `LAUNCHER_DISTRIBUTION_KIND=Beta` selects Beta,
-and `LAUNCHER_RELEASE_PACKAGE=ON` selects the final Release workflow.
+The build configuration `Release` means optimized binaries.
+`LAUNCHER_DISTRIBUTION_KIND` is required and sets the distribution stamp and
+legal terms. The Windows development presets explicitly select `Prerelease`.
+The package targets pass the requested kind, including `Release` for a final
+package.
 
 ## Packaging entry points
 
@@ -30,8 +32,8 @@ under `build/windows-x64/shipping/Release` for the default Release preset.
 `LauncherShippingCheck` depends on the ZIP and runs package, isolated installer
 and wizard checks. Run the application test suite separately with CTest. These
 targets call
-`tools/stage-shipping.ps1` with `-Action Stage|Zip`; the configured
-`LAUNCHER_RELEASE_PACKAGE` option supplies the final-release switch.
+`tools/stage-shipping.ps1` with `-Action Stage|Zip`. The `Release` distribution
+kind also supplies the final-release checks.
 
 The stage is regenerated from the install payload. Store personal configuration
 and any edits from a trial run in a separate directory before restaging. Stage
@@ -180,7 +182,7 @@ uses a one-hour retry or the longer delay requested by the server.
    release on a release branch, pass an explicit version, such as
    `-Action PrepareRelease -Version 1.2.3`. It does not commit or tag anything.
 3. Confirm the candidate testing and any beta feedback are complete. Keep
-   `LAUNCHER_RELEASE_PACKAGE=OFF` during candidate preparation. If code changes
+   `LAUNCHER_DISTRIBUTION_KIND=Prerelease` during candidate preparation. If code changes
    are needed, return to candidate iteration before designating the final release.
 4. Commit the approved version, license, source, and documentation changes.
    Ensure the working tree is clean, including untracked source files. Preserve
@@ -255,7 +257,7 @@ odd minor series, such as `1.3.0`, and explicitly restore the default mode:
 
 ```text
 .\tools\set-release-version.ps1 -Action NextDevelopment
-cmake --preset windows-x64 -DLAUNCHER_RELEASE_PACKAGE=OFF -DLAUNCHER_DISTRIBUTION_KIND=Prerelease
+cmake --preset windows-x64 -DLAUNCHER_DISTRIBUTION_KIND=Prerelease
 ```
 
 Then use the normal build and development acceptance workflow. This restores

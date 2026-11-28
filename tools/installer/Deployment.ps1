@@ -906,6 +906,7 @@ function Install-LauncherPayload {
         ActiveExecutable = Join-Path $install 'Launcher.exe'; PreviousExecutable = $previous
         ReleaseExecutable = $releasePath; VersionedExecutable = $releasePath; Sha256 = $payload.Files[0].Sha256
         AliasKind = $aliasKind; LastUpdate = $manifestData['LastUpdate']; CommittedUpdate = $committedUpdate
+        ActivatedNewBuild = !$activePlan.OriginalHash -or $committedUpdate
         CleanupWarnings = @($cleanupWarnings); DistributionKind = $payload.DistributionKind
         FilesInstalled = @($entries | Where-Object { $_.Published }).Count; IsRelease = $payload.IsRelease
     }

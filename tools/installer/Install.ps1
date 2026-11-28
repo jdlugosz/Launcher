@@ -585,6 +585,17 @@ function Complete-Installation {
     if ($null -ne $Result.PSObject.Properties['RecoveryShortcutWarning'] -and $Result.RecoveryShortcutWarning) {
         $script:finishLabel.Text += "`r`n`r`nWARNING: " + $Result.RecoveryShortcutWarning
     }
+    # Both automatic and manual catalog installs currently use the same handoff.
+    # Preserve their track until the Updater protocol can distinguish the intent.
+    if ($Result.Deployment -and $Result.Deployment.ActivatedNewBuild -and
+        (ConvertTo-LauncherUpdaterTransactionId $script:installRequest.UpdaterTransactionId) -eq [Guid]::Empty) {
+        try {
+            $track = Set-LauncherInstallUpdateTrack -DistributionKind $Result.Deployment.DistributionKind
+            if ($track) { $script:finishLabel.Text += "`r`n`r`nLauncher will follow the $track update track for your Windows account." }
+        } catch {
+            $script:finishLabel.Text += "`r`n`r`nLauncher was installed, but your update track could not be saved:`r`n" + $_.Exception.Message
+        }
+    }
     $script:recoveryHint.Visible = Test-RecoveryShortcutAvailable $script:installRequest
     if ($script:installRequest.QuickRollbackEligible) {
         $script:finishDetails.Text = 'Existing Launcher profile and sign-in startup settings were preserved.'

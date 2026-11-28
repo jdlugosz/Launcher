@@ -2,7 +2,22 @@ cmake_minimum_required(VERSION 3.25)
 
 option(LAUNCHER_USE_STD_MODULE "Use the MSVC C++ standard-library module" ON)
 option(LAUNCHER_VERSION_TEST_HOOKS "Build an isolated instrumented version-discovery scenario application" OFF)
-option(LAUNCHER_RELEASE_PACKAGE "Package finalized public-release terms instead of prerelease evaluation terms" OFF)
+set(LAUNCHER_DISTRIBUTION_KIND "" CACHE STRING "Required Launcher distribution kind")
+set_property(CACHE LAUNCHER_DISTRIBUTION_KIND PROPERTY STRINGS Prerelease Beta Special Release)
+if(NOT LAUNCHER_DISTRIBUTION_KIND MATCHES "^(Prerelease|Beta|Special|Release)$")
+    message(FATAL_ERROR
+        "Set LAUNCHER_DISTRIBUTION_KIND to Prerelease, Beta, Special, or Release. "
+        "The Windows development presets select Prerelease, and LauncherPackageRelease selects Release.")
+endif()
+if(LAUNCHER_RELEASE_PACKAGE AND NOT LAUNCHER_DISTRIBUTION_KIND STREQUAL "Release")
+    message(FATAL_ERROR
+        "LAUNCHER_RELEASE_PACKAGE no longer selects the distribution. "
+        "Use LAUNCHER_DISTRIBUTION_KIND=Release for final release or remove the old cache option with -ULAUNCHER_RELEASE_PACKAGE.")
+endif()
+set(launcher_final_release OFF)
+if(LAUNCHER_DISTRIBUTION_KIND STREQUAL "Release")
+    set(launcher_final_release ON)
+endif()
 set(LAUNCHER_JMDLIB_CPP_SOURCE_DIR "" CACHE PATH "Override the pinned JMDlib.Cpp source checkout")
 if(LAUNCHER_USE_STD_MODULE)
     if(CMAKE_VERSION VERSION_LESS 4.3 OR NOT CMAKE_VERSION VERSION_LESS 4.4)
@@ -16,8 +31,6 @@ endif()
 
 project(Launcher VERSION 1.1.0 LANGUAGES CXX RC)
 
-set(LAUNCHER_DISTRIBUTION_KIND "Prerelease" CACHE STRING "Distribution kind: Prerelease, Beta or Special (Release requires LAUNCHER_RELEASE_PACKAGE)")
-set_property(CACHE LAUNCHER_DISTRIBUTION_KIND PROPERTY STRINGS Prerelease Beta Special)
 set(LAUNCHER_PACKAGE_REVISION "0" CACHE STRING "Reserved fourth version component; zero for ordinary development builds")
 set(LAUNCHER_DROP_VERSION "1.1.0.50" CACHE STRING "Independent Launcher Drop file version")
 set(LAUNCHER_EXTRACTOR_VERSION "1.1.0.42" CACHE STRING "Independent SVG Extractor file version")
@@ -60,13 +73,10 @@ endif()
 if(NOT LAUNCHER_PACKAGE_REVISION MATCHES "^(0|[1-9][0-9]*)$" OR LAUNCHER_PACKAGE_REVISION GREATER 65535)
     message(FATAL_ERROR "LAUNCHER_PACKAGE_REVISION must be an integer from 0 to 65535.")
 endif()
-if(LAUNCHER_RELEASE_PACKAGE)
-    set(LAUNCHER_DISTRIBUTION_KIND "Release")
+if(launcher_final_release)
     if(NOT LAUNCHER_PACKAGE_REVISION EQUAL 0)
         message(FATAL_ERROR "Final release packages require a zero fourth version component.")
     endif()
-elseif(NOT LAUNCHER_DISTRIBUTION_KIND MATCHES "^(Prerelease|Beta|Special)$")
-    message(FATAL_ERROR "LAUNCHER_DISTRIBUTION_KIND must be Prerelease, Beta or Special; Release requires LAUNCHER_RELEASE_PACKAGE=ON.")
 elseif(LAUNCHER_DISTRIBUTION_KIND STREQUAL "Beta" AND LAUNCHER_PACKAGE_REVISION EQUAL 0)
     message(FATAL_ERROR "Beta packages require a numbered version reserved by LauncherPackageBeta.")
 endif()
@@ -231,7 +241,7 @@ add_custom_target(LauncherBuildStamp
         "-DOUTPUT=${LAUNCHER_GENERATED_RESOURCES}/$<CONFIG>/launcher_build.h"
         "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}"
         "-DBUILD_CONFIGURATION=$<CONFIG>"
-        "-DRELEASE_VERSION=$<IF:$<BOOL:${LAUNCHER_RELEASE_PACKAGE}>,${PROJECT_VERSION},>"
+        "-DRELEASE_VERSION=$<IF:$<BOOL:${launcher_final_release}>,${PROJECT_VERSION},>"
         "-DSIGNED_VERSION=${launcher_stamp_signed_version}"
         "-DBUILD_INSTRUMENTATION=${LAUNCHER_BUILD_INSTRUMENTATION}"
         "-DBUILD_FLAGS=${CMAKE_CXX_FLAGS} ${CMAKE_EXE_LINKER_FLAGS} $<$<CONFIG:Debug>:${CMAKE_CXX_FLAGS_DEBUG} ${CMAKE_EXE_LINKER_FLAGS_DEBUG}>$<$<CONFIG:Release>:${CMAKE_CXX_FLAGS_RELEASE} ${CMAKE_EXE_LINKER_FLAGS_RELEASE}>$<$<CONFIG:RelWithDebInfo>:${CMAKE_CXX_FLAGS_RELWITHDEBINFO} ${CMAKE_EXE_LINKER_FLAGS_RELWITHDEBINFO}>"
@@ -925,7 +935,7 @@ if(NOT LAUNCHER_VERSION_TEST_HOOKS AND LAUNCHER_BUILD_INSTRUMENTATION STREQUAL "
     add_dependencies(Launcher LauncherGuides)
     add_dependencies(LauncherDrop LauncherGuides)
     set(LAUNCHER_EXTRACTOR_RELEASE_ARGUMENTS "")
-    if(LAUNCHER_RELEASE_PACKAGE)
+    if(launcher_final_release)
         list(APPEND LAUNCHER_EXTRACTOR_RELEASE_ARGUMENTS -ReleasePackage -ReleaseVersion "${PROJECT_VERSION}")
     endif()
     add_custom_target(LauncherSvgExtractor ALL
@@ -1030,7 +1040,7 @@ set(LAUNCHER_ARCHIVE_PACKAGE_ARGUMENTS "")
 if(LAUNCHER_ARCHIVE_BUILD_ID)
     list(APPEND LAUNCHER_ARCHIVE_PACKAGE_ARGUMENTS -ArchiveBuildId "${LAUNCHER_ARCHIVE_BUILD_ID}")
 endif()
-if(LAUNCHER_RELEASE_PACKAGE)
+if(launcher_final_release)
     list(APPEND LAUNCHER_RELEASE_PACKAGE_ARGUMENTS -ReleasePackage -Version "${PROJECT_VERSION}" -Git "${GIT_EXECUTABLE}")
 endif()
 

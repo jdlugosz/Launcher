@@ -540,6 +540,7 @@ Check ($markerId -eq $transactionId) 'The exact Updater transaction marker was n
 $scopedFresh = Install-LauncherPayload $packageA $scopedInstall -InstallScope CurrentUser -InstallUserSid $scopeSid -AfterActivation { } -UpdaterTransactionId $markerId
 $scopedManifest = [IO.File]::ReadAllText($scopedManifestPath) | ConvertFrom-Json
 Check (!$scopedFresh.CommittedUpdate -and $null -eq $scopedManifest.PSObject.Properties['LastUpdate']) 'Fresh Setup recorded a previous installation.'
+Check $scopedFresh.ActivatedNewBuild 'Fresh Setup did not report that it activated a build.'
 $scopedPreviousHash = Hash (Join-Path $scopedInstall 'Launcher.exe')
 $scopedUpdate = Install-LauncherPayload $packageB $scopedInstall -InstallScope CurrentUser -InstallUserSid $scopeSid -AfterActivation { } -UpdaterTransactionId $markerId
 $scopedManifest = [IO.File]::ReadAllText($scopedManifestPath) | ConvertFrom-Json
@@ -547,6 +548,7 @@ $scopedActiveHash = Hash (Join-Path $scopedInstall 'Launcher.exe')
 Check ($scopedManifest.InstallScope -ceq 'CurrentUser' -and $scopedManifest.InstallUserSid -ceq $scopeSid) 'The update receipt has the wrong scope or account context.'
 $lastUpdate = $scopedManifest.LastUpdate
 Check ($scopedUpdate.CommittedUpdate -and $lastUpdate.SchemaVersion -eq 1 -and $lastUpdate.TransactionId -ceq $markerText) 'The update receipt did not adopt the Updater transaction ID.'
+Check $scopedUpdate.ActivatedNewBuild 'An upgrade did not report that it activated a new build.'
 Check (([DateTimeOffset]$lastUpdate.CommittedUtc).Offset -eq [TimeSpan]::Zero) 'The update receipt time is not UTC.'
 Check ($lastUpdate.Previous.Version -ceq '1.1.0.8' -and $lastUpdate.Previous.Sha256 -ceq $scopedPreviousHash -and
     $lastUpdate.Current.Version -ceq '1.1.0.9' -and $lastUpdate.Current.Sha256 -ceq $scopedActiveHash) 'The update receipt did not identify the actual prior and new bytes.'
@@ -596,6 +598,7 @@ Check ($startupPlan.RestartArguments -is [array] -and $startupPlan.RestartArgume
 $scopedRepair = Install-LauncherPayload $packageB $scopedInstall -InstallScope CurrentUser -InstallUserSid $scopeSid -AfterActivation { } -UpdaterTransactionId $markerId
 $scopedManifest = [IO.File]::ReadAllText($scopedManifestPath) | ConvertFrom-Json
 Check (!$scopedRepair.CommittedUpdate -and $scopedManifest.LastUpdate.TransactionId -ceq $lastUpdate.TransactionId) 'A same-byte repair replaced the last update receipt.'
+Check (!$scopedRepair.ActivatedNewBuild) 'A same-build repair was treated as a new build for enrollment.'
 Check (!(Write-LauncherUpdaterStartupPlan $startupRequest $scopedRepair $restartArguments)) 'A same-byte repair with a reused transaction marker took over launch.'
 
 # Model already authenticated history. This repair source has been extracted

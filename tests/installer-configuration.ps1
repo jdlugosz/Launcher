@@ -7,6 +7,8 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if (!$InstallerDirectory) { $InstallerDirectory = Join-Path $PSScriptRoot '..\tools\installer' }
 . (Join-Path $InstallerDirectory 'PortableProfile.ps1')
+. (Join-Path $InstallerDirectory 'Registration.ps1')
+. (Join-Path $InstallerDirectory 'Worker.ps1')
 
 # Exercise the production completion function with real profile operations and
 # isolated paths, without opening the wizard or reading any personal profile.
@@ -194,5 +196,79 @@ foreach ($scenario in @('clean', 'portable', 'existing', 'upgrade', 'repeat', 's
     }
     Check (!(Test-Path -LiteralPath (Join-Path $install 'Launcher.toml'))) 'Setup created the editable profile inside Program Files.'
     Check (!(Test-Path -LiteralPath (Join-Path $script:userDataDirectory 'Launcher.installed.default.toml'))) 'Setup imported a program-owned installed template as personal profile data.'
+}
+
+# Exercise Setup completion before Updater exists, using isolated keys in the
+# same registry view. A missing track is the client's Release default.
+$script:realTrackSetter = (Get-Command Set-LauncherInstallUpdateTrack).ScriptBlock
+function Set-LauncherInstallUpdateTrack([string]$DistributionKind) {
+    & $script:realTrackSetter -DistributionKind $DistributionKind -CurrentUser $script:trackRegistry
+}
+$hive = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+    [Microsoft.Win32.RegistryHive]::CurrentUser, [Microsoft.Win32.RegistryView]::Registry64)
+$registryFixture = 'Software\LauncherSetupTrackTest-' + [Guid]::NewGuid().ToString('N')
+$updaterPath = 'Software\D' + [char]0x0142 + 'ugosz\Updater'
+$suitePath = $updaterPath + '\launcher'
+$scenarios = @(
+    @{ Name = 'fresh-beta'; Kind = 'Beta'; Scope = 'AllUsers'; Expected = 'beta' }
+    @{ Name = 'release-to-beta'; Kind = 'Beta'; Track = 'release'; Expected = 'beta' }
+    @{ Name = 'beta-to-development'; Kind = 'Prerelease'; Track = 'beta'; Expected = 'development' }
+    @{ Name = 'release-to-special'; Kind = 'Special'; Track = 'release'; Expected = 'development' }
+    @{ Name = 'keep-custom'; Kind = 'Prerelease'; Track = 'alpha'; Expected = 'alpha' }
+    @{ Name = 'keep-case-sensitive-custom'; Kind = 'Beta'; Track = 'Release'; Expected = 'Release' }
+    @{ Name = 'keep-development-on-beta'; Kind = 'Beta'; Track = 'development'; Expected = 'development' }
+    @{ Name = 'keep-beta-on-release'; Kind = 'Release'; Track = 'beta'; Expected = 'beta' }
+    @{ Name = 'fresh-release'; Kind = 'Release' }
+    @{ Name = 'same-build-repair'; Kind = 'Beta'; Track = 'release'; Expected = 'release'; Repair = $true }
+    @{ Name = 'updater-handoff'; Kind = 'Beta'; Track = 'release'; Expected = 'release'; Handoff = $true }
+    @{ Name = 'respect-legacy-other'; Kind = 'Beta'; Global = 'alpha' }
+    @{ Name = 'prefer-suite-over-legacy'; Kind = 'Beta'; Track = 'release'; Global = 'alpha'; Expected = 'beta' }
+    @{ Name = 'advance-legacy-beta'; Kind = 'Prerelease'; Global = 'beta'; Expected = 'development' }
+)
+try {
+    foreach ($scenario in $scenarios) {
+        $script:trackRegistry = $hive.CreateSubKey("$registryFixture\$($scenario.Name)")
+        try {
+            $stringKind = [Microsoft.Win32.RegistryValueKind]::String
+            $updater = $script:trackRegistry.CreateSubKey($updaterPath)
+            try {
+                if ($scenario['Global']) { $updater.SetValue('Track', $scenario['Global'], $stringKind) }
+            } finally { $updater.Dispose() }
+            if ($scenario['Track']) {
+                $suite = $script:trackRegistry.CreateSubKey($suitePath)
+                try {
+                    $suite.SetValue('Track', $scenario['Track'], $stringKind)
+                    $suite.SetValue('CadenceDays', 0, [Microsoft.Win32.RegistryValueKind]::DWord)
+                } finally { $suite.Dispose() }
+            }
+            $script:installRequest = [pscustomobject]@{
+                DestinationDirectory = $install; RestartInstances = @()
+                Scope = if ($scenario['Scope']) { $scenario['Scope'] } else { 'CurrentUser' }
+                UpdaterTransactionId = if ($scenario['Handoff']) { [Guid]::NewGuid().ToString('N') } else { [Guid]::Empty.ToString('N') }
+                QuickRollbackEligible = $true
+            }
+            $script:completedPage = -1
+            Complete-Installation ([pscustomobject]@{
+                StoppedProcessIds = @()
+                Deployment = [pscustomobject]@{ ActivatedNewBuild = !$scenario['Repair']; DistributionKind = $scenario.Kind }
+            })
+            $suite = $script:trackRegistry.OpenSubKey($suitePath)
+            try {
+                $actual = if ($suite) { $suite.GetValue('Track') }
+                Check ($actual -ceq $scenario['Expected'] -and $script:completedPage -eq 5) "Incorrect track after $($scenario.Name)."
+                if ($actual) { Check ($suite.GetValueKind('Track') -eq $stringKind) 'Setup must use REG_SZ for Track.' }
+                if ($scenario['Track']) { Check ($suite.GetValue('CadenceDays') -eq 0) 'Setup modified the automatic check cadence.' }
+            } finally { if ($suite) { $suite.Dispose() } }
+            $updater = $script:trackRegistry.OpenSubKey($updaterPath)
+            try { Check ($updater.GetValue('Track') -ceq $scenario['Global']) 'Setup changed the legacy user-wide track.' }
+            finally { $updater.Dispose() }
+            if ($scenario.Name -eq 'fresh-beta') {
+                Check ($script:finishLabel.Text.Contains('follow the beta update track')) 'Setup did not report the new enrollment.'
+            }
+        } finally { $script:trackRegistry.Dispose() }
+    }
+} finally {
+    $hive.DeleteSubKeyTree($registryFixture, $false)
+    $hive.Dispose()
 }
 Write-Output "Installer configuration passed: $script:checks checks. Isolated profiles: $run"

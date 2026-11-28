@@ -93,8 +93,7 @@ try {
         'LAUNCHER_SIGN_PACKING_LIST_SCRIPT', 'LAUNCHER_PACKING_LIST_SIGNING_CERTIFICATE')) {
         if ($cache.ContainsKey($name) -and $cache[$name]) { $arguments += "-D$name=$($cache[$name])" }
     }
-    if ($Kind -eq 'Release') { $arguments += '-DLAUNCHER_RELEASE_PACKAGE=ON' }
-    else { $arguments += @('-DLAUNCHER_RELEASE_PACKAGE=OFF', "-DLAUNCHER_DISTRIBUTION_KIND=$actualKind") }
+    $arguments += "-DLAUNCHER_DISTRIBUTION_KIND=$actualKind"
     Invoke-PackageTool $CMake $arguments
     $buildArguments = @('--build', $build, '--config', 'Release', '--target')
     # Build once so CTest exercises the same stamped binaries that go in the ZIP.

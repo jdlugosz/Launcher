@@ -8,6 +8,49 @@
 
 #requires -Version 5.1
 
+function Set-LauncherInstallUpdateTrack {
+    param(
+        [Parameter(Mandatory)][ValidateSet('Prerelease', 'Beta', 'Special', 'Release')][string]$DistributionKind,
+        [Microsoft.Win32.RegistryKey]$CurrentUser
+    )
+    if ($DistributionKind -eq 'Release') { return }
+    $target = if ($DistributionKind -eq 'Beta') { 'beta' } else { 'development' }
+    $updaterPath = 'Software\D' + [char]0x0142 + 'ugosz\Updater'
+    $suitePath = $updaterPath + '\launcher'
+    # The wizard calls this in the initiating account after deployment, including
+    # when the separate program-file worker ran under another administrator.
+    $ownsRoot = $null -eq $CurrentUser
+    if ($ownsRoot) {
+        $CurrentUser = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+            [Microsoft.Win32.RegistryHive]::CurrentUser, [Microsoft.Win32.RegistryView]::Registry64)
+    }
+    $suite = $null
+    $updater = $null
+    try {
+        $literal = [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames
+        $suite = $CurrentUser.OpenSubKey($suitePath)
+        $track = $null
+        if ($suite) { $track = $suite.GetValue('Track', $null, $literal) }
+        if ($null -eq $track) {
+            $updater = $CurrentUser.OpenSubKey($updaterPath)
+            if ($updater) { $track = $updater.GetValue('Track', $null, $literal) }
+        }
+        # Unset defaults to Release. All other labels are peers of Development.
+        $followsRelease = $null -eq $track -or ($track -is [string] -and $track -ceq 'release')
+        $followsBeta = $track -is [string] -and $track -ceq 'beta'
+        if (!$followsRelease -and !($target -ceq 'development' -and $followsBeta)) { return }
+
+        $writable = $CurrentUser.CreateSubKey($suitePath)
+        try { $writable.SetValue('Track', $target, [Microsoft.Win32.RegistryValueKind]::String) }
+        finally { $writable.Dispose() }
+        return $target
+    } finally {
+        if ($updater) { $updater.Dispose() }
+        if ($suite) { $suite.Dispose() }
+        if ($ownsRoot) { $CurrentUser.Dispose() }
+    }
+}
+
 function Get-LauncherRegistrationContext {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     try {

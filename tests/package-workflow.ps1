@@ -113,7 +113,8 @@ Check ($third.Status -eq 'Complete' -and $third.Version -eq '1.1.0.3') 'The next
 Check ($first.SetupVersion -ceq '1.5.0.11' -and $failure.SetupVersion -ceq '1.5.0.12' -and $third.SetupVersion -ceq '1.5.0.13') 'Setup needs its own durable sequence, including failed attempts.'
 Check ($third.DropVersion -ceq $first.DropVersion -and $third.ExtractorVersion -ceq $first.ExtractorVersion) 'Unchanged companion versions must survive Launcher package increments.'
 $configured = Get-Content -LiteralPath (Join-Path $third.BuildDirectory 'configured.txt')
-foreach ($componentOption in @('-DLAUNCHER_SETUP_VERSION=1.5.0.13', '-DLAUNCHER_DROP_VERSION=1.3.0.4', '-DLAUNCHER_EXTRACTOR_VERSION=1.2.0.5')) {
+foreach ($componentOption in @('-DLAUNCHER_DISTRIBUTION_KIND=Prerelease', '-DLAUNCHER_SETUP_VERSION=1.5.0.13',
+        '-DLAUNCHER_DROP_VERSION=1.3.0.4', '-DLAUNCHER_EXTRACTOR_VERSION=1.2.0.5')) {
     Check ($configured -ccontains $componentOption) "The isolated build did not receive $componentOption."
 }
 Check ($firstHash -ceq (Get-FileHash -LiteralPath $first.Archive -Algorithm SHA256).Hash) 'A later package must not replace any prior archive.'
@@ -127,7 +128,7 @@ if ($args.Count -ne 6 -or $args[0] -cne '--test-dir' -or ($args[2..5] -join ' ')
 }
 $build = $args[1]
 $configuration = Get-Content -LiteralPath (Join-Path $build 'configured.txt')
-foreach ($option in @('-DLAUNCHER_DISTRIBUTION_KIND=Beta', '-DLAUNCHER_RELEASE_PACKAGE=OFF', '-DBUILD_TESTING=ON', '-DVCPKG_MANIFEST_FEATURES=extra;tests')) {
+foreach ($option in @('-DLAUNCHER_DISTRIBUTION_KIND=Beta', '-DBUILD_TESTING=ON', '-DVCPKG_MANIFEST_FEATURES=extra;tests')) {
     if ($configuration -cnotcontains $option) { throw "Missing Beta configuration option: $option" }
 }
 $display = (Get-Content -LiteralPath (Join-Path $build 'display.txt') -Raw).Trim()

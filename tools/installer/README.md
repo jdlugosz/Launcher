@@ -53,6 +53,12 @@ it does not change another account's
 settings, shortcuts, or startup choices. Finish launches the installed copy from
 the original wizard.
 
+A directly run Beta or Development installer can move your Windows account
+to the corresponding update track before the Shared Updater Client is installed.
+Setup switches only when it activates a new build in a more experimental tier.
+Custom tracks count as Development, and repair and Updater handoffs preserve the
+saved track. You can change it later under **Follow track** in the Updater.
+
 On a fresh installation, setup copies a portable trial's root TOML files
 (configuration, matching runtime settings and palettes), except the bundled
 `Launcher.default.toml` and `Launcher.installed.default.toml`, into the initiating

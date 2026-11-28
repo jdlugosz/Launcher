@@ -22,6 +22,7 @@
         "VCPKG_INSTALLED_DIR": "${sourceDir}/build/windows-x64/vcpkg_installed",
         "VCPKG_EXECUTABLE": "$env{VCPKG_ROOT}/vcpkg.exe",
         "VCPKG_MANIFEST_FEATURES": "tests",
+        "LAUNCHER_DISTRIBUTION_KIND": "Prerelease",
         "LAUNCHER_USE_STD_MODULE": "ON",
         "BUILD_TESTING": "ON"
       }

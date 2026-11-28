@@ -122,11 +122,11 @@ start it again.
 
 ## Icon size and spacing
 
-`grid.icon_size_dip = "desktop"` samples the desktop's nominal icon size at
-startup. Launcher draws it at the dock's own display scaling. For example, 48
-DIPs draws as 60 physical pixels at 125%. A numeric value sets the nominal size
-directly. A display resolution change triggers a restart to refresh the size.
-An open menu, adjustment dialog, or drag can finish first.
+`grid.icon_size_dip = "desktop"` follows Explorer's desktop icon size, including
+changes made with Ctrl+wheel on the desktop. Launcher updates the layout in
+place after scrolling or display changes settle, using the active icon
+multiplier and the dock's own display scaling. For example, 48 DIPs draws as
+60 physical pixels at 125%. A numeric value sets the nominal size directly.
 
 `grid.icon_spacing_px` sets both the gap between icons and the margin at the
 panel edge. It defaults to 8 and accepts integers from 0 through 1024. The gap

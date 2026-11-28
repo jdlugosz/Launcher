@@ -21,7 +21,7 @@ schema_version = 1
 
 [dock]
 edge = "top" # choose "right", "top", "bottom", or "left".
-display = "primary" # Or a display name listed by the app, e.g. '\\.\DISPLAY2'.
+display = "primary" # Or a Windows Settings display number (e.g. 1) or a device name ('\\.\DISPLAY2').
 auto_hide = true
 hover_delay_ms = 180 # Integer milliseconds from 0 through 5000.
 hide_delay_ms = 350 # Integer milliseconds from 0 through 5000.
@@ -36,7 +36,7 @@ position = 0.5 # Position along the usable edge: 0=start, 0.5=center, 1=end.
 columns = 7
 rows = "auto"
 flow = "row-major" # Also "column-major".
-icon_size_dip = "desktop" # Sample desktop icons once at startup, or specify DIPs.
+icon_size_dip = "desktop" # Follow Explorer's desktop icon size live, or specify DIPs.
 icon_spacing_px = 8 # Integer physical pixels, 0..1024; shared gaps and panel margin.
 
 [appearance]

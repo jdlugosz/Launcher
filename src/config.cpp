@@ -443,9 +443,14 @@ void read_dock(const toml::table& document, DockOptions& options) {
     } else {
         invalid("dock", "'edge' must be 'top', 'bottom', 'left', or 'right'");
     }
-    options.display = read_string(*dock, "display", "dock", "primary");
-    if (options.display.empty()) {
-        invalid("dock", "'display' must be 'primary' or a nonempty display name");
+    if (const auto* display = dock->get("display")) {
+        if (const auto* number = display->as_integer(); number && number->get() > 0) {
+            options.display = number->get();
+        } else if (const auto* name = display->as_string(); name && !name->get().empty()) {
+            options.display = name->get();
+        } else {
+            invalid("dock", "'display' must be a positive integer, 'primary', or a nonempty display name");
+        }
     }
     options.auto_hide = read_boolean(*dock, "auto_hide", "dock", options.auto_hide);
     options.hover_delay_ms = read_delay(*dock, "hover_delay_ms", "dock", options.hover_delay_ms, max_dock_delay_ms);

@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 namespace launcher {
@@ -36,9 +37,11 @@ enum class Edge { top, bottom, left, right };
 enum class TabTextDirection { automatic, top_to_bottom, bottom_to_top };
 enum class LaunchShow { normal, hidden, minimized };
 
+using DockDisplay = std::variant<std::string, std::int64_t>;
+
 struct DockOptions {
     Edge edge = Edge::right;
-    std::string display = "primary";
+    DockDisplay display = std::string("primary");
     bool auto_hide = true;
     std::uint32_t hover_delay_ms = 180;
     std::uint32_t hide_delay_ms = 350;

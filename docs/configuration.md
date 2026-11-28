@@ -122,8 +122,12 @@ position = 0.5
 ```
 
 `edge` accepts `"top"`, `"bottom"`, `"left"`, or `"right"`. Set `display`
-to `"primary"` or a Windows display name such as `'\\.\DISPLAY2'`. The startup
-log lists the available names and their screen and work areas.
+to an unquoted positive integer such as `1` for the number in Windows
+**Settings → System → Display → Identify**, a Windows device name such as
+`'\\.\DISPLAY2'`, or `"primary"`. The startup log shows how numbers resolve to
+device names, along with the screen and work areas. Windows exposes the
+connector information used to derive these numbers. If a display driver orders
+its outputs differently from Settings, use the device name from the log.
 
 `position` is a fraction of the usable edge travel, with 0 at the start, 0.5
 at the center, and 1 at the end. The dock uses the display work area so it can

@@ -699,7 +699,7 @@ items = [{ label = 'Folder', icon = { stock = 'folder' } }]
     REQUIRE(messages.find("Restart handoff complete:") != std::string::npos);
 }
 
-TEST_CASE("Display change notifications reload once and preserve relative runtime settings", "[restart][restart-process]") {
+TEST_CASE("Display change notifications refresh the same dock once and preserve runtime settings", "[restart][restart-process]") {
     RestartFixture fixture;
     const std::string source = R"(schema_version = 1
 [logging]
@@ -760,56 +760,47 @@ thickness = 2.0
     for (unsigned index = 0; index < 3; ++index) {
         REQUIRE(PostMessageW(original, WM_DISPLAYCHANGE, display.dmBitsPerPel, MAKELPARAM(display.dmPelsWidth, display.dmPelsHeight)));
     }
-    const auto reload_started = GetTickCount64();
+    const auto log_path = fixture.directory / L"restart.log";
+    constexpr std::string_view placement_marker = "Dock placement: display=";
+    const auto refresh_started = GetTickCount64();
+    bool refreshed = false;
     do {
-        session.find_successors();
-        if (WaitForSingleObject(session.child.value, 20) == WAIT_OBJECT_0) { break; }
-    } while (GetTickCount64() - reload_started < 15000);
+        std::ifstream log(log_path, std::ios::binary);
+        const std::string messages{std::istreambuf_iterator<char>(log), std::istreambuf_iterator<char>()};
+        const auto initial_placement = messages.find(placement_marker);
+        refreshed = initial_placement != std::string::npos &&
+            messages.find(placement_marker, initial_placement + placement_marker.size()) != std::string::npos;
+    } while (!refreshed && GetTickCount64() - refresh_started < 7500 &&
+        WaitForSingleObject(session.child.value, 20) == WAIT_TIMEOUT);
+    REQUIRE(refreshed);
+    REQUIRE(WaitForSingleObject(session.child.value, 0) == WAIT_TIMEOUT);
+    REQUIRE(process_window(receipt.child, L"Launcher.DrawingPrototype.Window") == original);
+    REQUIRE(IsWindowVisible(original));
+    REQUIRE(responsive(original));
+    CHECK(win32::query_window_text(original, win32::restart_arguments_request) == expected_arguments);
     session.find_successors();
-    REQUIRE(WaitForSingleObject(session.child.value, 0) == WAIT_OBJECT_0);
+    CHECK(session.successors.empty());
+    REQUIRE(PostMessageW(original, WM_CLOSE, 0, 0));
+    REQUIRE(WaitForSingleObject(session.child.value, 5000) == WAIT_OBJECT_0);
     DWORD exit = 99;
     REQUIRE(GetExitCodeProcess(session.child.value, &exit));
-    CHECK(exit == 0);
-    REQUIRE(session.successors.size() == 1);
-    const HANDLE replacement = session.successors.front();
-    const DWORD replacement_pid = GetProcessId(replacement);
-    CHECK(replacement_pid != receipt.child);
-    HWND restored = nullptr;
-    const auto restored_started = GetTickCount64();
-    do {
-        restored = process_window(replacement_pid, L"Launcher.DrawingPrototype.Window");
-        if (restored && IsWindowVisible(restored) && responsive(restored)) { break; }
-        WaitForSingleObject(replacement, 20);
-    } while (GetTickCount64() - restored_started < 5000);
-    REQUIRE(restored != nullptr);
-    REQUIRE(IsWindowVisible(restored));
-    REQUIRE(responsive(restored));
-    CHECK(win32::query_window_text(restored, win32::restart_arguments_request) == expected_arguments);
-    REQUIRE(PostMessageW(restored, WM_CLOSE, 0, 0));
-    REQUIRE(WaitForSingleObject(replacement, 5000) == WAIT_OBJECT_0);
-    REQUIRE(GetExitCodeProcess(replacement, &exit));
     CHECK(exit == 0);
     CHECK(fixture.read() == source);
     std::ifstream saved(runtime, std::ios::binary);
     REQUIRE(saved);
     CHECK(std::string(std::istreambuf_iterator<char>(saved), std::istreambuf_iterator<char>()) == runtime_source);
-    std::ifstream log(fixture.directory / L"restart.log", std::ios::binary);
+    std::ifstream log(log_path, std::ios::binary);
     REQUIRE(log);
-    const auto path_bytes = fixture.configuration.u8string();
-    const std::string expected_config(path_bytes.begin(), path_bytes.end());
-    const auto pid_marker = " pid=" + std::to_string(replacement_pid) + " ";
-    unsigned total_starts = 0, fresh_starts = 0, fresh_baselines = 0, fresh_handoffs = 0;
+    const auto pid_marker = " pid=" + std::to_string(receipt.child) + " ";
+    unsigned starts = 0, placements = 0;
     for (std::string line; std::getline(log, line);) {
-        if (line.find("Starting Launcher ") != std::string::npos) { ++total_starts; }
-        if (line.find(pid_marker) == std::string::npos) { continue; }
-        if (line.find("Starting Launcher ") != std::string::npos && line.find("; config=" + expected_config + ".") != std::string::npos) { ++fresh_starts; }
-        if (line.find("Desktop icon baseline: ") != std::string::npos) { ++fresh_baselines; }
-        if (line.find("Restart handoff complete:") != std::string::npos) { ++fresh_handoffs; }
+        if (line.find("Starting Launcher ") != std::string::npos) { ++starts; }
+        if (line.find(pid_marker) != std::string::npos && line.find(placement_marker) != std::string::npos) {
+            ++placements;
+        }
     }
-    CHECK(total_starts == 2);
-    CHECK(fresh_starts == 1);
-    CHECK(fresh_baselines == 1);
-    CHECK(fresh_handoffs == 1);
+    CHECK(starts == 1);
+    CHECK(placements == 2);
 }
 
 TEST_CASE("A ready replacement can be abandoned while its parent remains usable", "[restart][restart-process]") {

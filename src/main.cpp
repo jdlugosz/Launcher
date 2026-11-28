@@ -122,11 +122,15 @@ constexpr UINT kReconfigureMessage = WM_APP + 2;
 constexpr UINT kDesktopSwitchMessage = WM_APP + 4;
 constexpr UINT kUpdaterRetryChangedMessage = WM_APP + 5;
 constexpr UINT kUpdateStartupReadyMessage = WM_APP + 6;
+constexpr UINT kDesktopIconSizeChangedMessage = WM_APP + 7;
 constexpr UINT_PTR kDiagnosticTimer = 50;
 constexpr UINT_PTR kGapPointerTimer = 51;
 constexpr UINT_PTR kRestartCompletionTimer = 54;
 constexpr UINT_PTR kMotionTimer = 55;
 constexpr UINT_PTR kUpdaterTimer = 56;
+constexpr UINT_PTR kDisplayRefreshTimer = 57;
+constexpr UINT kDisplaySettleMs = 500;
+constexpr std::uint64_t kDisplayRefreshTimeoutMs = 5000;
 constexpr std::uint64_t kLaunchRevealGraceMs = 2000;
 constexpr std::array<DWORD, 5> kFullscreenObjectEvents{
     EVENT_OBJECT_DESTROY, EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE,
@@ -503,9 +507,110 @@ struct TabVisual final {
     std::size_t row{};
 };
 
+struct DisplayTarget final {
+    LUID adapter{};
+    UINT32 id{};
+
+    bool operator==(const DisplayTarget& other) const noexcept {
+        return adapter.HighPart == other.adapter.HighPart && adapter.LowPart == other.adapter.LowPart &&
+            id == other.id;
+    }
+};
+
+struct SettingsDisplay final {
+    DisplayTarget target;
+    std::wstring adapter_path;
+    int connector_priority{};
+    UINT32 connector_instance{};
+    std::wstring source_name; // A connected but inactive target has no desktop source.
+};
+
+int display_connector_priority(DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY technology) noexcept
+{
+    switch (technology) {
+    case DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL:
+        return 0;
+    case DISPLAYCONFIG_OUTPUT_TECHNOLOGY_LVDS:
+    case DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED:
+    case DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED:
+        return 1;
+    case DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DVI:
+        return 2;
+    case DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EXTERNAL:
+    case DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EXTERNAL:
+        return 3;
+    case DISPLAYCONFIG_OUTPUT_TECHNOLOGY_HDMI:
+        return 4;
+    default:
+        return 5;
+    }
+}
+
+std::vector<SettingsDisplay> enumerate_settings_displays()
+{
+    constexpr UINT32 flags = QDC_ALL_PATHS | QDC_VIRTUAL_MODE_AWARE;
+    std::vector<DISPLAYCONFIG_PATH_INFO> paths;
+    for (unsigned attempt = 0; attempt < 4; ++attempt) {
+        UINT32 path_count = 0;
+        UINT32 mode_count = 0;
+        if (GetDisplayConfigBufferSizes(flags, &path_count, &mode_count) != ERROR_SUCCESS || !path_count) {
+            return {};
+        }
+        paths.resize(path_count);
+        std::vector<DISPLAYCONFIG_MODE_INFO> modes(mode_count);
+        const LONG result = QueryDisplayConfig(flags, &path_count, paths.data(), &mode_count, modes.data(), nullptr);
+        if (result == ERROR_INSUFFICIENT_BUFFER) {
+            paths.clear();
+            continue;
+        }
+        if (result != ERROR_SUCCESS) { return {}; }
+        paths.resize(path_count);
+        break;
+    }
+
+    std::vector<SettingsDisplay> displays;
+    std::map<std::pair<LONG, DWORD>, std::wstring> adapter_paths;
+    for (const auto& path : paths) {
+        const bool active = (path.flags & DISPLAYCONFIG_PATH_ACTIVE) != 0;
+        const DisplayTarget target{path.targetInfo.adapterId, path.targetInfo.id};
+        // Active paths precede their inactive alternatives. Give each connected
+        // physical target one number, even if it has no active desktop source.
+        if ((!active && !path.targetInfo.targetAvailable) ||
+                std::ranges::any_of(displays, [&](const SettingsDisplay& display) { return display.target == target; })) {
+            continue;
+        }
+        DISPLAYCONFIG_TARGET_DEVICE_NAME name{};
+        name.header = {DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, sizeof(name), target.adapter, target.id};
+        if (DisplayConfigGetDeviceInfo(&name.header) != ERROR_SUCCESS) { return {}; }
+        const auto [adapter, inserted] = adapter_paths.try_emplace({target.adapter.HighPart, target.adapter.LowPart});
+        if (inserted) {
+            DISPLAYCONFIG_ADAPTER_NAME device{};
+            device.header = {DISPLAYCONFIG_DEVICE_INFO_GET_ADAPTER_NAME, sizeof(device), target.adapter, 0};
+            if (DisplayConfigGetDeviceInfo(&device.header) != ERROR_SUCCESS) { return {}; }
+            adapter->second = device.adapterDevicePath;
+        }
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME source{};
+        if (active) {
+            source.header = {DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, sizeof(source),
+                path.sourceInfo.adapterId, path.sourceInfo.id};
+            if (DisplayConfigGetDeviceInfo(&source.header) != ERROR_SUCCESS) { return {}; }
+        }
+        displays.push_back({target, adapter->second, display_connector_priority(name.outputTechnology),
+            name.connectorInstance, source.viewGdiDeviceName});
+    }
+    // Windows exposes the connector information, but no public API returns
+    // the Settings labels themselves. Recover their order from the outputs.
+    std::ranges::sort(displays, [](const SettingsDisplay& first, const SettingsDisplay& second) {
+        return std::tie(first.adapter_path, first.connector_priority, first.connector_instance, first.target.id) <
+            std::tie(second.adapter_path, second.connector_priority, second.connector_instance, second.target.id);
+    });
+    return displays;
+}
+
 struct Monitor final {
     HMONITOR handle{};
     MONITORINFOEXW information{};
+    std::optional<DisplayTarget> numbered_target;
 };
 
 BOOL CALLBACK collect_monitor(HMONITOR monitor, HDC, LPRECT, LPARAM parameter)
@@ -879,10 +984,7 @@ public:
         diagnostics_enabled_ = test_ui && !smoke_test;
         initial_foreground_ = GetForegroundWindow();
         desktop_icons_ = launcher::sample_desktop_icon_size();
-        log_.write("Desktop icon baseline: pixels=", std::to_string(desktop_icons_.size_px),
-            "; desktop-dpi=", std::to_string(desktop_icons_.desktop_dpi),
-            "; nominal-dip=", std::to_string(desktop_icons_.size_dip),
-            "; source=", (desktop_icons_.shell_sample ? "shell" : "fallback"), ".");
+        log_desktop_icon_baseline();
         std::optional<std::string> runtime_error;
         if (!smoke_mode_) {
             try {
@@ -932,7 +1034,7 @@ public:
         if (RegisterClassExW(&window_class) == 0) {
             return HRESULT_FROM_WIN32(GetLastError());
         }
-        monitor_ = select_monitor(true);
+        monitor_ = select_monitor(true).value();
         const DWORD extended_style = WS_EX_NOACTIVATE | WS_EX_TOPMOST |
             (test_ui ? WS_EX_APPWINDOW : WS_EX_TOOLWINDOW) |
             WS_EX_LAYERED;
@@ -1000,6 +1102,10 @@ public:
             std::to_string(layout_.rows), ", icon-count=",
             std::to_string(icons_.size()), ".");
         configure_restart_arguments();
+        if (!smoke_mode_ && !configuration_.grid.icon_size_dip) {
+            taskbar_created_message_ = RegisterWindowMessageW(L"TaskbarCreated");
+            connect_desktop_icon_events();
+        }
         if (runtime_error && report_runtime_errors) {
             pending_runtime_error_ = L"Could not load saved runtime settings.\n\n" + runtime_path_.wstring() +
                 L"\n\n" + utf16(*runtime_error) + L"\n\nLauncher will use the settings from its configuration. The runtime file was left unchanged.";
@@ -1060,18 +1166,6 @@ public:
         collect_item_presentations();
         adopt_item_presentations();
         finish_launch();
-        if (display_restart_requested_ && !smoke_mode_ && !restart_pending_ &&
-                !version_adoption_held() && !launch_dialog_active_) {
-            display_restart_requested_ = false;
-            log_.write("Display resolution changed; restarting to reload desktop icon size and layout.");
-            try {
-                start_restart();
-            } catch (const std::exception& error) {
-                log_.write("Display restart could not start: ", error.what());
-                const auto text = utf16(error.what());
-                MessageBoxW(window_, text.c_str(), L"Cannot restart Launcher", MB_OK | MB_ICONERROR);
-            }
-        }
     }
 
     void enable_snapshot_hotkey()
@@ -1190,6 +1284,7 @@ public:
         if (SUCCEEDED(result)) { result = verify_dock_motion(); }
         if (SUCCEEDED(result)) { result = verify_drawing_recovery(); }
         if (SUCCEEDED(result)) { result = verify_taskbar_hide(); }
+        if (SUCCEEDED(result)) { result = verify_display_refresh(); }
         peek_ = saved_controller;
         apply_state(true);
         if (GetForegroundWindow() != initial_foreground_) {
@@ -3074,21 +3169,48 @@ private:
         return S_OK;
     }
 
-    Monitor select_monitor(bool initial)
+    std::optional<Monitor> select_monitor(bool initial, bool allow_fallback = true)
     {
         std::vector<Monitor> monitors;
         if (!EnumDisplayMonitors(nullptr, nullptr, collect_monitor,
                 reinterpret_cast<LPARAM>(&monitors)) || monitors.empty()) {
-            throw std::runtime_error("Cannot enumerate the connected displays.");
+            if (initial) { throw std::runtime_error("Cannot enumerate the connected displays."); }
+            return std::nullopt;
         }
-        const std::wstring requested = utf16(configuration_.dock.display);
+        const auto* requested_number = std::get_if<std::int64_t>(&configuration_.dock.display);
+        const auto displays = (initial || requested_number) ? enumerate_settings_displays() : std::vector<SettingsDisplay>{};
+        if (initial) {
+            if (displays.empty()) { log_.write("Windows Settings display numbers are unavailable."); }
+            for (std::size_t index = 0; index < displays.size(); ++index) {
+                const auto& name = displays[index].source_name;
+                log_.write("Windows Settings display ", std::to_string(index + 1), ": ",
+                    name.empty() ? "connected but inactive" : utf8(name), ".");
+            }
+        }
+        const SettingsDisplay* numbered_display = nullptr;
+        std::wstring requested;
+        if (requested_number) {
+            if (*requested_number > 0 && static_cast<std::uint64_t>(*requested_number) <= displays.size()) {
+                numbered_display = &displays[static_cast<std::size_t>(*requested_number - 1)];
+                requested = numbered_display->source_name;
+            }
+        } else {
+            requested = utf16(std::get<std::string>(configuration_.dock.display));
+        }
+        if (numbered_display && monitor_.numbered_target && !initial && !allow_fallback &&
+                numbered_display->target != *monitor_.numbered_target) {
+            // A partial topology during wake can temporarily give this number
+            // to another output. Keep the old dock until the topology settles.
+            return std::nullopt;
+        }
         const Monitor* primary = nullptr;
         const Monitor* selected = nullptr;
-        for (const auto& entry : monitors) {
+        for (auto& entry : monitors) {
             if ((entry.information.dwFlags & MONITORINFOF_PRIMARY) != 0) {
                 primary = &entry;
             }
-            if (_wcsicmp(requested.c_str(), entry.information.szDevice) == 0) {
+            if (!requested.empty() && _wcsicmp(requested.c_str(), entry.information.szDevice) == 0) {
+                if (numbered_display) { entry.numbered_target = numbered_display->target; }
                 selected = &entry;
             }
             if (initial) {
@@ -3107,10 +3229,13 @@ private:
         }
         if (selected == nullptr) {
             if (initial) {
-                throw launcher::ConfigError("Configured display '" +
-                    configuration_.dock.display + "' is unavailable. Use 'primary' or "
-                    "a display device name listed in launcher.log.");
+                const std::string description = requested_number ? "number " + std::to_string(*requested_number)
+                    : "'" + std::get<std::string>(configuration_.dock.display) + "'";
+                throw launcher::ConfigError("Configured display " + description +
+                    " is unavailable. Use a display number from Windows Settings, " +
+                    "a device name listed in launcher.log, or 'primary'.");
             }
+            if (!allow_fallback) { return std::nullopt; }
             selected = primary;
             log_.write("Configured display unavailable; falling back to primary display.");
         }
@@ -3706,12 +3831,82 @@ private:
         }
     }
 
+    void log_desktop_icon_baseline()
+    {
+        log_.write("Desktop icon baseline: pixels=", std::to_string(desktop_icons_.size_px),
+            "; desktop-dpi=", std::to_string(desktop_icons_.desktop_dpi),
+            "; nominal-dip=", std::to_string(desktop_icons_.size_dip),
+            "; source=", (desktop_icons_.shell_sample ? "shell" : "fallback"), ".");
+    }
+
+    void connect_desktop_icon_events()
+    {
+        reconnect_desktop_icon_events_ = false;
+        const HRESULT result = desktop_icon_events_.connect(window_, kDesktopIconSizeChangedMessage);
+        if (FAILED(result)) {
+            reconnect_desktop_icon_events_ = true;
+            log_.result("Desktop icon size event subscription unavailable", result);
+        } else {
+            log_.write("Desktop icon size event subscription active.");
+        }
+    }
+
+    void stop_display_refresh() noexcept
+    {
+        KillTimer(window_, kDisplayRefreshTimer);
+        display_change_at_.reset();
+    }
+
+    void schedule_display_refresh()
+    {
+        // Each notification starts another quiet period. Retry on the same
+        // timer if Explorer or the configured monitor is still unavailable.
+        display_change_at_ = GetTickCount64();
+        if (!SetTimer(window_, kDisplayRefreshTimer, kDisplaySettleMs, nullptr)) {
+            stop_display_refresh();
+            PostMessageW(window_, kReconfigureMessage, 0, 0);
+        }
+    }
+
     void refresh_display()
     {
         // Restore refreshes the selected display, including changes while hidden.
-        if (arranging_ || display_layout_failed_ || hidden_to_taskbar_ || taskbar_transition_) {
+        if (arranging_ || refreshing_display_ || display_layout_failed_ || taskbar_transition_) { return; }
+        const auto change_at = display_change_at_;
+        const auto elapsed = change_at ? GetTickCount64() - *change_at : kDisplayRefreshTimeoutMs;
+        if (elapsed < kDisplaySettleMs) { return; }
+        const bool settling = elapsed < kDisplayRefreshTimeoutMs;
+        if (hidden_to_taskbar_) {
+            if (change_at && !settling) { stop_display_refresh(); }
             return;
         }
+        const auto target = select_monitor(false, !settling);
+        if (!target) {
+            if (settling) { return; }
+            if (change_at) { stop_display_refresh(); }
+            log_.write("Cannot enumerate the connected displays; current dock layout retained.");
+            return;
+        }
+
+        struct RefreshGuard final {
+            bool& active;
+            ~RefreshGuard() { active = false; }
+        } guard{refreshing_display_};
+        refreshing_display_ = true;
+        auto baseline = launcher::sample_desktop_icon_size();
+        // Explorer COM calls can dispatch messages. Honor a new quiet period
+        // or a close/hide that arrived during the query.
+        if (window_ == nullptr || hidden_to_taskbar_ || change_at != display_change_at_) { return; }
+        if (!baseline.shell_sample && settling) { return; }
+        if (reconnect_desktop_icon_events_) {
+            connect_desktop_icon_events();
+            if (window_ == nullptr || hidden_to_taskbar_ || change_at != display_change_at_) { return; }
+        }
+        if (change_at) { stop_display_refresh(); }
+        if (diagnostics_enabled_) { ++diagnostics_.reconfigurations; }
+        const auto previous_baseline = desktop_icons_;
+        if (!baseline.shell_sample && previous_baseline.shell_sample) { baseline = previous_baseline; }
+
         if (drag_) {
             finish_drag(false);
         }
@@ -3721,7 +3916,7 @@ private:
         cancel_pointer_tracking();
         clear_icon_tooltips();
         ShowWindow(window_, SW_HIDE);
-        monitor_ = select_monitor(false);
+        monitor_ = *target;
         arranging_ = true;
         SetWindowPos(window_, nullptr, monitor_.information.rcWork.left + 1,
             monitor_.information.rcWork.top + 1, 1, 1, SWP_NOACTIVATE | SWP_NOZORDER);
@@ -3729,8 +3924,16 @@ private:
         dpi_ = GetDpiForWindow(window_);
         update_window_icons();
         try {
-            effective_ = launcher::resolve_effective_settings(configuration_, runtime_,
-                desktop_icons_.size_dip, dpi_);
+            try {
+                effective_ = launcher::resolve_effective_settings(configuration_, runtime_, baseline.size_dip, dpi_);
+            } catch (const launcher::ConfigError& error) {
+                if (baseline.size_dip == previous_baseline.size_dip) { throw; }
+                // Keep the last usable baseline if the new sample and the
+                // current multiplier do not compose to a supported size.
+                log_.write("Desktop icon baseline rejected: ", error.what());
+                baseline = previous_baseline;
+                effective_ = launcher::resolve_effective_settings(configuration_, runtime_, baseline.size_dip, dpi_);
+            }
             calculate_layout();
             update_placement(false);
         } catch (const launcher::ConfigError& error) {
@@ -3758,6 +3961,10 @@ private:
                     MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
             }
             throw;
+        }
+        if (baseline != previous_baseline) {
+            desktop_icons_ = baseline;
+            log_desktop_icon_baseline();
         }
         discard_device_resources();
         load_icons();
@@ -6869,6 +7076,50 @@ private:
         log_.write("Launcher restored from the taskbar.");
     }
 
+    HRESULT verify_display_refresh()
+    {
+        const auto original_monitor = monitor_.handle;
+        const auto original_tab = active_tab_;
+        const auto original_window = window_;
+        SendMessageW(window_, WM_DISPLAYCHANGE, 0, 0);
+        if (!display_change_at_) {
+            log_.write("Smoke display refresh failed: display change did not schedule a refresh.");
+            return E_FAIL;
+        }
+
+        // Simulate the wake interval when Windows hasn't reported the
+        // configured monitor yet, without changing the host display setup.
+        auto display = std::exchange(configuration_.dock.display, "Launcher smoke test: missing display");
+        display_change_at_ = GetTickCount64() - kDisplaySettleMs;
+        SendMessageW(window_, WM_TIMER, kDisplayRefreshTimer, 0);
+        configuration_.dock.display = std::move(display);
+        if (!display_change_at_ || monitor_.handle != original_monitor) {
+            log_.write("Smoke display refresh failed: unavailable monitor did not defer layout.");
+            return E_FAIL;
+        }
+
+        // Substitute a stale sample, then allow the timer to complete with a
+        // fresh Shell sample or its system fallback after an icon size event.
+        stop_display_refresh();
+        desktop_icons_ = {1.0F, 1, 96, false};
+        SendMessageW(window_, kDesktopIconSizeChangedMessage, 0, 0);
+        if (!display_change_at_) {
+            log_.write("Smoke display refresh failed: desktop icon change did not schedule a refresh.");
+            return E_FAIL;
+        }
+        display_change_at_ = GetTickCount64() - kDisplayRefreshTimeoutMs;
+        SendMessageW(window_, WM_TIMER, kDisplayRefreshTimer, 0);
+        const auto expected = launcher::resolve_effective_settings(configuration_, runtime_, desktop_icons_.size_dip, dpi_);
+        if (display_change_at_ || window_ != original_window || monitor_.handle != original_monitor ||
+                active_tab_ != original_tab || dpi_ != GetDpiForWindow(window_) || desktop_icons_.size_dip <= 1.0F ||
+                expected.icon_size_dip != effective_.icon_size_dip) {
+            log_.write("Smoke display refresh failed: desktop baseline and dock layout were not refreshed in place.");
+            return E_FAIL;
+        }
+        log_.write("Smoke display refresh passed: waited for the configured monitor and refreshed desktop size and DPI in place.");
+        return S_OK;
+    }
+
     HRESULT verify_taskbar_hide()
     {
         const auto original_tab = active_tab_;
@@ -7289,6 +7540,12 @@ private:
 
     LRESULT message(UINT message, WPARAM word, LPARAM parameter)
     {
+        if (taskbar_created_message_ != 0 && message == taskbar_created_message_) {
+            // Explorer may have replaced the desktop view and its connection point.
+            reconnect_desktop_icon_events_ = true;
+            schedule_display_refresh();
+            return 0;
+        }
         if (restart_arguments_reply_) {
             if (const auto reply = restart_arguments_reply_->handle(window_, message, word, parameter)) { return *reply; }
         }
@@ -7452,6 +7709,10 @@ private:
                 finish_restart();
                 return 0;
             }
+            if (word == kDisplayRefreshTimer) {
+                if (display_change_at_) { refresh_display(); }
+                return 0;
+            }
             if (word == kUpdaterTimer) {
                 if (!restart_pending_) {
                     updater_schedule_.check(window_, kUpdaterTimer, kUpdaterRetryChangedMessage, files_);
@@ -7493,9 +7754,10 @@ private:
             updater_schedule_.retry_changed(window_, kUpdaterTimer);
             return 0;
         case kReconfigureMessage:
-            if (diagnostics_enabled_) { ++diagnostics_.reconfigurations; }
-            reconfigure_message_pending_ = false;
-            if (!display_restart_requested_ && !restart_worker_.joinable()) { refresh_display(); }
+            refresh_display();
+            return 0;
+        case kDesktopIconSizeChangedMessage:
+            schedule_display_refresh();
             return 0;
         case WM_ERASEBKGND:
             return 1;
@@ -7525,31 +7787,19 @@ private:
             // the current client rectangle, not potentially stale message data.
             InvalidateRect(window_, nullptr, FALSE);
             return 0;
-        case WM_DPICHANGED: {
+        case WM_DPICHANGED:
             if (diagnostics_enabled_) { ++diagnostics_.dpi_changes; }
             clear_icon_tooltips();
-            dpi_ = static_cast<UINT>(HIWORD(word));
-            update_window_icons();
-            if (!arranging_ && !reconfigure_message_pending_) {
-                reconfigure_message_pending_ = true;
-                PostMessageW(window_, kReconfigureMessage, 0, 0);
-            }
+            if (!arranging_) { schedule_display_refresh(); }
             return 0;
-        }
-        case WM_DISPLAYCHANGE:
-            // The baseline and configuration are startup inputs. Coalesce these
-            // notifications, then use the normal restart after modal UI unwinds.
-            if (!smoke_mode_ && !restart_worker_.joinable()) { display_restart_requested_ = true; }
-            [[fallthrough]];
         case WM_SETTINGCHANGE:
-            if (message == WM_SETTINGCHANGE && word != SPI_SETWORKAREA) {
+            if (word != SPI_SETWORKAREA) {
                 return DefWindowProcW(window_, message, word, parameter);
             }
+            [[fallthrough]];
+        case WM_DISPLAYCHANGE:
             clear_icon_tooltips();
-            if (!reconfigure_message_pending_) {
-                reconfigure_message_pending_ = true;
-                PostMessageW(window_, kReconfigureMessage, 0, 0);
-            }
+            schedule_display_refresh();
             return 0;
         case WM_CONTEXTMENU:
             if (hidden_to_taskbar_) { return DefWindowProcW(window_, message, word, parameter); }
@@ -7567,12 +7817,14 @@ private:
             DestroyWindow(window_);
             return 0;
         case WM_DESTROY:
+            desktop_icon_events_.reset();
             filesystem_notification_.reset();
             if (snapshot_hotkey_registered_) {
                 UnregisterHotKey(window_, kSnapshotHotkey);
                 snapshot_hotkey_registered_ = false;
             }
             cancel_motion();
+            stop_display_refresh();
             restart_worker_.request_stop();
             KillTimer(window_, kRestartCompletionTimer);
             updater_schedule_.stop();
@@ -7660,6 +7912,9 @@ private:
     launcher::ActiveVersions active_versions_;
     launcher::EffectiveSettings effective_;
     launcher::NativeDesktopIconSize desktop_icons_;
+    launcher::DesktopIconSizeSubscription desktop_icon_events_;
+    UINT taskbar_created_message_ = 0;
+    bool reconnect_desktop_icon_events_ = false;
     std::wstring resolved_font_family_;
     bool typographic_font_family_ = false;
     bool automatic_optical_size_ = false;
@@ -7725,9 +7980,9 @@ private:
     bool gap_tracking_ = false;
     bool fullscreen_message_pending_ = false;
     bool desktop_redraw_message_pending_ = false;
-    bool reconfigure_message_pending_ = false;
-    bool display_restart_requested_ = false;
+    bool refreshing_display_ = false;
     bool display_layout_failed_ = false;
+    std::optional<std::uint64_t> display_change_at_;
     UINT_PTR timer_id_ = 0;
     UINT_PTR timer_generation_ = 0;
     launcher::Pending timer_pending_ = launcher::Pending::none;

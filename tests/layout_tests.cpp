@@ -1121,7 +1121,7 @@ TEST_CASE("Dock settings have stable defaults when omitted", "[config][dock]") {
 name = "General"
 )toml");
     REQUIRE(config.dock.edge == launcher::Edge::right);
-    REQUIRE(config.dock.display == "primary");
+    REQUIRE(std::get<std::string>(config.dock.display) == "primary");
     REQUIRE(config.dock.auto_hide);
     REQUIRE(config.dock.hover_delay_ms == 180);
     REQUIRE(config.dock.hide_delay_ms == 350);
@@ -1143,7 +1143,7 @@ TEST_CASE("TOML accepts each dock edge and retains omitted defaults", "[config][
                             "'\n[[tabs]]\nname = 'General'\n";
         const auto config = launcher::parse_configuration(source);
         REQUIRE(config.dock.edge == expected);
-        REQUIRE(config.dock.display == "primary");
+        REQUIRE(std::get<std::string>(config.dock.display) == "primary");
         REQUIRE(config.dock.hover_delay_ms == 180);
         REQUIRE(config.dock.hide_delay_ms == 350);
     }
@@ -1196,11 +1196,18 @@ suppress_fullscreen = false
 name = "General"
 )toml");
     REQUIRE(config.dock.edge == launcher::Edge::left);
-    REQUIRE(config.dock.display == R"(\\.\DISPLAY2)");
+    REQUIRE(std::get<std::string>(config.dock.display) == R"(\\.\DISPLAY2)");
     REQUIRE_FALSE(config.dock.auto_hide);
     REQUIRE(config.dock.hover_delay_ms == 0);
     REQUIRE(config.dock.hide_delay_ms == launcher::max_dock_delay_ms);
     REQUIRE_FALSE(config.dock.suppress_fullscreen);
+}
+
+TEST_CASE("Dock settings accept positive integers as Windows Settings display numbers", "[config][dock]") {
+    const auto config = launcher::parse_configuration("[dock]\ndisplay = 1\n[[tabs]]\nname = 'General'\n");
+    REQUIRE(std::get<std::int64_t>(config.dock.display) == 1);
+    const auto quoted = launcher::parse_configuration("[dock]\ndisplay = '1'\n[[tabs]]\nname = 'General'\n");
+    REQUIRE(std::get<std::string>(quoted.dock.display) == "1");
 }
 
 TEST_CASE("Dock settings reject unknown values and incorrect TOML types", "[config][dock]") {
@@ -1208,7 +1215,10 @@ TEST_CASE("Dock settings reject unknown values and incorrect TOML types", "[conf
         "edge = 'center'",
         "edge = 1",
         "display = ''",
-        "display = 1",
+        "display = 0",
+        "display = -1",
+        "display = 1.0",
+        "display = true",
         "auto_hide = 'true'",
         "auto_hide = 1",
         "hover_delay_ms = -1",

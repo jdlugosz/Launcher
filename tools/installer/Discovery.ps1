@@ -1,6 +1,13 @@
-#requires -Version 5.1
-# Read-only discovery shared by the installer and its focused checks.
+# Launcher (support tools) - tools/installer/Discovery.ps1
+# <github.com/jdlugosz/Launcher> - see LICENSE.txt
+#
+# Inspects Launcher executables, registered installations, running processes,
+# and Startup shortcuts for setup and maintenance. The resulting inventory
+# informs what changes the caller can safely apply.
 # Metadata identifies this product for discovery; it is not an authenticity check.
+
+#requires -Version 5.1
+
 . (Join-Path $PSScriptRoot 'Processes.ps1')
 
 function Get-LauncherDiscoveryProperty {

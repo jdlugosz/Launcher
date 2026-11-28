@@ -1,5 +1,11 @@
+# Launcher (support tools) - tools/installer/ArchiveRecovery.ps1.in
+# <github.com/jdlugosz/Launcher> - see LICENSE.txt
+#
+# Supports archive rollback for packages with a publisher-signed archive
+# identity. Verifies the current and prior packages and supplies the metadata
+# used to restore an installation. Packaged as ArchiveRecovery.ps1.
+
 #requires -Version 5.1
-# Generated into packages that carry publisher-signed archive identity.
 
 function Test-LauncherArchiveIdentity($Identity) {
     $size = Get-LauncherDiscoveryProperty $Identity 'Size'

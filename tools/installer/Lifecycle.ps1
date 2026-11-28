@@ -1,8 +1,23 @@
+# Launcher (support tools) - tools/installer/Lifecycle.ps1
+# <github.com/jdlugosz/Launcher> - see LICENSE.txt
+#
+# Saves restart arguments, closes and restores Launcher instances, and manages
+# scoped Start menu and Startup shortcuts. It also snapshots the personal
+# configuration on the first transition from a release to a development build.
+# The installer worker handles program-file deployment.
+
 #requires -Version 5.1
-# Process and scoped shortcut operations; file installation belongs to the worker.
 
 . (Join-Path $PSScriptRoot 'Processes.ps1')
 
+<#
+.SYNOPSIS
+Finds the running Launcher instances affected by Setup or maintenance.
+.DESCRIPTION
+Checks the package and destination directories and requires a verified process
+in the initiating user's session. An affected Launcher Drop or SVG Extractor
+must be closed by its user before the operation can proceed.
+#>
 function Get-LauncherInstallationTargets {
     param($Discovery, [string]$PackageDirectory, [string]$DestinationDirectory, [string]$UserSid, [int]$SessionId)
     if ((Get-LauncherDiscoveryProperty $Discovery 'ProcessEnumerationSucceeded') -eq $false) {
@@ -31,6 +46,13 @@ function Get-LauncherInstallationTargets {
     }
 }
 
+<#
+.SYNOPSIS
+Opens and revalidates handles for the discovered Launcher instances.
+.DESCRIPTION
+Checks the executable, owner, session, and creation time after opening each
+process. The caller owns the returned handles and must dispose of them.
+#>
 function Open-LauncherInstallationProcesses {
     [CmdletBinding()]
     param(
@@ -67,6 +89,13 @@ function Open-LauncherInstallationProcesses {
     return ,$pinned
 }
 
+<#
+.SYNOPSIS
+Queries a running Launcher window for its complete restart argument string.
+.DESCRIPTION
+Loads the WindowTextQuery helper on first use and binds the window query to
+the pinned process ID. TimeoutMs bounds the wait in milliseconds.
+#>
 function Read-LauncherRestartArguments {
     param($Process, [int]$TimeoutMs)
     if (-not ('Dlugosz.Win32.WindowTextQuery' -as [type])) {
@@ -78,6 +107,14 @@ function Read-LauncherRestartArguments {
     return $arguments
 }
 
+<#
+.SYNOPSIS
+Captures the information needed to restart every affected Launcher instance.
+.DESCRIPTION
+Collects each instance's identity, executable digest, and verbatim restart
+arguments before Setup asks any instance to close. A failed query aborts
+planning.
+#>
 function Get-LauncherInstallationRestartPlan {
     [CmdletBinding()]
     param(
@@ -109,6 +146,16 @@ function Get-LauncherInstallationRestartPlan {
     return $instances.ToArray()
 }
 
+<#
+.SYNOPSIS
+Closes the affected Launcher instances gracefully and waits for exit.
+.DESCRIPTION
+Revalidates all pinned processes before signaling them. When a restart plan
+is supplied, each process must still match its saved identity.
+.PARAMETER StoppedProcessIds
+Receives each successfully stopped process ID as it happens, so callers can
+restore already stopped instances if a later close fails.
+#>
 function Stop-LauncherInstallationProcesses {
     [CmdletBinding()]
     param(
@@ -137,6 +184,10 @@ function Stop-LauncherInstallationProcesses {
     return [pscustomobject]@{ StoppedProcessIds = $StoppedProcessIds.ToArray() }
 }
 
+<#
+.SYNOPSIS
+Starts a Launcher executable from its own directory with the supplied arguments.
+#>
 function Start-LauncherInstallationInstance {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Executable, [AllowEmptyString()][string]$Arguments = '')
@@ -149,6 +200,13 @@ function Start-LauncherInstallationInstance {
     $process.Dispose()
 }
 
+<#
+.SYNOPSIS
+Restarts the Launcher instances a failed operation already stopped.
+.DESCRIPTION
+Starts an instance only when its original path has the saved executable
+digest. Returns a warning message for each instance that cannot be restored.
+#>
 function Restore-LauncherInstallationInstances {
     [CmdletBinding()]
     param(
@@ -170,6 +228,10 @@ function Restore-LauncherInstallationInstances {
     }
 }
 
+<#
+.SYNOPSIS
+Checks that no affected Launcher instance appeared after shutdown.
+#>
 function Assert-LauncherInstallationStopped {
     [CmdletBinding()]
     param($Discovery, [string]$PackageDirectory, [string]$DestinationDirectory, [string]$UserSid, [int]$SessionId)
@@ -177,6 +239,11 @@ function Assert-LauncherInstallationStopped {
     if ($remaining.Count) { throw 'Launcher started again while installation was prepared. Close it and retry the installation.' }
 }
 
+<#
+.SYNOPSIS
+Reads the target, working directory, arguments, description, and icon of a
+Startup shortcut through WScript.Shell.
+#>
 function Read-LauncherShortcut {
     param([string]$Path)
     $shell = $null; $shortcut = $null
@@ -194,6 +261,14 @@ function Read-LauncherShortcut {
     }
 }
 
+<#
+.SYNOPSIS
+Builds the plan for the scoped Update History and Recovery Start menu shortcut.
+.DESCRIPTION
+Selects the Start menu folder and Updater executable for the registration
+scope. The planned shortcut can target the standard Updater path before the
+Updater is installed.
+#>
 function Get-LauncherRecoveryShortcutPlan {
     param($Registration, [string]$ProgramsFolder, [string]$ProgramRoot)
     $machine = $Registration.Scope -ceq 'AllUsers'
@@ -223,6 +298,12 @@ function Get-LauncherRecoveryShortcutPlan {
     }
 }
 
+<#
+.SYNOPSIS
+Derives the normal Launcher Start menu shortcut plan from the same scope.
+.DESCRIPTION
+The shortcut opens the stable Launcher.exe path in the selected installation.
+#>
 function Get-LauncherStartMenuLaunchPlan($Recovery) {
     $launch = $Recovery.PSObject.Copy()
     $launch.Path = Join-Path $launch.Parent 'Launcher.lnk'
@@ -234,6 +315,10 @@ function Get-LauncherStartMenuLaunchPlan($Recovery) {
     return $launch
 }
 
+<#
+.SYNOPSIS
+Derives the former recovery shortcut path under the publisher's Launcher folder.
+#>
 function Get-LauncherLegacyRecoveryShortcutPlan($Recovery) {
     $legacy = $Recovery.PSObject.Copy()
     $legacy.Parent += ' Launcher'
@@ -241,6 +326,12 @@ function Get-LauncherLegacyRecoveryShortcutPlan($Recovery) {
     return $legacy
 }
 
+<#
+.SYNOPSIS
+Checks whether an executable contains recovery icon group 20000.
+.DESCRIPTION
+Opens the executable as a resource module for a read-only lookup.
+#>
 function Test-LauncherRecoveryIcon([string]$Path) {
     if (!('LauncherSetup.RecoveryIcon' -as [type])) {
         Add-Type @'
@@ -267,6 +358,15 @@ namespace LauncherSetup {
     return [LauncherSetup.RecoveryIcon]::Exists($Path)
 }
 
+<#
+.SYNOPSIS
+Chooses the icon resource for the recovery Start menu shortcut.
+.DESCRIPTION
+For a development update, prefers a verified previous executable when the
+update receipt identifies it. Otherwise uses the current executable's recovery
+icon or its first icon group. A final release uses the current executable
+because accepting the release can retire the previous build.
+#>
 function Get-LauncherRecoveryIconLocation($Deployment) {
     $active = $Deployment.VersionedExecutable
     $install = Assert-LauncherSetupDirectory ([IO.Path]::GetDirectoryName($active))
@@ -309,6 +409,12 @@ function Get-LauncherRecoveryIconLocation($Deployment) {
     return "$active,0"
 }
 
+<#
+.SYNOPSIS
+Loads the native Unicode Shell Link reader and writer for Start menu shortcuts.
+.DESCRIPTION
+The helper preserves stored target paths, arguments, and icon selectors.
+#>
 function Initialize-LauncherShellLink {
     if ('LauncherSetup.ShellLink' -as [type]) { return }
 
@@ -440,16 +546,34 @@ namespace LauncherSetup {
 '@
 }
 
+<#
+.SYNOPSIS
+Reads the stored fields of a Start menu shortcut without resolving its target.
+#>
 function Read-LauncherStartMenuShortcut([string]$Path) {
     Initialize-LauncherShellLink
     [LauncherSetup.ShellLink]::Read($Path)
 }
 
+<#
+.SYNOPSIS
+Writes a Start menu shortcut file from the plan and icon location.
+.DESCRIPTION
+The caller supplies the path, typically a staging file, and verifies the
+written shortcut before publishing it.
+#>
 function Write-LauncherStartMenuShortcut([string]$Path, $Plan, [string]$IconLocation) {
     Initialize-LauncherShellLink
     [LauncherSetup.ShellLink]::Write($Path, $Plan.TargetPath, $Plan.WorkingDirectory, $Plan.Arguments, $Plan.Description, $IconLocation)
 }
 
+<#
+.SYNOPSIS
+Returns the digest of an existing shortcut after checking it against the plan.
+.DESCRIPTION
+Returns no value when the file is absent. Rejects a changed or unrelated link,
+and verifies the exact icon when ExpectedIcon is supplied.
+#>
 function Read-LauncherOwnedStartMenuShortcut($Plan, [string]$ExpectedIcon) {
     $entry = Get-LauncherSetupEntry $Plan.Path
     if (!$entry) { return }
@@ -469,6 +593,13 @@ function Read-LauncherOwnedStartMenuShortcut($Plan, [string]$ExpectedIcon) {
     return $hash
 }
 
+<#
+.SYNOPSIS
+Creates or refreshes one owned Start menu shortcut.
+.DESCRIPTION
+Stages and verifies the new shortcut before publishing it. When replacing an
+existing shortcut, checks its digest again to preserve concurrent edits.
+#>
 function Set-LauncherStartMenuShortcut($Plan, [string]$IconLocation) {
     [void](Assert-LauncherSetupDirectory $Plan.Parent)
     [void](Assert-LauncherSetupDirectory ([IO.Path]::GetDirectoryName($Plan.TargetPath)))
@@ -506,6 +637,13 @@ function Set-LauncherStartMenuShortcut($Plan, [string]$IconLocation) {
     }
 }
 
+<#
+.SYNOPSIS
+Removes a Start menu shortcut whose stored fields still match the plan.
+.DESCRIPTION
+Rechecks the digest after moving the entry aside and preserves the file if it
+changed during removal.
+#>
 function Remove-LauncherStartMenuShortcut($Plan) {
     [void](Assert-LauncherSetupDirectory $Plan.Parent)
     $before = Read-LauncherOwnedStartMenuShortcut $Plan
@@ -519,6 +657,12 @@ function Remove-LauncherStartMenuShortcut($Plan) {
     [IO.File]::Delete($backup)
 }
 
+<#
+.SYNOPSIS
+Removes the matching recovery shortcut from its former Start menu folder.
+.DESCRIPTION
+Removes the former folder only if it is empty.
+#>
 function Remove-LauncherLegacyRecoveryShortcut($Recovery) {
     $legacy = Get-LauncherLegacyRecoveryShortcutPlan $Recovery
     Remove-LauncherStartMenuShortcut $legacy
@@ -528,6 +672,13 @@ function Remove-LauncherLegacyRecoveryShortcut($Recovery) {
     }
 }
 
+<#
+.SYNOPSIS
+Publishes the normal Launcher and recovery shortcuts for one scope.
+.DESCRIPTION
+Updates both entries and removes the matching legacy recovery shortcut after
+publishing its replacement. Reports failures from either update.
+#>
 function Set-LauncherStartMenuShortcuts($Recovery, [string]$RecoveryIcon) {
     $launch = Get-LauncherStartMenuLaunchPlan $Recovery
     $warnings = @(
@@ -540,6 +691,12 @@ function Set-LauncherStartMenuShortcuts($Recovery, [string]$RecoveryIcon) {
     if ($warnings.Count) { throw ($warnings -join ' ') }
 }
 
+<#
+.SYNOPSIS
+Removes the owned Launcher and recovery shortcuts for one scope.
+.DESCRIPTION
+Includes the former recovery location and reports any removal failures.
+#>
 function Remove-LauncherStartMenuShortcuts($Recovery) {
     $warnings = @(
         foreach ($plan in (Get-LauncherStartMenuLaunchPlan $Recovery), $Recovery) {
@@ -550,6 +707,13 @@ function Remove-LauncherStartMenuShortcuts($Recovery) {
     if ($warnings.Count) { throw ($warnings -join ' ') }
 }
 
+<#
+.SYNOPSIS
+Checks that the current-user Startup shortcut still matches reviewed discovery.
+.DESCRIPTION
+Verifies its absence or checks the expected digest, target, working directory,
+and arguments before applying a change.
+#>
 function Assert-LauncherReviewedShortcut {
     param($Startup)
     $entry = Get-Item -LiteralPath $Startup.Path -Force -ErrorAction SilentlyContinue
@@ -568,6 +732,14 @@ function Assert-LauncherReviewedShortcut {
     }
 }
 
+<#
+.SYNOPSIS
+Applies the initiating user's reviewed Start on sign-in choice.
+.DESCRIPTION
+Creates, retargets, keeps, or removes the current-user Startup link as planned.
+Retargeting preserves its saved arguments. Returns the action and the shortcut
+and target paths.
+#>
 function Set-LauncherStartupOption {
     [CmdletBinding()]
     param(
@@ -637,6 +809,13 @@ function Set-LauncherStartupOption {
     } finally { if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Force } }
 }
 
+<#
+.SYNOPSIS
+Saves the personal settings for the release being replaced by a prerelease.
+.DESCRIPTION
+Stages and checks the settings files before publishing a versioned TOML copy
+and, when present, its runtime sidecar. Reuses an existing release snapshot.
+#>
 function Backup-LauncherFirstDevelopmentConfiguration {
     [CmdletBinding()]
     param(

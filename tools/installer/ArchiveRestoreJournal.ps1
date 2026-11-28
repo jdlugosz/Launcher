@@ -1,6 +1,12 @@
-#requires -Version 5.1
+# Launcher (support tools) - tools/installer/ArchiveRestoreJournal.ps1
+# <github.com/jdlugosz/Launcher> - see LICENSE.txt
+#
+# Records the file changes for an archive rollback so Setup or Maintenance can
+# recover the installation if the rollback is interrupted.
 # The caller holds the scoped installation lock throughout writing, replay,
 # and retirement. No installed entry changes before the marker is published.
+
+#requires -Version 5.1
 
 function Get-LauncherArchiveJournalFileHash([string]$Path) {
     [void](Assert-LauncherSetupDirectory ([IO.Path]::GetDirectoryName($Path)))

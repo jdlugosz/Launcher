@@ -1,6 +1,12 @@
+# Launcher (support tools) - tools/installer/Deployment.ps1
+# <github.com/jdlugosz/Launcher> - see LICENSE.txt
+#
+# Stages, verifies, and installs the Launcher program files under an installation
+# lock. It publishes the active executable and installation manifest, and
+# tracks the former files for rollback. The unelevated coordinator
+# handles user profiles and process lifetime.
+
 #requires -Version 5.1
-# The shipping installer's file transaction. User profiles and process lifetime
-# belong to the unelevated coordinator, not to this payload module.
 
 if (-not (Get-Command Get-LauncherExecutableIdentity -ErrorAction SilentlyContinue)) {
     . (Join-Path $PSScriptRoot 'Discovery.ps1')

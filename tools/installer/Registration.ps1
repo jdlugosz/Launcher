@@ -1,6 +1,12 @@
+# Launcher (support tools) - tools/installer/Registration.ps1
+# <github.com/jdlugosz/Launcher> - see LICENSE.txt
+#
+# Creates and updates the Windows Programs and Features registration and can
+# restore its previous values if a file transaction fails. Current-user
+# operations use the initiating account. Machine-wide changes use the elevated
+# file worker.
+
 #requires -Version 5.1
-# Programs and Features registration. Current-user operations must remain in
-# the initiating account; machine registration uses the elevated file worker.
 
 function Get-LauncherRegistrationContext {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()

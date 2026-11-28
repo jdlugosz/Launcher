@@ -1,3 +1,10 @@
+# Launcher (support tools) - tools/installer/Maintenance.ps1
+# <github.com/jdlugosz/Launcher> - see LICENSE.txt
+#
+# Provides the installed maintenance commands. It lists retained Launcher
+# builds, handles rollback and interrupted archive recovery, and coordinates
+# repair, uninstall, and removal of the Startup shortcut.
+
 #requires -Version 5.1
 [CmdletBinding()]
 param(

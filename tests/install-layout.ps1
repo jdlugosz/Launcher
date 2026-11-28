@@ -165,6 +165,13 @@ Check $rejected 'Acceptance did not reject an unnumbered build over a numbered b
 Check ((Hash $numberedActive) -eq $numberedHash) 'Rejected acceptance changed the active numbered executable.'
 Check (@(Get-ChildItem -LiteralPath $numberedCase.Install -Force).Count -eq 1) 'Rejected acceptance changed the installation directory.'
 Check (@(Get-ChildItem -LiteralPath $numberedCase.Data -Force).Count -eq 0) 'Rejected acceptance changed personal data.'
+
+$nextNumberedSource = NewRelease '1.1.0.42' 'NextPrereleaseAcceptance' 'Launcher distribution: Prerelease'
+$numberedResult = AcceptBuild $numberedCase $nextNumberedSource
+Check ((Hash $numberedActive) -eq (Hash (Join-Path $nextNumberedSource 'Launcher.exe'))) 'Acceptance failed to activate a newer prerelease when no final release was installed.'
+Check ((Hash $numberedResult.PreviousExecutable) -eq $numberedHash) 'Acceptance did not retain the previous prerelease for rollback.'
+Check (!$numberedResult.ReleaseExecutable) 'Acceptance treated a prerelease as a preserved final release.'
+
 foreach ($marker in @(@{ Name = 'SpecialBuild'; Flag = 0x20 }, @{ Name = 'PrivateBuild'; Flag = 0x08 })) {
     $specialSource = NewSpecialRelease $marker.Name $marker.Flag
     $specialVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $specialSource 'Launcher.exe'))

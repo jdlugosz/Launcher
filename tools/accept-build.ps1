@@ -43,7 +43,9 @@ if (Test-Path -LiteralPath $active -PathType Leaf) {
 $release = Get-LauncherInstalledRelease $install
 $transition = $release -and (Test-Path -LiteralPath $active -PathType Leaf) -and
     (Get-FileHash -LiteralPath $active -Algorithm SHA256).Hash -eq $release.Hash
-Stop-LauncherExecutables (@($active, $legacy, $sourceExe) + @($release | ForEach-Object { $_.Path }))
+$stopPaths = @($active, $legacy, $sourceExe)
+if ($release) { $stopPaths += $release.Path }
+Stop-LauncherExecutables $stopPaths
 $snapshot = if ($release) { Join-Path $data "Launcher-R$($release.Label).toml" } else { $null }
 if ($transition) { $snapshot = Backup-LauncherConfiguration $data $release.Label }
 elseif (!$snapshot -or !(Test-Path -LiteralPath $snapshot -PathType Leaf)) { $snapshot = $null }

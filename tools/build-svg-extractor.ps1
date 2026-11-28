@@ -2,13 +2,14 @@
 param(
     [switch] $Package,
     [string] $OutputDirectory,
-    [string] $Version = '1.1.0.38',
+    [string] $Version = '1.1.0.42',
     [string] $ProductVersion = '1.1',
     [ValidateSet('Prerelease', 'Beta', 'Special', 'Release')][string] $DistributionKind = 'Prerelease',
     [switch] $ReleasePackage,
     [string] $ReleaseVersion,
     [string] $CMake = 'cmake',
-    [string] $Git = 'git'
+    [string] $Git = 'git',
+    [string] $ResourceCompiler
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
@@ -43,12 +44,15 @@ function Assert-ExtractorDistribution {
     }
 }
 Assert-ExtractorDistribution
-$extractorCore = Join-Path $PSScriptRoot 'advanced-icon-catalog\AdvancedIconCatalog.cs'
-$extractorGui = Join-Path $PSScriptRoot 'advanced-icon-catalog\SvgExtractor.cs'
-$extractorServer = Join-Path $PSScriptRoot 'advanced-icon-catalog\SvgGalleryServer.cs'
-$extractorManifest = Join-Path $PSScriptRoot 'advanced-icon-catalog\svg-extractor.manifest'
+$extractorSource = Join-Path $PSScriptRoot 'advanced-icon-catalog'
+$extractorCore = Join-Path $extractorSource 'AdvancedIconCatalog.cs'
+$extractorGui = Join-Path $extractorSource 'SvgExtractor.cs'
+$extractorServer = Join-Path $extractorSource 'SvgGalleryServer.cs'
+$extractorManifest = Join-Path $extractorSource 'svg-extractor.manifest'
+$extractorResources = Join-Path $extractorSource 'svg-extractor.rc.in'
 $extractorGuide = Join-Path $extractorProject 'docs\svg-extractor.md'
-$extractorIcon = Join-Path $extractorProject 'resources\launcher.ico'
+$extractorIcon = Join-Path $extractorSource 'svg-extractor.ico'
+$extractorSvg = Join-Path $extractorSource 'svg-extractor-icon.svg'
 $extractorCatalogGuide = Join-Path $extractorProject 'docs\advanced-icon-catalog.md'
 $notices = Join-Path $extractorProject 'THIRD-PARTY-NOTICES.txt'
 $compilerPath = 'MSBuild\Current\Bin\Roslyn\csc.exe'
@@ -63,6 +67,19 @@ if (!$vsInstall -or !(Test-Path -LiteralPath (Join-Path $vsInstall $compilerPath
 if (!$compiler -or !(Test-Path -LiteralPath $compiler -PathType Leaf)) {
     throw 'Building the SVG Extractor requires the Roslyn C# compiler from Visual Studio Build Tools.'
 }
+if (!$ResourceCompiler) {
+    $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+    $ResourceCompiler = Get-ChildItem -LiteralPath $sdk -Directory -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '^10\.\d+\.\d+\.\d+$' } |
+        Sort-Object { [version]$_.Name } -Descending |
+        ForEach-Object { Join-Path $_.FullName 'x64\rc.exe' } |
+        Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+        Select-Object -First 1
+}
+if (!$ResourceCompiler -or !(Test-Path -LiteralPath $ResourceCompiler -PathType Leaf)) {
+    throw 'Building the SVG Extractor requires the Windows SDK resource compiler. Install the SDK or pass -ResourceCompiler with the path to rc.exe.'
+}
+$ResourceCompiler = (Resolve-Path -LiteralPath $ResourceCompiler).Path
 
 $framework = if ([Environment]::Is64BitOperatingSystem) { 'Framework64' } else { 'Framework' }
 $frameworkDirectory = Join-Path ([Environment]::GetFolderPath('Windows')) "Microsoft.NET\$framework\v4.0.30319"
@@ -70,6 +87,7 @@ $references = @('mscorlib.dll', 'System.dll', 'System.Core.dll', 'System.Xml.dll
     'System.IO.Compression.dll', 'System.IO.Compression.FileSystem.dll', 'System.Web.Extensions.dll', 'System.Windows.Forms.dll',
     'System.Drawing.dll') | ForEach-Object { Join-Path $frameworkDirectory $_ }
 $extractorHash = (@($PSCommandPath, $compiler, (Join-Path (Split-Path -Parent $compiler) 'Microsoft.CodeAnalysis.CSharp.dll'),
+    $ResourceCompiler, $extractorResources, $extractorSvg,
     $extractorCore, $extractorGui, $extractorServer, $extractorManifest, $extractorGuide,
     $extractorIcon, $extractorCatalogGuide, $license, $notices) + $references | ForEach-Object { (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash }) -join ''
 $extractorHash += "|$Version|$ProductVersion|$actualKind"
@@ -91,7 +109,9 @@ if (!$cached) {
     [void][IO.Directory]::CreateDirectory($temporary)
     $temporaryExe = Join-Path $temporary 'LauncherSvgExtractor.exe'
     $assemblyInfo = Join-Path $temporary 'build-info.cs'
-    $manifest = Join-Path $temporary 'app.manifest'
+    $manifest = Join-Path $temporary 'extractor.generated.manifest'
+    $resourceScript = Join-Path $temporary 'svg-extractor.rc'
+    $nativeResources = Join-Path $temporary 'svg-extractor.res'
     try {
         function CsString([string] $Value) { return '"' + $Value.Replace('\', '\\').Replace('"', '\"').Replace([string][char]13, '\r').Replace([string][char]10, '\n') + '"' }
         $attributes = @('using System.Reflection;',
@@ -103,12 +123,21 @@ if (!$cached) {
         [IO.File]::WriteAllLines($assemblyInfo, $attributes, [Text.UTF8Encoding]::new($true))
         $manifestText = (Get-Content -LiteralPath $extractorManifest -Raw) -replace '(?<=<assemblyIdentity version=")[0-9.]+', $Version
         [IO.File]::WriteAllText($manifest, $manifestText, [Text.UTF8Encoding]::new($true))
+        $resourceText = [IO.File]::ReadAllText($extractorResources).
+            Replace('@FILE_VERSION_NUMBERS@', ($Version.Replace('.', ','))).
+            Replace('@PRODUCT_VERSION_NUMBERS@', ($ProductVersion.Replace('.', ',') + ',0,0')).
+            Replace('@FILE_VERSION@', $Version).
+            Replace('@PRODUCT_VERSION@', $ProductVersion).
+            Replace('@DISTRIBUTION_KIND@', $actualKind)
+        [IO.File]::WriteAllText($resourceScript, $resourceText, [Text.UTF8Encoding]::new($false))
+        & $ResourceCompiler /nologo /i $extractorSource /i $temporary "/fo$nativeResources" $resourceScript
+        if ($LASTEXITCODE -ne 0) { throw 'SVG Extractor native resource compilation failed.' }
         # Match the legacy .NET Framework target while removing source-root
         # and generated-directory names from Roslyn's output.
         $pathMap = "/pathmap:$temporary=/_/generated,$extractorProject=/_/source"
         $arguments = @('/nologo', '/noconfig', '/nostdlib+', '/deterministic+', '/langversion:5', '/optimize+', '/warnaserror+',
             '/target:winexe', '/platform:anycpu', '/define:LAUNCHER_BUNDLED_EXTRACTOR', $pathMap,
-            '/main:LauncherTools.SvgExtractorProgram', "/out:$temporaryExe", "/win32manifest:$manifest", "/win32icon:$extractorIcon") +
+            '/main:LauncherTools.SvgExtractorProgram', "/out:$temporaryExe", "/win32res:$nativeResources") +
             @($references | ForEach-Object { "/reference:$_" }) + @($extractorCore, $extractorGui, $extractorServer, $assemblyInfo)
         & $compiler @arguments
         if ($LASTEXITCODE -ne 0) { throw 'SVG extractor compilation failed.' }
@@ -120,7 +149,9 @@ if (!$cached) {
         else { [IO.File]::Move($temporaryExe, $extractorExe) }
         [IO.File]::WriteAllText($extractorStamp, $extractorKey + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
     } finally {
-        foreach ($path in @($temporaryExe, $assemblyInfo, $manifest)) { if (Test-Path -LiteralPath $path) { [IO.File]::Delete($path) } }
+        foreach ($path in @($temporaryExe, $assemblyInfo, $manifest, $resourceScript, $nativeResources)) {
+            if (Test-Path -LiteralPath $path) { [IO.File]::Delete($path) }
+        }
         [IO.Directory]::Delete($temporary)
     }
 }

@@ -182,6 +182,19 @@ static class SvgExtractorProbe
             }
         }
     }
+    static void CheckPackagedIcon(string executable, string workingDirectory, string expectedHash)
+    {
+        string catalog = Path.Combine(workingDirectory, "packaged-icon");
+        Check(LauncherTools.Program.Main(new[] { executable, "--output", catalog, "--svg-only", "--export" }) == 0,
+            "The packaged SVG Extractor could not be scanned for its icon.");
+        var rows = Csv.Read(Path.Combine(catalog, "resources.csv")).ToArray();
+        int location = Array.IndexOf(rows[0], "Location");
+        int exportedFile = Array.IndexOf(rows[0], "ExportedFile");
+        var icons = rows.Skip(1).Where(row => row[location] == "PE/SVG/APP_ICON/#1033").ToArray();
+        Check(icons.Length == 1, "The packaged SVG Extractor is missing its named SVG APP_ICON.");
+        Check(Hash(Path.Combine(catalog, icons[0][exportedFile])) == expectedHash, "The extracted icon differs from the source SVG.");
+        Console.WriteLine("PASS: the packaged SVG Extractor contains its source SVG as APP_ICON.");
+    }
     [STAThread]
     public static int Main(string[] args)
     {
@@ -191,7 +204,11 @@ static class SvgExtractorProbe
             AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
             Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
             string fixtures = args[0], output = args[1]; Directory.CreateDirectory(output);
-            if (args.Length > 2) CheckPackagedExecutable(args[2], output);
+            if (args.Length > 2)
+            {
+                CheckPackagedIcon(args[2], output, args[3]);
+                CheckPackagedExecutable(args[2], output);
+            }
             string native = Path.Combine(fixtures, "Uninstalled-x64.dll");
             CheckMixedGallery(Path.Combine(Path.GetDirectoryName(fixtures), "exported"), Path.Combine(output, "mixed-keep"));
             string recursive = Path.Combine(output, "nested-source"); Directory.CreateDirectory(Path.Combine(recursive, "child"));

@@ -49,6 +49,13 @@ limitations; it is supplied as `docs\Launcher.md` in the combined download.
 For a portable profile, copy the chosen SVGs into that profile's `Icons` folder
 if you want to move the profile to another computer.
 
+To use the Extractor's own vector icon in Launcher, reference the native
+`SVG` resource named `APP_ICON` inside the executable.
+
+```toml
+icon = { file = '$EXE\LauncherSvgExtractor.exe', type = 'SVG', name = 'APP_ICON' }
+```
+
 ## What it can find
 
 The utility reads loose SVG/SVGZ files, native Windows resources, managed
@@ -83,7 +90,9 @@ executable. The package contains the EXE, this guide, the catalog guide,
 `LICENSE.txt` and `THIRD-PARTY-NOTICES.txt`. The selected distribution terms
 cover this companion as well as Launcher. No source checkout,
 PowerShell, Python, Visual Studio, Windows SDK, or NuGet package is needed to
-run it. Building from source uses the Roslyn C# compiler supplied with Visual Studio Build Tools and targets .NET Framework.
+run it. Building from source uses the Roslyn C# compiler supplied with Visual
+Studio Build Tools and the Windows SDK resource compiler. It targets .NET
+Framework.
 
 The normal Launcher packaging targets build and include the same companion. Its
 Product version is `1.1`. Its File version has an independent fourth component

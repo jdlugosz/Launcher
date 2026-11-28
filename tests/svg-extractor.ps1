@@ -14,7 +14,7 @@ $svgTestCompiler = Join-Path ([Environment]::GetFolderPath('Windows')) 'Microsof
 $svgTestExe = Join-Path $svgTestOutput 'SvgExtractorProbe.exe'
 $svgTestSource = Join-Path $svgTestProject 'tools\advanced-icon-catalog'
 & $svgTestCompiler /nologo /optimize+ /warnaserror+ /target:exe /platform:anycpu /main:SvgExtractorProbe "/out:$svgTestExe" `
-    "/win32manifest:$(Join-Path $svgTestSource 'svg-extractor.manifest')" "/win32icon:$(Join-Path $svgTestProject 'resources\launcher.ico')" `
+    "/win32manifest:$(Join-Path $svgTestSource 'svg-extractor.manifest')" "/win32icon:$(Join-Path $svgTestSource 'svg-extractor.ico')" `
     /reference:System.Core.dll /reference:System.Xml.dll /reference:System.Xml.Linq.dll /reference:System.IO.Compression.dll `
     /reference:System.IO.Compression.FileSystem.dll /reference:System.Web.Extensions.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll `
     (Join-Path $svgTestSource 'AdvancedIconCatalog.cs') (Join-Path $svgTestSource 'SvgExtractor.cs') (Join-Path $svgTestSource 'SvgGalleryServer.cs') (Join-Path $PSScriptRoot 'svg_extractor_probe.cs')
@@ -23,7 +23,8 @@ $svgTestArguments = @([IO.Path]::GetFullPath($FixtureDirectory), (Join-Path $svg
 if ($ExecutablePath) {
     $svgTestExecutable = Get-Item -LiteralPath $ExecutablePath -Force -ErrorAction Stop
     if ($svgTestExecutable.PSIsContainer -or ($svgTestExecutable.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'The exact SVG Extractor test binary must be a regular executable.' }
-    $svgTestArguments += $svgTestExecutable.FullName
+    $iconSource = Join-Path $svgTestSource 'svg-extractor-icon.svg'
+    $svgTestArguments += @($svgTestExecutable.FullName, (Get-FileHash -LiteralPath $iconSource -Algorithm SHA256).Hash)
 }
 & $svgTestExe @svgTestArguments
 if ($LASTEXITCODE -ne 0) { throw 'SVG extractor checks failed.' }

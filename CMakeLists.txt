@@ -20,7 +20,7 @@ set(LAUNCHER_DISTRIBUTION_KIND "Prerelease" CACHE STRING "Distribution kind: Pre
 set_property(CACHE LAUNCHER_DISTRIBUTION_KIND PROPERTY STRINGS Prerelease Beta Special)
 set(LAUNCHER_PACKAGE_REVISION "0" CACHE STRING "Reserved fourth version component; zero for ordinary development builds")
 set(LAUNCHER_DROP_VERSION "1.1.0.45" CACHE STRING "Independent Launcher Drop file version")
-set(LAUNCHER_EXTRACTOR_VERSION "1.1.0.38" CACHE STRING "Independent SVG Extractor file version")
+set(LAUNCHER_EXTRACTOR_VERSION "1.1.0.42" CACHE STRING "Independent SVG Extractor file version")
 set(LAUNCHER_SETUP_VERSION "1.1.0.46" CACHE STRING "Independent Launcher Setup file version")
 foreach(component IN ITEMS DROP EXTRACTOR SETUP)
     set(version "${LAUNCHER_${component}_VERSION}")
@@ -934,6 +934,7 @@ if(NOT LAUNCHER_VERSION_TEST_HOOKS AND LAUNCHER_BUILD_INSTRUMENTATION STREQUAL "
             -OutputDirectory "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>"
             -Version "${LAUNCHER_EXTRACTOR_VERSION}" -ProductVersion "${LAUNCHER_EXTRACTOR_PRODUCT_VERSION}"
             -DistributionKind "${LAUNCHER_DISTRIBUTION_KIND}"
+            -ResourceCompiler "${CMAKE_RC_COMPILER}"
             -CMake "${CMAKE_COMMAND}" -Git "${GIT_EXECUTABLE}"
             ${LAUNCHER_EXTRACTOR_RELEASE_ARGUMENTS}
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/docs"
@@ -953,6 +954,9 @@ if(NOT LAUNCHER_VERSION_TEST_HOOKS AND LAUNCHER_BUILD_INSTRUMENTATION STREQUAL "
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/advanced-icon-catalog/SvgExtractor.cs"
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/advanced-icon-catalog/SvgGalleryServer.cs"
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/advanced-icon-catalog/svg-extractor.manifest"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/advanced-icon-catalog/svg-extractor.rc.in"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/advanced-icon-catalog/svg-extractor-icon.svg"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/advanced-icon-catalog/svg-extractor.ico"
         COMMENT "Building the independently versioned SVG Extractor" VERBATIM)
     add_dependencies(Launcher LauncherSvgExtractor)
     set(launcher_payload "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/Launcher.exe")

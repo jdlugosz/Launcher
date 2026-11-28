@@ -1,0 +1,37 @@
+#pragma code_page(65001)
+
+LANGUAGE 9, 1
+APP_ICON SVG "svg-extractor-icon.svg"
+
+LANGUAGE 0, 0
+32512 ICON "svg-extractor.ico"
+1 24 "extractor.generated.manifest"
+
+1 VERSIONINFO
+FILEVERSION @FILE_VERSION_NUMBERS@
+PRODUCTVERSION @PRODUCT_VERSION_NUMBERS@
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0
+FILEOS 0x40004L
+FILETYPE 1
+FILESUBTYPE 0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "000004b0"
+        BEGIN
+            VALUE "Comments", "Launcher distribution: @DISTRIBUTION_KIND@\0"
+            VALUE "FileDescription", "Launcher SVG Extractor\0"
+            VALUE "FileVersion", "@FILE_VERSION@\0"
+            VALUE "InternalName", "LauncherSvgExtractor.exe\0"
+            VALUE "LegalCopyright", "Copyright (c) 2026 John Długosz\0"
+            VALUE "OriginalFilename", "LauncherSvgExtractor.exe\0"
+            VALUE "ProductName", "Długosz Launcher SVG Extractor\0"
+            VALUE "ProductVersion", "@PRODUCT_VERSION@\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0, 1200
+    END
+END

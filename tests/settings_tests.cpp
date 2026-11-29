@@ -1658,8 +1658,11 @@ TEST_CASE("Starter configuration keeps copyable item examples below STOP", "[con
     REQUIRE(active.tabs[0].name == "Launcher");
     REQUIRE(active.tabs[1].name == "Windows");
     REQUIRE(active.tabs[2].name == "Examples");
-    for (const auto& tab : active.tabs) {
-        REQUIRE(tab.items.size() == 6);
+    constexpr std::size_t item_counts[] = {6, 7, 6};
+    for (std::size_t index = 0; index < active.tabs.size(); ++index) {
+        const auto& tab = active.tabs[index];
+        CAPTURE(tab.name);
+        REQUIRE(tab.items.size() == item_counts[index]);
         for (const auto& item : tab.items) {
             REQUIRE(item.kind == launcher::ItemKind::icon);
             REQUIRE(item.launch.has_value());
@@ -1693,7 +1696,8 @@ TEST_CASE("Starter tools, HTML guides and quoted examples follow the shipped pro
         {"examples/basic_colors.toml", "basic_colors.toml"},
     };
     const std::vector<std::string> windows_targets = {
-        "notepad.exe", "calc.exe", "explorer.exe", "charmap.exe", "ms-settings:", "shell:RecycleBinFolder", "."
+        "notepad.exe", "calc.exe", "explorer.exe", "charmap.exe", "ms-settings:",
+        "shell:::{ED7BA470-8E54-465E-825C-99712043E01C}", "shell:RecycleBinFolder", "."
     };
     for (const auto layout : {"Portable ZIP", "Program Files/Launcher"}) {
         CAPTURE(layout);
@@ -1731,6 +1735,7 @@ TEST_CASE("Starter tools, HTML guides and quoted examples follow the shipped pro
             for (const auto& item : tab.items) {
                 REQUIRE(item.launch.has_value());
                 const auto& action = *item.launch;
+                CAPTURE(item.label, action.target);
                 if (!action.arguments.empty()) {
                     REQUIRE(std::ranges::find(guide_arguments, action.arguments) != guide_arguments.end());
                     if (action.target == text(program / "Launcher.exe")) {

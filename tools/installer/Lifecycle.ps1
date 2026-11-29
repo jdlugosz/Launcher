@@ -99,7 +99,18 @@ the pinned process ID. TimeoutMs bounds the wait in milliseconds.
 function Read-LauncherRestartArguments {
     param($Process, [int]$TimeoutMs)
     if (-not ('Dlugosz.Win32.WindowTextQuery' -as [type])) {
-        Add-Type -Path (Join-Path $PSScriptRoot 'WindowTextQuery.cs') -ReferencedAssemblies System.Windows.Forms
+        $references = @('System.Windows.Forms')
+        if ($PSVersionTable.PSEdition -eq 'Core') {
+            Add-Type -AssemblyName System.Windows.Forms
+            # PowerShell Core replaces its default reference set when explicit
+            # references are provided. Keep it alongside the WinForms assemblies.
+            $references = [IO.Directory]::GetFiles((Join-Path $PSHOME 'ref'), '*.dll') +
+                @([Windows.Forms.NativeWindow].Assembly.Location, [Windows.Forms.Message].Assembly.Location)
+            $windowsCore = Join-Path $PSHOME 'System.Private.Windows.Core.dll'
+            if (Test-Path -LiteralPath $windowsCore -PathType Leaf) { $references += $windowsCore }
+            $references = @($references | Select-Object -Unique)
+        }
+        Add-Type -Path (Join-Path $PSScriptRoot 'WindowTextQuery.cs') -ReferencedAssemblies $references
     }
     if (!$Process.IsRunning) { throw 'The process exited before its restart arguments could be read.' }
     $arguments = [Dlugosz.Win32.WindowTextQuery]::Read($Process.MainWindow, 'Dlugosz.RestartArguments.v1', $TimeoutMs, $Process.ProcessId)

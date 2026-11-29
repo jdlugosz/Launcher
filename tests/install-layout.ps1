@@ -168,9 +168,19 @@ Check (@(Get-ChildItem -LiteralPath $numberedCase.Data -Force).Count -eq 0) 'Rej
 
 $nextNumberedSource = NewRelease '1.1.0.42' 'NextPrereleaseAcceptance' 'Launcher distribution: Prerelease'
 $numberedResult = AcceptBuild $numberedCase $nextNumberedSource
+$firstNumbered = Join-Path $numberedCase.Install 'Launcher-R1.1.0.41.exe'
+Check ($numberedResult.PreviousExecutable -eq $firstNumbered) 'Acceptance did not return the prior numbered executable for rollback.'
 Check ((Hash $numberedActive) -eq (Hash (Join-Path $nextNumberedSource 'Launcher.exe'))) 'Acceptance failed to activate a newer prerelease when no final release was installed.'
 Check ((Hash $numberedResult.PreviousExecutable) -eq $numberedHash) 'Acceptance did not retain the previous prerelease for rollback.'
 Check (!$numberedResult.ReleaseExecutable) 'Acceptance treated a prerelease as a preserved final release.'
+$thirdNumberedSource = NewRelease '1.1.0.43' 'ThirdPrereleaseAcceptance' 'Launcher distribution: Prerelease'
+$thirdNumberedResult = AcceptBuild $numberedCase $thirdNumberedSource
+Check ($thirdNumberedResult.PreviousExecutable -eq $numberedResult.VersionedExecutable) 'Acceptance created a separate copy of the already retained prerelease.'
+Check ((Hash $thirdNumberedResult.PreviousExecutable) -eq (Hash (Join-Path $nextNumberedSource 'Launcher.exe'))) 'Switching the alias changed the preceding numbered executable.'
+Check ((Hash $firstNumbered) -eq $numberedHash) 'Switching the alias changed an older numbered executable.'
+Check ((Get-Item -LiteralPath $numberedActive).LinkType -eq 'HardLink') 'Development acceptance did not install a hard link.'
+Check ((Hash $numberedActive) -eq (Hash $thirdNumberedResult.VersionedExecutable)) 'The active alias does not match the new numbered executable.'
+Check (@(Get-ChildItem -LiteralPath $numberedCase.Install -Filter '*.backup.exe' -File).Count -eq 0) 'Development acceptance left an active-executable backup.'
 
 foreach ($marker in @(@{ Name = 'SpecialBuild'; Flag = 0x20 }, @{ Name = 'PrivateBuild'; Flag = 0x08 })) {
     $specialSource = NewSpecialRelease $marker.Name $marker.Flag
@@ -409,8 +419,7 @@ try { $null = InstallRelease $case $release10 } catch { $failed = $true }
 Check $failed 'A conflicting versioned release was overwritten.'
 Check ((Hash $preserved) -eq $originalReleaseHash) 'The conflicting install modified the preserved release.'
 
-# Repeated ordinary builds share the revision-zero resource version. Preserve
-# the old canonical entry under a unique name before publishing different bytes.
+# A version already identifies immutable bytes, including revision-zero builds.
 $devCollision = NewCase 'same-version-development'
 $sourceExe = Join-Path $SourceDirectory 'Launcher.exe'
 if (!(Test-LauncherFinalRelease $sourceExe)) {
@@ -420,16 +429,14 @@ if (!(Test-LauncherFinalRelease $sourceExe)) {
     $different = Join-Path $run 'different-build.exe'
     [IO.File]::Copy($sourceExe, $different, $false)
     [IO.File]::AppendAllText($different, 'owned development PE overlay fixture')
-    $second = Publish-LauncherDevelopmentVersion $different $devCollision.Install
-    Check ([bool]$second.RetainedExecutable) 'Same-version development update has no unique retained file.'
-    Check ((Hash $second.RetainedExecutable) -eq $first.Hash) 'Same-version development update changed the retained bytes.'
-    Check ((Hash $alias) -eq $first.Hash) 'Publishing a new version wrote through the old active alias.'
-    Check ((Hash $second.Path) -eq (Hash $different)) 'Same-version development update did not publish the new bytes.'
-    $stageAlias = Join-Path $devCollision.Install 'Launcher.staging.exe'
-    New-LauncherReleaseLink $stageAlias $second.Path
-    $null = Set-LauncherActiveEntry $devCollision.Install $stageAlias
-    Check ((Hash $alias) -eq $second.Hash) 'Replacing the active alias did not activate the new build.'
-    Check ((Hash $second.RetainedExecutable) -eq $first.Hash) 'Replacing the active alias altered the retained build.'
+    $rejected = $false
+    try { $null = Publish-LauncherDevelopmentVersion $different $devCollision.Install }
+    catch { $rejected = $_.Exception.Message -like '*already installed with different bytes*' }
+    Check $rejected 'Development publication accepted different bytes under an existing version.'
+    Check ((Hash $first.Path) -eq $first.Hash) 'A conflicting development publication changed the numbered executable.'
+    Check ((Hash $alias) -eq $first.Hash) 'A conflicting development publication changed the active alias.'
+    Check (@(Get-ChildItem -LiteralPath $devCollision.Install -Filter '*.backup.exe' -File).Count -eq 0) 'A conflicting development publication created a redundant backup.'
+    Check ((Publish-LauncherDevelopmentVersion $sourceExe $devCollision.Install).Path -eq $first.Path) 'Identical development bytes did not reuse their numbered executable.'
 }
 
 $finalCase = NewCase 'explicit-final-cleanup'
@@ -457,7 +464,14 @@ $null = AcceptBuild $cycle $cycle1305
 $cycleMain = Join-Path $cycle.Install 'Launcher.exe'
 $cycleOldHash = Hash $cycleMain
 $cycleOldPaths = @(Get-ChildItem -LiteralPath $cycle.Install -Filter 'Launcher*.exe' -File | Where-Object Name -NE 'Launcher.exe' | ForEach-Object { $_.FullName })
-Check ($cycleOldPaths.Count -ge 4) 'Beta cycle did not retain both betas and prior executable backups.'
+Check ($cycleOldPaths.Count -eq 3) 'Development acceptance should retain the release and both numbered betas without backups.'
+foreach ($name in @('Launcher-R1.2.exe', 'Launcher-R1.3.0.4.exe', 'Launcher-R1.3.0.5.exe')) {
+    Check ($cycleOldPaths -contains (Join-Path $cycle.Install $name)) "Beta cycle lost numbered executable $name."
+}
+# Keep exercising final cleanup of backups created by older acceptance scripts.
+$olderBackup = Join-Path $cycle.Install ('Launcher.20261023-120000.' + [Guid]::NewGuid().ToString('N') + '.backup.exe')
+[IO.File]::Copy((Join-Path $cycle1304 'Launcher.exe'), $olderBackup)
+$cycleOldPaths += $olderBackup
 
 # An equal version, newer version, foreign binary, and mismatched basename all
 # survive lower-version cleanup even when their names look like Launcher files.
@@ -545,7 +559,11 @@ foreach ($hadActive in @($true, $false)) {
     } catch { $failed = $_.Exception.Message -like 'forced verification failure*' }
     Check $failed 'Post-activation failure did not propagate from acceptance.'
     $failedActive = Join-Path $acceptFailure.Install 'Launcher.exe'
-    if ($hadActive) { Check ((Hash $failedActive) -eq $priorHash) 'Failed acceptance left the new alias active.' }
+    if ($hadActive) {
+        Check ((Hash $failedActive) -eq $priorHash) 'Failed acceptance left the new alias active.'
+        Check ((Get-Item -LiteralPath $failedActive).LinkType -eq 'HardLink') 'Failed acceptance did not restore the prior hard link.'
+        Check ((Hash (Join-Path $acceptFailure.Install 'Launcher-R1.0.exe')) -eq $priorHash) 'Failed acceptance changed the retained rollback target.'
+    }
     else { Check (!(Test-Path -LiteralPath $failedActive)) 'Failed fresh acceptance left a new active alias.' }
     foreach ($name in @('Launcher.default.toml', 'Launcher.installed.default.toml', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt')) {
         $destination = Join-Path $acceptFailure.Install $name
@@ -554,6 +572,7 @@ foreach ($hadActive in @($true, $false)) {
     }
     Check (!(Test-Path -LiteralPath (Join-Path $acceptFailure.Install 'examples'))) 'Failed acceptance left newly installed examples.'
     Check (@(Get-ChildItem -LiteralPath $acceptFailure.Install -Force -Filter '.launcher-accept-*').Count -eq 0) 'Failed acceptance left staging entries.'
+    Check (@(Get-ChildItem -LiteralPath $acceptFailure.Install -Filter '*.backup.exe' -File).Count -eq 0) 'Failed acceptance left a redundant copy of the old alias.'
     Check ((Hash $candidate.Path) -eq $candidate.Hash) 'Failed acceptance changed its retained versioned executable.'
 }
 
@@ -642,4 +661,69 @@ if (Test-Path -LiteralPath $extractorSource -PathType Leaf) {
     finally { $global:LauncherFixtureProcesses = @() }
     Check $failed 'SVG Extractor preflight did not run before the first main-executable stop attempt.'
 } else { Write-Output 'Optional developer companion checks skipped: this source-only build predates the bundled extractor.' }
+# Use the real acceptance and lifecycle scripts with isolated process and
+# Explorer doubles. The installation itself and its executable hashes are real.
+$restartCase = NewCase 'acceptance-multiple-instances'
+$null = AcceptBuild $restartCase $unnumberedSource
+$restartActive = Join-Path $restartCase.Install 'Launcher.exe'
+$restartHash = Hash $restartActive
+$testTools = Join-Path $run 'acceptance test tools'
+[void][IO.Directory]::CreateDirectory($testTools)
+foreach ($name in @('accept-build.ps1', 'installed-launcher.ps1', 'installer')) {
+    Copy-Item -LiteralPath (Join-Path $repository "tools\$name") -Destination $testTools -Recurse
+}
+WriteText (Join-Path $testTools 'start-desktop-launcher.ps1') @'
+param([string]$ExecutablePath, [string]$Arguments, [string]$WorkingDirectory)
+$global:LauncherAcceptanceFixtureStarts.Add([pscustomobject]@{ Path = $ExecutablePath; Arguments = $Arguments })
+'@
+$global:LauncherAcceptanceFixtureStarts = [Collections.Generic.List[object]]::new()
+$global:LauncherAcceptanceFixtureProcesses = @(
+    foreach ($id in @(91001, 91002)) {
+        $created = [datetime]::UtcNow
+        $fixture = [pscustomobject]@{
+            ProcessId = $id; Path = $restartActive; Name = 'Launcher.exe'; ExecutablePath = $restartActive
+            Owner = [Environment]::UserName; OwnerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+            SessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId; CreationDate = $created; CreationTimeUtc = $created
+            Args = '--config "fixture ' + $id + '.toml"'; Stopped = $false; FailClose = $false
+        }
+        $fixture | Add-Member -MemberType ScriptMethod -Name Close -Value {
+            param($Timeout)
+            if ($this.FailClose) { throw 'Fixture graceful close failed.' }
+            $this.Stopped = $true
+        }
+        $fixture | Add-Member -MemberType ScriptMethod -Name Dispose -Value {}
+        $fixture
+    }
+)
+function Get-AcceptanceFixtureCandidates { $global:LauncherAcceptanceFixtureProcesses | Where-Object { !$_.Stopped } }
+function Open-AcceptanceFixtureProcesses($Discovery, $PackageDirectory, $DestinationDirectory, $UserSid, $SessionId) {
+    $targets = @(Get-LauncherInstallationTargets $Discovery $PackageDirectory $DestinationDirectory $UserSid $SessionId |
+        ForEach-Object ProcessId)
+    ,@($global:LauncherAcceptanceFixtureProcesses | Where-Object { $_.ProcessId -in $targets })
+}
+function Read-AcceptanceFixtureArguments($Process, $TimeoutMs) { $Process.Args }
+Set-Alias Get-LauncherProcessCandidates Get-AcceptanceFixtureCandidates
+Set-Alias Open-LauncherInstallationProcesses Open-AcceptanceFixtureProcesses
+Set-Alias Read-LauncherRestartArguments Read-AcceptanceFixtureArguments
+try {
+    $command = Join-Path $testTools 'accept-build.ps1'
+    $arguments = @{ InstallDirectory = $restartCase.Install; SourceDirectory = $numberedSource; UserDataDirectory = $restartCase.Data }
+    $global:LauncherAcceptanceFixtureProcesses[1].FailClose = $true
+    $failure = ''
+    try { $null = & $command @arguments } catch { $failure = $_.Exception.Message }
+    Check ($failure -like '*Fixture graceful close failed*') "Expected the fixture's second close to fail. Received: $failure"
+    Check ((Hash $restartActive) -eq $restartHash) 'A failed close must leave the original executable active.'
+    Check ($global:LauncherAcceptanceFixtureStarts.Count -eq 1 -and $global:LauncherAcceptanceFixtureStarts[0].Arguments -ceq
+        $global:LauncherAcceptanceFixtureProcesses[0].Args) 'A failed close must restore only the instance that had already stopped.'
+    foreach ($fixture in $global:LauncherAcceptanceFixtureProcesses) { $fixture.Stopped = $false; $fixture.FailClose = $false }
+    $global:LauncherAcceptanceFixtureStarts.Clear()
+    $result = & $command @arguments
+    Check ($result.StoppedInstanceCount -eq 2 -and (Hash $restartActive) -ne $restartHash) 'Acceptance must replace the active EXE after both instances exit.'
+    Check ($global:LauncherAcceptanceFixtureStarts.Count -eq 2 -and
+        (($global:LauncherAcceptanceFixtureStarts.Arguments | Sort-Object) -join '|') -ceq (($global:LauncherAcceptanceFixtureProcesses.Args | Sort-Object) -join '|') -and
+        @($global:LauncherAcceptanceFixtureStarts | Where-Object { $_.Path -ne $restartActive }).Count -eq 0) 'The new executable must be started once per affected instance with its own arguments.'
+} finally {
+    Remove-Item Alias:Get-LauncherProcessCandidates, Alias:Open-LauncherInstallationProcesses, Alias:Read-LauncherRestartArguments
+    Remove-Variable LauncherAcceptanceFixtureStarts, LauncherAcceptanceFixtureProcesses -Scope Global
+}
 Write-Output "Installation checks passed: $script:checks; fixtures: $run"

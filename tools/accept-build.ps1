@@ -11,6 +11,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 . (Join-Path $PSScriptRoot 'installed-launcher.ps1')
+. (Join-Path $PSScriptRoot 'installer\Lifecycle.ps1')
 if (!$SourceDirectory) { $SourceDirectory = Join-Path (Split-Path -Parent $PSScriptRoot) 'build\windows-x64\Release' }
 $install = [IO.Path]::GetFullPath($InstallDirectory).TrimEnd('\')
 $source = [IO.Path]::GetFullPath($SourceDirectory)
@@ -27,48 +28,108 @@ foreach ($name in @('Launcher.default.toml', 'LICENSE.txt', 'THIRD-PARTY-NOTICES
 }
 $active = Join-Path $install 'Launcher.exe'
 $legacy = Join-Path $install 'Launcher-WIP.exe'
-# An ordinary build has revision zero. Installing it over a numbered build of
-# the same source version makes that older package look like an upgrade to the
-# updater, even when the ordinary build contains newer changes.
-if (Test-Path -LiteralPath $active -PathType Leaf) {
-    $candidateVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($sourceExe)
-    $activeVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($active)
-    if ($candidateVersion.FilePrivatePart -eq 0 -and $activeVersion.FilePrivatePart -gt 0 -and
-        $candidateVersion.FileMajorPart -eq $activeVersion.FileMajorPart -and
-        $candidateVersion.FileMinorPart -eq $activeVersion.FileMinorPart -and
-        $candidateVersion.FileBuildPart -eq $activeVersion.FileBuildPart) {
-        throw 'Cannot accept an unnumbered build over a numbered build of the same version: the updater could reinstall the older package. Build a numbered prerelease and accept that build instead.'
+function Get-AcceptanceDiscovery {
+    $found = Get-LauncherDiscovery -PackageDirectory $source -LocalDestination $install -MachineDestination $source
+    $found.Processes = @($found.Processes | Where-Object {
+        $_.Path -in $affectedPaths -or (!$_.Path -and $_.Name -in $affectedNames)
+    })
+    if ($found.Processes | Where-Object { $_.Name -ieq 'Launcher-WIP.exe' }) {
+        throw 'Close Launcher-WIP.exe in the selected installation before accepting a new build.'
     }
+    return $found
 }
-$release = Get-LauncherInstalledRelease $install
-$transition = $release -and (Test-Path -LiteralPath $active -PathType Leaf) -and
-    (Get-FileHash -LiteralPath $active -Algorithm SHA256).Hash -eq $release.Hash
-$stopPaths = @($active, $legacy, $sourceExe)
-if ($release) { $stopPaths += $release.Path }
-Stop-LauncherExecutables $stopPaths
-$snapshot = if ($release) { Join-Path $data "Launcher-R$($release.Label).toml" } else { $null }
-if ($transition) { $snapshot = Backup-LauncherConfiguration $data $release.Label }
-elseif (!$snapshot -or !(Test-Path -LiteralPath $snapshot -PathType Leaf)) { $snapshot = $null }
+$restartContext = @{
+    PackageDirectory = $source; DestinationDirectory = $install
+    UserSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    SessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId
+}
+$restartPlan = @()
+$stoppedIds = [Collections.Generic.List[int]]::new()
+$accepted = $false
+$lock = Enter-LauncherInstallationLock $install
+try {
+    Assert-LauncherSetupActiveEntry $active
+    $affectedPaths = @($active, $legacy, $sourceExe, (Join-Path $install 'LauncherSvgExtractor.exe'),
+        (Join-Path $source 'LauncherSvgExtractor.exe'))
+    if (Get-LauncherEntry $active) {
+        $activeLabel = Get-LauncherExecutableVersionLabel $active
+        $affectedPaths += Join-Path $install "Launcher-R$activeLabel.exe"
+    }
+    $affectedNames = @($affectedPaths | ForEach-Object { [IO.Path]::GetFileName($_) })
+    # An ordinary build has revision zero. Installing it over a numbered build
+    # of the same source version makes an older package look like an upgrade.
+    if (Test-Path -LiteralPath $active -PathType Leaf) {
+        $candidateVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($sourceExe)
+        $activeVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($active)
+        if ($candidateVersion.FilePrivatePart -eq 0 -and $activeVersion.FilePrivatePart -gt 0 -and
+            $candidateVersion.FileMajorPart -eq $activeVersion.FileMajorPart -and
+            $candidateVersion.FileMinorPart -eq $activeVersion.FileMinorPart -and
+            $candidateVersion.FileBuildPart -eq $activeVersion.FileBuildPart) {
+            throw 'Cannot accept an unnumbered build over a numbered build of the same version: the updater could reinstall the older package. Build a numbered prerelease and accept that build instead.'
+        }
+    }
+    $release = Get-LauncherInstalledRelease $install
+    $transition = $release -and (Test-Path -LiteralPath $active -PathType Leaf) -and
+        (Get-FileHash -LiteralPath $active -Algorithm SHA256).Hash -eq $release.Hash
+    $restartPlan = @(Get-LauncherInstallationRestartPlan -Discovery (Get-AcceptanceDiscovery) @restartContext)
+    if (!$NoStart -and $ConfigurationPath -and $restartPlan.Count -gt 1) {
+        throw 'Several Launcher instances are running. Omit -ConfigurationPath to preserve each instance configuration.'
+    }
+    $published = Publish-LauncherDevelopmentVersion $sourceExe $install
+    $null = Stop-LauncherInstallationProcesses -Discovery (Get-AcceptanceDiscovery) @restartContext `
+        -RestartInstances $restartPlan -StoppedProcessIds $stoppedIds
+    Assert-LauncherInstallationStopped -Discovery (Get-AcceptanceDiscovery) @restartContext
+    $snapshot = if ($release) { Join-Path $data "Launcher-R$($release.Label).toml" } else { $null }
+    if ($transition) { $snapshot = Backup-LauncherConfiguration $data $release.Label }
+    elseif (!$snapshot -or !(Test-Path -LiteralPath $snapshot -PathType Leaf)) { $snapshot = $null }
 
-$published = Publish-LauncherDevelopmentVersion $sourceExe $install
-$hash = $published.Hash
-$verifyRelease = {
-    param($ActivePath)
-    if ($release -and (Get-FileHash -LiteralPath $release.Path -Algorithm SHA256).Hash -ne $release.Hash) {
-        throw 'Preserved release failed verification during development acceptance.'
+    $hash = $published.Hash
+    $verifyRelease = {
+        param($ActivePath)
+        if ($release -and (Get-FileHash -LiteralPath $release.Path -Algorithm SHA256).Hash -ne $release.Hash) {
+            throw 'Preserved release failed verification during development acceptance.'
+        }
     }
+    $prior = Install-LauncherAcceptedBuild -Directory $install -SourceDirectory $source `
+        -VersionedExecutable $published.Path -Sha256 $hash -VerifyActive $verifyRelease -BeforeActivation {
+            Assert-LauncherInstallationStopped -Discovery (Get-AcceptanceDiscovery) @restartContext
+        }
+    $accepted = $true
+    $legacyBackup = $null
+    if (Get-LauncherEntry $legacy) {
+        $legacyDestination = Join-Path $install ('Launcher-WIP.legacy.' + [Guid]::NewGuid().ToString('N') + '.backup.exe')
+        try {
+            Move-Item -LiteralPath $legacy -Destination $legacyDestination -ErrorAction Stop
+            $legacyBackup = $legacyDestination
+        } catch { Write-Warning "Launcher was accepted, but its legacy WIP file could not be retired: $($_.Exception.Message)" }
+    }
+    [pscustomobject]@{ ActiveExecutable = $active; ReleaseExecutable = $(if ($release) { $release.Path } else { $null }); ConfigurationBackup = $snapshot;
+        VersionedExecutable = $published.Path; PreviousExecutable = $prior; LegacyExecutableBackup = $legacyBackup;
+        Sha256 = $hash; StoppedInstanceCount = $stoppedIds.Count }
+} catch {
+    if (!$accepted -and $stoppedIds.Count) {
+        $recovery = @(Restore-LauncherInstallationInstances -Instances $restartPlan -StoppedProcessIds $stoppedIds.ToArray() `
+            -ProcessStart { param($Path, $Arguments)
+                & (Join-Path $PSScriptRoot 'start-desktop-launcher.ps1') -ExecutablePath $Path -Arguments $Arguments
+            })
+        foreach ($warning in $recovery) { Write-Warning $warning }
+    }
+    throw
+} finally {
+    Exit-LauncherInstallationLock $lock
 }
-$prior = Install-LauncherAcceptedBuild -Directory $install -SourceDirectory $source -VersionedExecutable $published.Path -Sha256 $hash -VerifyActive $verifyRelease
-$legacyBackup = $null
-if (Get-LauncherEntry $legacy) {
-    $legacyBackup = Join-Path $install ('Launcher-WIP.legacy.' + [Guid]::NewGuid().ToString('N') + '.backup.exe')
-    Move-Item -LiteralPath $legacy -Destination $legacyBackup -ErrorAction Stop
-}
-[pscustomobject]@{ ActiveExecutable = $active; ReleaseExecutable = $(if ($release) { $release.Path } else { $null }); ConfigurationBackup = $snapshot;
-    VersionedExecutable = $published.Path; RetainedExecutable = $published.RetainedExecutable;
-    PreviousExecutable = $prior; LegacyExecutableBackup = $legacyBackup; Sha256 = $hash }
 if (!$NoStart) {
-    $arguments = ''
-    if ($ConfigurationPath) { $arguments = '"' + $ConfigurationPath + '"' }
-    & (Join-Path $PSScriptRoot 'start-desktop-launcher.ps1') -ExecutablePath $active -Arguments $arguments -WorkingDirectory $install
+    $restart = @($restartPlan | Where-Object { $_.ProcessId -in $stoppedIds })
+    if (!$restart.Count) { $restart = @([pscustomobject]@{ ProcessId = $null; Arguments = '' }) }
+    $failures = [Collections.Generic.List[string]]::new()
+    foreach ($instance in $restart) {
+        $arguments = if ($ConfigurationPath) { '"' + $ConfigurationPath + '"' } else { $instance.Arguments }
+        try {
+            & (Join-Path $PSScriptRoot 'start-desktop-launcher.ps1') -ExecutablePath $active -Arguments $arguments -WorkingDirectory $install
+        } catch {
+            $label = if ($instance.ProcessId) { "former process $($instance.ProcessId)" } else { 'default instance' }
+            $failures.Add("${label}: $($_.Exception.Message)")
+        }
+    }
+    if ($failures.Count) { throw ('Launcher was accepted, but startup failed for ' + ($failures -join ' | ')) }
 }

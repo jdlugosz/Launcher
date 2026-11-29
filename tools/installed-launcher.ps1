@@ -1,6 +1,6 @@
 # Shared file operations for release installation and development acceptance.
 
-. (Join-Path $PSScriptRoot 'installer\Discovery.ps1')
+. (Join-Path $PSScriptRoot 'installer\Deployment.ps1')
 
 function Assert-LauncherDirectory([string] $Path) {
     if ($Path.TrimEnd('\') -eq [IO.Path]::GetPathRoot($Path).TrimEnd('\')) {
@@ -28,7 +28,7 @@ function Assert-LauncherNormalBuild([string] $Executable) {
     }
 }
 
-function New-LauncherReleaseLink([string] $Path, [string] $Target) {
+function New-LauncherReleaseLink([string] $Path, [string] $Target, [switch] $RequireHardLink) {
     # Hard links need no symbolic-link privilege. Always create a new entry;
     # copying over an existing alias could overwrite its retained target.
     if (Get-LauncherEntry $Path) { throw "The alias path already exists: $Path" }
@@ -36,19 +36,13 @@ function New-LauncherReleaseLink([string] $Path, [string] $Target) {
     $targetEntry = Get-Item -LiteralPath $targetPath -Force -ErrorAction Stop
     if ($targetEntry.PSIsContainer -or ($targetEntry.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Alias target must be a regular executable.' }
     $hash = (Get-FileHash -LiteralPath $targetPath -Algorithm SHA256).Hash
-    if (!('LauncherInstall.Native' -as [type])) {
-        Add-Type @'
-using System.Runtime.InteropServices;
-namespace LauncherInstall {
-    public static class Native {
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool CreateHardLinkW(string path, string target, System.IntPtr reserved);
-    }
-}
-'@
-    }
-    if (![LauncherInstall.Native]::CreateHardLinkW($Path, $targetPath, [IntPtr]::Zero)) {
+    Initialize-LauncherSetupFileApi
+    if (![LauncherSetup.PayloadFiles]::CreateHardLinkW($Path, $targetPath, [IntPtr]::Zero)) {
+        if ($RequireHardLink) {
+            $code = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+            $reason = [ComponentModel.Win32Exception]::new($code).Message
+            throw [ComponentModel.Win32Exception]::new($code, "Cannot create the Launcher hard link '$Path': $reason ($code)")
+        }
         [IO.File]::Copy($targetPath, $Path, $false)
     }
     if ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ne $hash -or
@@ -113,22 +107,26 @@ function Publish-LauncherDevelopmentVersion([string] $Source, [string] $Director
     $label = Get-LauncherExecutableVersionLabel $Source
     $destination = Join-Path $Directory "Launcher-R$label.exe"
     $hash = (Get-FileHash -LiteralPath $Source -Algorithm SHA256).Hash
-    $retained = $null
     $existing = Get-LauncherEntry $destination
-    if ($existing -and (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash -ne $hash) {
-        if ($existing.PSIsContainer -or ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-            (Test-LauncherFinalRelease $destination) -or (Test-LauncherFinalRelease $Source)) {
-            throw "A preserved release already exists with different contents: $destination"
+    if ($existing) {
+        if ($existing.PSIsContainer -or ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "The numbered Launcher executable must be a regular file: $destination"
         }
-        $retained = Join-Path $Directory ("Launcher-R$label." + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.' + [Guid]::NewGuid().ToString('N') + '.backup.exe')
-        [IO.File]::Move($destination, $retained)
+        if ((Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash -ne $hash) {
+            throw "Launcher version $label is already installed with different bytes. Build a new numbered prerelease."
+        }
+    } else {
+        # A legacy installation may still have only the active name for this version.
+        $active = Join-Path $Directory 'Launcher.exe'
+        if ((Get-LauncherEntry $active) -and (Get-LauncherExecutableVersionLabel $active) -eq $label) {
+            if ((Get-FileHash -LiteralPath $active -Algorithm SHA256).Hash -ne $hash) {
+                throw "Active Launcher version $label has different bytes. Build a new numbered prerelease."
+            }
+            New-LauncherReleaseLink $destination $active -RequireHardLink
+        }
     }
-    try { $null = Copy-LauncherImmutable $Source $destination }
-    catch {
-        if ($retained -and !(Get-LauncherEntry $destination)) { [IO.File]::Move($retained, $destination) }
-        throw
-    }
-    return [pscustomobject]@{ Path = $destination; Label = $label; Hash = $hash; RetainedExecutable = $retained }
+    $null = Copy-LauncherImmutable $Source $destination
+    return [pscustomobject]@{ Path = $destination; Label = $label; Hash = $hash }
 }
 
 function Copy-LauncherImmutable([string] $Source, [string] $Destination) {
@@ -173,7 +171,8 @@ function Get-LauncherInstalledRelease([string] $Directory) {
         if (!(Test-LauncherFinalRelease $active)) { return $null }
         $label = Get-LauncherReleaseLabel $active
         $releasePath = Join-Path $Directory "Launcher-R$label.exe"
-        $hash = Copy-LauncherImmutable $active $releasePath
+        New-LauncherReleaseLink $releasePath $active -RequireHardLink
+        $hash = (Get-FileHash -LiteralPath $releasePath -Algorithm SHA256).Hash
         return [pscustomobject]@{ Path = $releasePath; Label = $label; Version = [version]$label; Hash = $hash }
     }
     if (Test-Path -LiteralPath $active -PathType Leaf) {
@@ -247,11 +246,30 @@ function Set-LauncherActiveEntry([string] $Directory, [string] $Stage) {
     return $backup
 }
 
+function Get-LauncherDevelopmentPredecessor([string] $Directory) {
+    $active = Join-Path $Directory 'Launcher.exe'
+    if (!(Get-LauncherEntry $active)) { return }
+    Assert-LauncherSetupActiveEntry $active
+    $label = Get-LauncherExecutableVersionLabel $active
+    $path = Join-Path $Directory "Launcher-R$label.exe"
+    $hash = (Get-FileHash -LiteralPath $active -Algorithm SHA256).Hash
+    $retained = Get-LauncherEntry $path
+    if (!$retained) {
+        # Give a legacy active executable its versioned name once.
+        New-LauncherReleaseLink $path $active -RequireHardLink
+    } elseif ($retained.PSIsContainer -or ($retained.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $hash) {
+        throw "The active Launcher does not match its numbered executable '$path'. Resolve that conflict before switching versions."
+    }
+    return [pscustomobject]@{ Path = $path; Hash = $hash }
+}
+
 function Install-LauncherAcceptedBuild {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Directory, [Parameter(Mandatory)][string]$SourceDirectory,
         [Parameter(Mandatory)][string]$VersionedExecutable, [Parameter(Mandatory)][string]$Sha256,
-        [scriptblock]$VerifyActive = {})
+        [scriptblock]$VerifyActive = {},
+        [scriptblock]$BeforeActivation = {})
 
     $install = [IO.Path]::GetFullPath($Directory).TrimEnd('\')
     Assert-LauncherDirectory $install
@@ -260,7 +278,7 @@ function Install-LauncherAcceptedBuild {
     $transaction = Join-Path $install ('.launcher-accept-' + [Guid]::NewGuid().ToString('N'))
     $alias = Join-Path $install ('.launcher-accept-' + [Guid]::NewGuid().ToString('N') + '.staging.exe')
     $payload = [Collections.Generic.List[object]]::new()
-    $prior = $null
+    $prior = Get-LauncherDevelopmentPredecessor $install
     $activated = $false
     $committed = $false
     $createdDirectories = [Collections.Generic.List[string]]::new()
@@ -283,7 +301,7 @@ function Install-LauncherAcceptedBuild {
             $payload.Add($entry)
             $entry.Hash = Copy-LauncherImmutable (Join-Path $SourceDirectory $name) $entry.Stage
         }
-        New-LauncherReleaseLink $alias $VersionedExecutable
+        New-LauncherReleaseLink $alias $VersionedExecutable -RequireHardLink
         if ((Get-FileHash -LiteralPath $alias -Algorithm SHA256).Hash -ne $Sha256) { throw 'Staged development alias failed verification.' }
         foreach ($entry in $payload) {
             $parent = [IO.Path]::GetDirectoryName($entry.Destination)
@@ -301,7 +319,10 @@ function Install-LauncherAcceptedBuild {
                 throw "Installed supporting file failed verification: $($entry.Destination)"
             }
         }
-        $prior = Set-LauncherActiveEntry $install $alias
+        # A same-volume rename replaces the name atomically. The old inode
+        # remains available through the verified numbered executable.
+        & $BeforeActivation | Out-Null
+        Move-LauncherSetupFile $alias $active ($null -ne $prior)
         $activated = $true
         if ((Get-FileHash -LiteralPath $active -Algorithm SHA256).Hash -ne $Sha256) { throw 'Installed development executable failed verification.' }
         & $VerifyActive $active | Out-Null
@@ -311,8 +332,13 @@ function Install-LauncherAcceptedBuild {
         $rollbackErrors = [Collections.Generic.List[string]]::new()
         if ($activated) {
             try {
-                Remove-Item -LiteralPath $active -Force -ErrorAction Stop
-                if ($prior) { Move-Item -LiteralPath $prior -Destination $active -ErrorAction Stop }
+                if ($prior) {
+                    New-LauncherReleaseLink $alias $prior.Path -RequireHardLink
+                    if ((Get-FileHash -LiteralPath $alias -Algorithm SHA256).Hash -ne $prior.Hash) {
+                        throw 'The prior numbered Launcher executable changed during acceptance.'
+                    }
+                    Move-LauncherSetupFile $alias $active $true
+                } else { [IO.File]::Delete($active) }
             } catch { $rollbackErrors.Add($_.Exception.Message) }
         }
         for ($index = $payload.Count - 1; $index -ge 0; --$index) {
@@ -332,11 +358,14 @@ function Install-LauncherAcceptedBuild {
     } finally {
         foreach ($path in @($alias) + @($payload | ForEach-Object { $_.Stage; if ($committed) { $_.Backup } })) {
             if (Get-LauncherEntry $path) {
-                try { Remove-Item -LiteralPath $path -Force -ErrorAction Stop }
+                try {
+                    if ($path -eq $alias) { [IO.File]::Delete($path) }
+                    else { Remove-Item -LiteralPath $path -Force -ErrorAction Stop }
+                }
                 catch { Write-Warning "Acceptance staging entry retained: $path" }
             }
         }
         try { [IO.Directory]::Delete($transaction) } catch { Write-Warning "Acceptance recovery directory retained: $transaction" }
     }
-    return $prior
+    if ($prior) { return $prior.Path }
 }

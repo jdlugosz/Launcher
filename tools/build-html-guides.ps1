@@ -13,7 +13,7 @@ if ($output -eq [IO.Path]::GetPathRoot($output).TrimEnd('\', '/')) { throw 'HTML
 $guides = [ordered]@{
     'README.md' = 'Launcher.html'
     'tools/drop-target/README.md' = 'LauncherDrop.html'
-    'tools/installer/README.md' = 'Installer.html'
+    'docs/installer.md' = 'Installer.html'
     'docs/svg-extractor.md' = 'SvgExtractor.html'
     'docs/advanced-icon-catalog.md' = 'advanced-icon-catalog.html'
     'docs/file-locations.md' = 'FileLocations.html'

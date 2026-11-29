@@ -1,5 +1,10 @@
 # Launcher release procedure
 
+Start with [Build and test Launcher](build.md) to configure the x64 build and
+run the application tests. Use the configured Release build for the packaging
+commands below. If you configured `windows-x64-headers`, substitute the
+`release-headers` build preset in those commands.
+
 The two license sources stay in version control:
 
 - `licenses/Prerelease.txt`: restricted evaluation terms, selected by default.
@@ -17,14 +22,39 @@ legal terms. The Windows development presets explicitly select `Prerelease`.
 The package targets pass the requested kind, including `Release` for a final
 package.
 
+## Choose a package
+
+| Goal | Build target | Inputs beyond the normal build |
+| --- | --- | --- |
+| Test your changes in a locally installable ZIP | `LauncherPackagePrerelease` | A Git checkout. The default build can create this package without a signing key. |
+| Create a numbered Beta for distribution | `LauncherPackageBeta` | A packing-list signer and its public certificate. The target runs CTest on the numbered build. |
+| Create a final Release | `LauncherPackageRelease` | A packing-list signer and its public certificate, an even minor source version, and a clean checkout at its trusted signed tag. |
+
+Use the local prerelease for a contribution or to learn the packaging flow.
+Check the terms in the resulting ZIP before sharing it. The community license
+for the public source and the evaluation notice generated for a local
+prerelease package are described in the [source license notice](../LICENSE.txt).
+Use your own package identities and signing credentials when distributing a
+modified build under the community terms. The official Launcher download and
+Updater tracks are managed by the Launcher publisher.
+
 ## Packaging entry points
 
-The CMake targets use the
-[configured Release build](build.md#build-from-the-command-line).
+In the initialized x64 PowerShell from the build guide, run this from the
+repository root for a first package:
 
-```text
+```powershell
 cmake --build --preset release --target LauncherPackagePrerelease
 ```
+
+Wait for `Checked Prerelease ZIP` and `SHA-256` in the output. The driver prints
+the reservation receipt path at the start. On success, the ZIP and its extracted
+stage are siblings under `build/packages/Prerelease-<version>/shipping/Release`.
+The ZIP contains `Install.cmd`, `Portable.txt`, and the versioned payload folder.
+Extract the complete ZIP and start with the [Setup guide](installer.md). A
+separate Windows test account or VM lets you try a clean Setup and uninstall
+without using your daily installation. For a portable trial, an adjacent
+`Launcher.toml` gives the copy a separate configuration.
 
 `LauncherStage` builds the package executables and stages the explicit payload
 under `build/windows-x64/shipping/Release` for the default Release preset.
@@ -57,6 +87,9 @@ common directory, shared by linked worktrees and independent of build cleanup.
 Reservations are serialized and never reused, including failed attempts. Back up
 that directory when moving the packaging role to another machine. The direct
 driver accepts `-StateDirectory` for a separately preserved/shared state location.
+A failed package leaves a failed receipt. Fix the reported error and rerun the
+target to reserve a fresh numbered build. Give the build environment access to
+the Git common directory, vcpkg, and the signed EXE store if configured.
 A special update uses `-Kind Prerelease -DistributionKind Special` with an explicit
 third-component source version; it uses evaluation terms and retains the old EXE.
 
@@ -101,6 +134,9 @@ covers the exact list bytes. The build verifies the signature
 against the configured certificate before staging. Authenticode signing and
 Beta or Release packaging require these settings.
 
+See [Configure release signing](release-signing.md) for the first-time signer
+setup, a CMake command, and examples of the two local signing scripts.
+
 `Launcher.payload.sha256` identifies the exact executable and script inputs to
 the extracted package, including the final signed bytes of Launcher, Drop, and
 Extractor. `Launcher.payload.p7s` authenticates the list. Both files stay in the
@@ -137,7 +173,9 @@ in cross-signer recovery.
 `LAUNCHER_UPDATER_INFO_URL` sets the HTTPS page to open when the bootstrap is
 blocked or fails. With the download settings empty, Check now opens this page
 directly when the updater is missing. The current default is the published
-Launcher beta page. Portable Launcher also opens the Launcher beta page.
+Shared Updater downloads page. Portable Launcher opens the Launcher downloads
+page defined in `src/updater_integration.cpp`. Review both destinations when
+preparing an independent distribution.
 
 Installed Launcher starts a background check about one second after startup
 and normally invokes the updater every 23½ hours while it stays open. The
@@ -188,11 +226,22 @@ uses a one-hour retry or the longer delay requested by the server.
    Ensure the working tree is clean, including untracked source files. Preserve
    other work separately rather than discarding it to satisfy this check.
 5. Create an annotated, signed tag on that exact commit using the authorized
-   release signing identity. For the example version:
+   release signing identity. Configure Git to use that key before tagging.
+   For the example version, create and verify the tag from the release checkout:
 
-   ```text
+   ```powershell
+   git status --porcelain --untracked-files=normal
    git tag -s v1.2 -m "Launcher 1.2"
+   git -c gpg.minTrustLevel=fully verify-tag v1.2
+   git rev-parse HEAD 'v1.2^{commit}'
    ```
+
+   The status command should print nothing, and `rev-parse` should print the same
+   commit twice. For an OpenPGP setup, choose your signing key with
+   `git config --local user.signingkey <key-fingerprint>` and make sure the build
+   machine's GPG keyring trusts the release signer. Git tag signing is independent
+   of the Windows signing certificates used for the package. See the
+   [Git tag reference](https://git-scm.com/docs/git-tag) for signing backends.
 
    A tag named `v1.2.0` is also accepted for project version `1.2.0`; for a
    nonzero patch use the full version, such as `v1.2.1`. Git signature
@@ -228,6 +277,28 @@ do not move or reuse a published release tag for different contents.
 The driver reports the ZIP under its isolated build's
 `shipping/Release/Launcher-R<version>-windows-x64.zip`. The EXE inside has the
 matching `Launcher-R<version>.exe` name.
+
+Set `$payload` to the versioned payload directory next to that ZIP. Inspect
+the executable versions and signatures from the actual shipping files.
+
+```powershell
+Get-ChildItem -LiteralPath $payload -Filter '*.exe' | ForEach-Object {
+    [pscustomobject]@{
+        File = $_.Name
+        Version = $_.VersionInfo.FileVersion
+        Signature = (Get-AuthenticodeSignature -LiteralPath $_.FullName).Status
+    }
+}
+```
+
+Expect `Valid` for each executable in an Authenticode-signed distribution.
+Extract the checked ZIP in a test account or VM. Run the portable EXE with
+its own adjacent config, then exercise Setup on a clean test installation.
+Confirm **About… → Copy details** reports the expected version, distribution,
+and release commit. Test an upgrade from the intended previous build, confirm
+that Setup preserves the profile and starts the new application, and check
+repair and uninstall in the test installation.
+
 The ZIP opens onto the versioned payload folder plus the generated outer
 `Install.cmd` and `Portable.txt`. Check that both outer files name the packaged
 version and that setup still resolves its helpers inside the payload folder.
@@ -250,6 +321,46 @@ publishing it. Publish the intended commit and signed tag together under the
 authorized repository/release workflow. Packaging does not create tags, push
 commits, or publish releases on its own.
 
+## Publish to Shared Updater
+
+The publisher needs access to the download host and the catalog repository.
+The Client and Server guides below live in sibling source checkouts.
+
+1. From the checked payload folder, read `Launcher.archive.json` if archive
+   recovery is enabled. Keep its `Build`, `Version`, and `Platform` for the
+   catalog. Use the version text in the inner directory and EXE names, including
+   its exact component count. For example, `Launcher-R1.2-windows-x64` uses
+   `1.2` in the feed, even though the EXE's numeric File version is `1.2.0.0`.
+2. [Sign and verify the completed ZIP](release-signing.md#sign-the-zip-for-shared-updater).
+   For the official **archive signatures**, Development uses the self-signed
+   Development key, Release uses the Certum key, and Beta may use either.
+   This is a publishing rule. The Client accepts either configured archive
+   signer independently of track, so verify the selected key before upload.
+   Keep the original ZIP and `.zip.sig` together. Use `Get-Item` to record
+   the ZIP's `Length` and `Get-FileHash -Algorithm SHA256` for its catalog hash.
+3. Put the ZIP, `.zip.sig`, and build information at their final HTTPS URLs.
+   Attach or link the matching source for public Beta and Release. Add the
+   `launcher` installer build and its `windows-x64` ZIP artifact to the catalog,
+   using the version, build ID, byte count, and SHA-256 you recorded. For
+   Launcher’s current package layout leave `requires` unset. Assign the intended
+   `development`, `beta`, or `release` track separately from the build entry.
+   See [Launcher Setup and recovery](../../Shared-Updater-Client/INTEGRATION.md#launcher-setup-and-recovery)
+   for the client handoff.
+4. Publish a staging or targeted test catalog using the Server's
+   [catalog publication procedure](../../Shared-Updater-Server/docs/catalog.md#staging-and-production-publication).
+   Check that the resulting feed gives the intended track the exact build ID,
+   version, URL, size, and hash. Fetch the hosted ZIP and `.zip.sig` and verify
+   them as a pair with the published signer. Preserve prior artifacts and
+   catalog entries needed for recovery when moving a track to a new build.
+5. Rehearse with a test installation following the selected build. Upgrade
+   from the intended previous build.
+   Confirm Setup targets the right scope, preserves the profile, and relaunches
+   the expected version. Test **Keep this version** and **Revert** in separate
+   runs where the archive pair supports recovery. If companion files changed,
+   verify archive Revert restores those files as well as the previous EXE.
+6. Activate the reviewed production catalog and repeat the live feed and hosted
+   artifact checks from step 4.
+
 ## Resume development
 
 After preserving the release, advance both project version files to the next
@@ -260,6 +371,6 @@ odd minor series, such as `1.3.0`, and explicitly restore the default mode:
 cmake --preset windows-x64 -DLAUNCHER_DISTRIBUTION_KIND=Prerelease
 ```
 
-Then use the normal build and development acceptance workflow. This restores
+Then return to [Dogfooding Launcher](dogfooding.md). This restores
 the prerelease evaluation document in generated builds and distributions.
 Do not rewrite or reuse the release tag for later development commits.

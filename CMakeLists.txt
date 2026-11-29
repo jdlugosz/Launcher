@@ -923,7 +923,7 @@ if(NOT LAUNCHER_VERSION_TEST_HOOKS AND LAUNCHER_BUILD_INSTRUMENTATION STREQUAL "
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/html-guides.css"
             "${CMAKE_CURRENT_SOURCE_DIR}/README.md"
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/drop-target/README.md"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tools/installer/README.md"
+            "${CMAKE_CURRENT_SOURCE_DIR}/docs/installer.md"
             "${CMAKE_CURRENT_SOURCE_DIR}/docs/svg-extractor.md"
             "${CMAKE_CURRENT_SOURCE_DIR}/docs/advanced-icon-catalog.md"
             "${CMAKE_CURRENT_SOURCE_DIR}/docs/file-locations.md"
@@ -952,7 +952,7 @@ if(NOT LAUNCHER_VERSION_TEST_HOOKS AND LAUNCHER_BUILD_INSTRUMENTATION STREQUAL "
             "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/docs/Launcher.md"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/tools/drop-target/README.md"
             "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/docs/LauncherDrop.md"
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/tools/installer/README.md"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/docs/installer.md"
             "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/docs/Installer.md"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/docs/svg-extractor.md"
             "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/docs/SvgExtractor.md"
@@ -1016,7 +1016,7 @@ if(NOT LAUNCHER_VERSION_TEST_HOOKS AND LAUNCHER_BUILD_INSTRUMENTATION STREQUAL "
     endif()
     install(FILES README.md DESTINATION docs RENAME Launcher.md)
     install(FILES tools/drop-target/README.md DESTINATION docs RENAME LauncherDrop.md)
-    install(FILES tools/installer/README.md DESTINATION docs RENAME Installer.md)
+    install(FILES docs/installer.md DESTINATION docs RENAME Installer.md)
     install(FILES docs/svg-extractor.md DESTINATION docs RENAME SvgExtractor.md)
     install(FILES docs/advanced-icon-catalog.md DESTINATION docs)
     install(FILES ${LAUNCHER_HTML_GUIDE_FILES} DESTINATION docs)

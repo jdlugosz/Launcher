@@ -11,7 +11,7 @@ Get Launcher from the [downloads page](https://updates.dlugosz.enterprises/downl
 and extract the entire ZIP.
 
 - **Install or update.** Open **Launcher Setup.exe** inside the versioned folder
-  or run the outer **Install.cmd**. See the [Setup and maintenance guide](tools/installer/README.md)
+  or run the outer **Install.cmd**. See the [Setup and maintenance guide](docs/installer.md)
   for installation scope, sign-in startup, and recovery options.
 - **Try it without installing.** Read **Portable.txt**, then run
   `Launcher-R<version>.exe` inside the versioned folder.
@@ -78,8 +78,8 @@ discovery are recorded in `launcher.filesystem-errors.log`. See the
 ## Development
 
 See [Build and test Launcher](docs/build.md) for Windows toolchain prerequisites,
-the pinned JMDlib.Cpp dependency, and build and test commands. See the
-[release procedure](docs/release-procedure.md) to package a distribution.
+the pinned JMDlib.Cpp dependency, and build and test commands. That guide links
+to the dogfooding and release procedures.
 
 ## Licensing
 

@@ -18,7 +18,7 @@ function Reject([scriptblock]$Action, [string]$Reason) {
     try { & $Action | Out-Null } catch { $message = $_.Exception.Message }
     Check ($message.Contains($Reason)) ("Expected '$Reason'; received '$message'.")
 }
-$sources = @('README.md', 'tools/drop-target/README.md', 'tools/installer/README.md',
+$sources = @('README.md', 'tools/drop-target/README.md', 'docs/installer.md',
     'docs/svg-extractor.md', 'docs/advanced-icon-catalog.md', 'docs/file-locations.md',
     'docs/configuration.md', 'docs/launch-targets.md', 'docs/appearance.md')
 $expected = @('Launcher.html', 'LauncherDrop.html', 'Installer.html', 'SvgExtractor.html',
@@ -72,7 +72,7 @@ $actualDocs = Join-Path $actual 'docs'
 Verify-Documents $actualDocs
 $main = [IO.File]::ReadAllText((Join-Path $actualDocs 'Launcher.html'))
 Check ($main.Contains('<pre><code class="language-toml">')) 'The Launcher quick start lost its TOML example.'
-foreach ($name in @('Configuration.html', 'LaunchTargets.html', 'Appearance.html')) {
+foreach ($name in @('Configuration.html', 'LaunchTargets.html', 'Appearance.html', 'Installer.html')) {
     Check ($main.Contains('href="' + $name + '"')) "The Launcher guide does not link to $name offline."
 }
 Check ($main.Contains('href="FileLocations.html#read-search-order"') -and $main.Contains('href="SvgExtractor.html"')) 'Real bundled guide links were not mapped to their HTML counterparts.'

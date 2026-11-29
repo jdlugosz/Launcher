@@ -1,25 +1,43 @@
 # Build and test Launcher
 
+Use a Windows x64 desktop to build Launcher from source, test changes, and try
+them locally. The build and local evaluation package use tools and dependencies
+available to contributors. Signing and publication are covered in the release
+procedure at the end of this guide.
+
 ## Prerequisites
 
-- Windows x64 and Visual Studio or Build Tools with **Desktop development with
-  C++**, the Windows SDK, CMake, and Ninja. Use MSVC 14.51 or later with support
+- Git for Windows and Visual Studio or Build Tools with **Desktop development
+  with C++**, the Windows SDK, CMake, and Ninja. Use MSVC 14.51 or later with support
   for the compiler option `/std:c++23preview`.
 - CMake 4.3 for the default MSVC standard-library module build, or CMake 3.25
   or later for the ordinary-header build.
-- A bootstrapped vcpkg checkout. Set `VCPKG_ROOT` to its path. The
-  [vcpkg manifest](../vcpkg.json) pins the registry baseline and includes
-  toml++, LunaSVG, and PlutoVG. The checked-in presets enable the feature that
-  installs Catch2 for tests.
 - PowerShell 7 (`pwsh`) for HTML guide generation. Setup itself runs on the
   Windows PowerShell 5.1 included with Windows.
-- The JMDlib.Cpp revision recorded by Launcher. In a Git checkout, run the
-  following from the repository root. Repeat it after switching to a revision
-  that pins a different commit.
+- A bootstrapped vcpkg checkout. The [vcpkg manifest](../vcpkg.json) pins the
+  registry baseline and includes toml++, LunaSVG, and PlutoVG. The checked-in
+  presets enable the feature that installs Catch2 for tests.
 
-  ```powershell
-  git submodule update --init -- vendor/JMDlib.Cpp
-  ```
+## Get the source and dependencies
+
+From the parent directory where you keep your source checkouts, run the commands
+below. Launcher pins the JMDlib.Cpp revision in the submodule. Run the update
+again after switching to a Launcher revision with a different pin.
+
+```powershell
+git clone https://github.com/jdlugosz/Launcher.git
+Set-Location Launcher
+git submodule update --init -- vendor/JMDlib.Cpp
+```
+
+If you cloned your GitHub fork directly, the relative submodule URL points to
+your GitHub account. To use upstream JMDlib.Cpp, set the URL in your local Git
+configuration before updating the submodule.
+
+```powershell
+git config --local submodule.vendor/JMDlib.Cpp.url https://github.com/jdlugosz/JMDlib.Cpp.git
+git submodule update --init -- vendor/JMDlib.Cpp
+```
 
 Both compiler modes use JMDlib.Cpp. A source archive needs a copy of that
 dependency at `vendor/JMDlib.Cpp` or an explicit path supplied with
@@ -27,17 +45,42 @@ dependency at `vendor/JMDlib.Cpp` or an explicit path supplied with
 A source build can proceed without Launcher Git metadata. Formal release
 packaging needs Git for version verification.
 
-## Build from the command line
-
-Run these commands from the repository root in an initialized x64 Visual
-Studio developer terminal.
+If you do not have vcpkg, use a location you can write to, for example
+`C:\src\vcpkg`. Run this once in PowerShell from its parent directory.
 
 ```powershell
-$env:VCPKG_ROOT = 'C:\path\to\vcpkg'
+git clone https://github.com/microsoft/vcpkg.git
+.\vcpkg\bootstrap-vcpkg.bat
+```
+
+The bootstrap downloads `vcpkg.exe`. The first CMake configure uses it to
+download and build dependencies for `x64-windows-static`. Allow access to the
+vcpkg checkout and its cache as well as the Launcher build directory. See the
+[vcpkg setup guide](https://learn.microsoft.com/en-us/vcpkg/get_started/get-started-vs#1---set-up-vcpkg)
+for the tool installation.
+
+## Build from the command line
+
+Open **Developer PowerShell for Visual Studio** with the x64 host and target
+selected, then return to the Launcher repository root. In the commands below,
+use the path to your bootstrapped vcpkg checkout. In a regular PowerShell
+terminal, set `VCPKG_ROOT` first, then run `. .\tools\enter-x64-dev.ps1` from
+the repository root to initialize the developer environment.
+
+```powershell
+$env:VCPKG_ROOT = 'C:\src\vcpkg'
+Get-Command cl.exe, cmake.exe, ninja.exe, pwsh.exe
 cmake --preset windows-x64
 cmake --build --preset release
 ctest --preset release
 ```
+
+Run each command after the previous one succeeds. `VCPKG_ROOT` set this way
+applies to the current terminal. Set it again in a new terminal or configure it
+as a Windows user environment variable. If configure reports that it cannot
+enter the vcpkg directory, check that the build process can access the full
+checkout. If package installation fails, read
+`build\windows-x64\vcpkg-manifest-install.log` for the underlying error.
 
 The executable is `build\windows-x64\Release\Launcher.exe`. To build the
 application target alone, use `cmake --build --preset release --target Launcher`.
@@ -66,9 +109,13 @@ the pinned checkout.
 cmake --preset windows-x64 '-DLAUNCHER_JMDLIB_CPP_SOURCE_DIR=C:/path/to/JMDlib.Cpp'
 ```
 
-The `Release` compiler configuration selects optimized binaries. Follow the
-[release procedure](release-procedure.md) to select a distribution kind,
-verify the package, and generate a download.
+The `Release` compiler configuration selects optimized binaries.
+
+For a contribution, keep the CTest result and any focused reproduction steps.
+Include the build identity from **About… → Copy details** when reporting behavior
+from a running copy. Use the [Setup guide](installer.md#portable-first-run) to
+try a packaged copy with its own configuration, or the dogfooding procedure
+below to accept it into an existing development installation.
 
 ## Build from VS Code
 
@@ -96,30 +143,6 @@ pwsh -NoProfile -File tools/build-html-guides.ps1 -OutputDirectory build/html-gu
 
 See [Generate PNG illustrations](preview-images.md) for the screenshot shortcut
 and command-line rendering.
-
-## Use an installed development build
-
-Run focused checks before replacing a working installation. From your regular
-desktop session, run `.\tools\accept-build.ps1` to copy the Release build into
-an existing writable Launcher installation and start it. The script hash-checks
-staged files, saves the previous executable, and preserves personal settings.
-The first transition from a preserved release also saves a copy of the personal
-configuration when present and keeps any existing snapshot.
-
-`Run-Launcher.cmd` starts the accepted installation. Pass a configuration path
-to test with a separate profile. The scripts request startup through the
-desktop Explorer so Launcher uses the interactive user's profile. For the
-installed and portable paths, see [Configuration and file locations](file-locations.md).
-
-The ordinary development build has revision zero. If the installed build has
-a numbered prerelease of the same source version, accepting that ordinary build
-would make the updater consider the older numbered package an upgrade. The
-acceptance script refuses that replacement. Instead, build a numbered prerelease
-with `LauncherPackagePrerelease`, then pass its printed package build directory's
-`Release` subdirectory to `accept-build.ps1 -SourceDirectory`. Prerelease and
-Beta packaging reserve increasing numbers before building; see the
-[release procedure](release-procedure.md#packaging-entry-points). Automatic
-updates can stay enabled.
 
 ## Diagnostics
 
@@ -222,3 +245,13 @@ system DLLs remain runtime dependencies.
 - [Design notes](design-notes.md) record implementation decisions.
 - The [version-discovery manual](manual/version-discovery/README.md) explains
   scanning, presentation, exact-file actions, and testing.
+
+## Dogfooding
+
+Use [Dogfooding Launcher](dogfooding.md) to package a checked numbered
+prerelease, put it into daily use, and verify the running build.
+
+## Building a release
+
+Use the [Launcher release procedure](release-procedure.md) to choose a
+distribution kind, build and verify the package, and prepare it for publication.

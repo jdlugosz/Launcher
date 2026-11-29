@@ -123,7 +123,7 @@ The corresponding native command is:
 
 `--preview-edge` only applies with export or smoke mode. To start Launcher
 interactively for development, see
-[Use an installed development build](build.md#use-an-installed-development-build).
+[Use an installed development build](dogfooding.md#use-an-installed-development-build).
 
 ## Repository hosting and wikis
 

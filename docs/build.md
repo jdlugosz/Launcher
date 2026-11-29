@@ -75,6 +75,10 @@ cmake --build --preset release
 ctest --preset release
 ```
 
+For a full rebuild, use `cmake --build --preset release --clean-first` in place
+of the build command above, then run the full CTest suite. The numbered
+packaging target later creates its own fresh build tree.
+
 Run each command after the previous one succeeds. `VCPKG_ROOT` set this way
 applies to the current terminal. Set it again in a new terminal or configure it
 as a Windows user environment variable. If configure reports that it cannot
@@ -196,6 +200,11 @@ for journal retention and notification behavior.
 - CTest cleans up generated `*.runtime.toml` files in test locations. After a
   separate interactive test with a repository sample, run
   `cmake --build --preset release --target LauncherCleanTestRuntime`.
+- When a native smoke test exits with no output, check the Launcher log for
+  its first failed check. To get a separate diagnostic log, copy the fixture
+  TOML into a temporary directory, set `[logging].file` there, and rerun the
+  same `--smoke-test` command with that copy. Rerun the complete suite after
+  investigating the failure before packaging.
 
 ### Interactive probes
 

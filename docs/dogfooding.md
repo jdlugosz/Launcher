@@ -17,6 +17,9 @@ pass its directory with `-InstallDirectory`. The usual path is
 `%LOCALAPPDATA%\Programs\Długosz\Launcher`.
 
 Build a checked numbered prerelease from the initialized x64 developer terminal.
+This is the local package for the Development track. For a full rebuild, use
+the clean build and full test sequence in [Build and test Launcher](build.md#build-from-the-command-line)
+before running the package target.
 
 ```powershell
 cmake --build --preset release --target LauncherPackagePrerelease
@@ -25,7 +28,11 @@ cmake --build --preset release --target LauncherPackagePrerelease
 The package driver prints the path to the checked ZIP. Use the staged payload
 folder next to that ZIP, with the same name minus `.zip`. It contains the exact
 checked executable and companion files, including signed copies when EXE signing
-is configured. In your regular desktop session, run the acceptance script from
+is configured. To keep the ZIP as a deliverable, copy it outside the build tree
+and compare the copy's SHA-256 with the package driver's output. Keep the original
+ZIP filename and record the matching package receipt or source commit.
+
+In your regular desktop session, run the acceptance script from
 the source checkout. For package `1.1.0.50`, the command is
 
 ```powershell
@@ -65,13 +72,48 @@ and keeps any existing snapshot.
 to test with a separate profile. The scripts request startup through the
 desktop Explorer so Launcher uses the interactive user's profile. For the
 installed and portable paths, see [Configuration and file locations](file-locations.md).
+
+## Verify the running instances
+
 After acceptance, confirm the expected File version is running in the
 interactive desktop session. Run `fsutil hardlink list` on the installed
 `Launcher.exe` to confirm the matching numbered name, and compare the active
 file's SHA-256 to the staged EXE with `Get-FileHash -Algorithm SHA256`.
-Use **About… → Copy details** in each running instance to verify its version,
-commit, and selected configuration. The acceptance script prints the active
-path, numbered path, SHA-256, and number of stopped instances for comparison.
+**About… → Copy details** shows the version and commit. The startup log records
+the selected configuration. The acceptance script prints the active path,
+numbered path, SHA-256, and number of stopped instances for comparison.
+
+For a scripted check from the desktop session, the same installer helpers
+can read each initialized instance's PID and restart arguments. Set `$install`
+to the selected installation.
+
+```powershell
+. .\tools\installer\Discovery.ps1
+. .\tools\installer\Lifecycle.ps1
+$install = 'C:\Program Files\Długosz\Launcher'
+$active = Join-Path $install 'Launcher.exe'
+$restartContext = @{
+    PackageDirectory = $install; DestinationDirectory = $install
+    UserSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    SessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId
+}
+function Read-DogfoodInstances {
+    $found = Get-LauncherDiscovery -PackageDirectory $install
+    $found.Processes = @($found.Processes | Where-Object { $_.Path -ieq $active })
+    Get-LauncherInstallationRestartPlan -Discovery $found @restartContext
+}
+```
+
+Read this list before acceptance and again once the restarted drawers have
+initialized. For an existing set of instances, check for the same count, new
+PIDs, and the same restart strings including duplicates. An implicit default
+configuration has no `--config` argument. Check the new processes' File versions
+with `Get-Process -Id <pid>` and `MainModule.FileVersionInfo.FileVersion`.
+
+Development acceptance switches the active EXE without rewriting the Windows
+uninstall registration, Setup's recovery receipt, or your chosen update track.
+Verify the active hard link and running images directly. Use Setup or Shared
+Updater when testing their registration and recovery workflow.
 
 The ordinary development build has revision zero. Accepting it over a numbered
 prerelease of the same source version would make the updater consider the older

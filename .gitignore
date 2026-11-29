@@ -3,4 +3,5 @@
 /CMakeUserPresets.json
 /.vs/
 *.log
+*.log.lock
 *.user

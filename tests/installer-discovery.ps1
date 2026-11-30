@@ -54,6 +54,10 @@ function Add-Executable([string]$Directory, [string]$Name = 'Launcher.exe',
         $value.ProductName = $publisher + ' Launcher SVG Extractor'
         $value.InternalName = 'LauncherSvgExtractor.exe'
     }
+    if ($Component -eq 'LauncherSetup') {
+        $value.ProductName = 'Launcher Setup'
+        $value.OriginalFilename = 'Launcher Setup.exe'
+    }
     switch ($State) {
         'Legacy' { $value.ProductName = 'Launcher'; $value.LegalCopyright = '' }
         'Foreign' { $value.ProductName = 'Some unrelated vendor launcher' }
@@ -272,6 +276,15 @@ try {
     $unknown = @($result.Processes | Where-Object { $_.ProcessId -eq 302 })[0]
     Check ($unknown.Identity.State -eq 'Unknown' -and $unknown.Location -eq 'Unknown' -and
         ($unknown.Issues -join ' ').Contains('Fixture native process inspection access denied.')) 'An inaccessible native process must remain an unknown candidate with its inspection failure visible.'
+
+    $scenario = New-Scenario 'running-setup'
+    $setup = Add-Executable $scenario.PackageDirectory 'Launcher Setup.exe' -Component 'LauncherSetup'
+    $script:fixtureProcesses = @(
+        [pscustomobject]@{ ProcessId = 401; Name = 'Launcher Setup.exe'; ExecutablePath = $setup; SessionId = 1 },
+        [pscustomobject]@{ ProcessId = 402; Name = 'Launcher Setup.exe'; ExecutablePath = $null; SessionId = $null }
+    )
+    $result = Read-Scenario $scenario { $script:fixtureProcesses }
+    Check ($result.Processes.Count -eq 0 -and $result.Issues.Count -eq 0) 'Running Setup must not appear as a Launcher application or a discovery finding, even if its path is unavailable.'
 
     $scenario = New-Scenario 'backup-filter'
     $normal = Add-Executable $scenario.MachineDestination

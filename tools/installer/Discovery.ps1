@@ -371,6 +371,8 @@ function Get-LauncherDiscovery {
     foreach ($process in $running) {
         $name = [string](Get-LauncherDiscoveryProperty $process 'Name')
         if ($name -notlike 'Launcher*.exe') { continue }
+        # The native Setup launcher waits for the wizard and is not an application instance.
+        if ($name -ieq 'Launcher Setup.exe') { continue }
         if ($name -imatch 'backup') { continue }
         $rawPath = [string](Get-LauncherDiscoveryProperty $process 'ExecutablePath')
         if ($rawPath -and [IO.Path]::GetFileName($rawPath) -imatch 'backup') { continue }

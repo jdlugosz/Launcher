@@ -252,6 +252,16 @@ Check (!(Test-Path -LiteralPath $missingInstall)) 'An invalid payload changed th
 $missingExtractor = NewPackage 'missing-extractor'
 [IO.File]::Delete((Join-Path $missingExtractor 'LauncherSvgExtractor.exe'))
 ExpectFailure { Get-LauncherPayload $missingExtractor } 'A package without the bundled SVG Extractor was accepted.'
+foreach ($iconName in @('folder-icons.ico', 'folder.ico')) {
+    $iconPackage = NewPackage "package-$iconName"
+    $icons = Join-Path $iconPackage 'examples\Icons'
+    WriteText (Join-Path $icons 'desktop.ini') "[.ShellClassInfo]`r`nIconFile=$iconName`r`nIconIndex=0`r`n"
+    WriteText (Join-Path $icons 'many-colors.svg') '<svg />'
+    WriteText (Join-Path $icons $iconName) 'sample-icon-bytes'
+    $iconPath = 'examples\Icons\' + $iconName
+    $iconPayload = Get-LauncherPayload $iconPackage
+    Check ($iconPath -cin $iconPayload.Files.RelativePath) "The bundled folder artwork was skipped: $iconName"
+}
 $missingGuide = NewPackage 'missing-html-guide'
 [IO.File]::Delete((Join-Path $missingGuide 'docs\LaunchTargets.html'))
 $missingGuideInstall = NewInstall 'missing-html-guide'

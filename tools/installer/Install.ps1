@@ -490,7 +490,8 @@ function Test-LauncherUnchangedUpgradeProfile {
     try {
         $startup = Get-LauncherStartupPlan $Discovery $Request.DestinationDirectory -StartOnSignIn $StartOnSignIn
         if ($startup.Action -cnotin @('None', 'Keep')) { return $false }
-        foreach ($relative in @('Launcher.toml', 'Demos\demo_many_colors.toml', 'Icons\many-colors.svg', 'Icons\desktop.ini', 'Icons\folder.ico')) {
+        $folderIcon = 'Icons\' + (Get-LauncherIconsFolderIconName $script:packageDirectory)
+        foreach ($relative in @('Launcher.toml', 'Demos\demo_many_colors.toml', 'Icons\many-colors.svg', 'Icons\desktop.ini', $folderIcon)) {
             $path = Join-Path $script:userDataDirectory $relative
             [void](Assert-LauncherSetupDirectory ([IO.Path]::GetDirectoryName($path)))
             $entry = Get-LauncherSetupEntry $path
@@ -601,6 +602,12 @@ function Complete-Installation {
         $script:finishDetails.Text = 'Existing Launcher profile and sign-in startup settings were preserved.'
         Show-WizardPage 5
         return
+    }
+    if ($script:installRequest.Action -eq 'Install') {
+        try { Initialize-LauncherTomlFileType }
+        catch {
+            $script:finishLabel.Text += "`r`n`r`nLauncher was installed, but the TOML file type could not be prepared:`r`n" + $_.Exception.Message
+        }
     }
     try {
         # Stopped instances have now saved their final runtime adjustments.

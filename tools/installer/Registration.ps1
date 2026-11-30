@@ -8,6 +8,39 @@
 
 #requires -Version 5.1
 
+function Initialize-LauncherTomlFileType {
+    $mergedExtension = 'Registry::HKEY_CLASSES_ROOT\.toml'
+    $userChoice = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.toml\UserChoice'
+    if ((Test-Path -LiteralPath $mergedExtension) -or (Test-Path -LiteralPath $userChoice)) { return }
+
+    if (!('LauncherSetup.FileTypeNotifications' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+namespace LauncherSetup {
+    public static class FileTypeNotifications {
+        [DllImport("shell32.dll")]
+        public static extern void SHChangeNotify(uint eventId, uint flags, IntPtr item1, IntPtr item2);
+    }
+}
+'@
+    }
+
+    $extension = 'HKCU:\Software\Classes\.toml'
+    try {
+        # Create without -Force so a concurrent registration is preserved.
+        New-Item -Path $extension -ErrorAction Stop | Out-Null
+    } catch [IO.IOException] {
+        if (Test-Path -LiteralPath $mergedExtension) { return }
+        throw
+    }
+    New-ItemProperty -LiteralPath $extension -Name 'PerceivedType' -PropertyType String -Value 'text' | Out-Null
+    $icon = Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\imageres.dll,-69'
+    New-Item -Path "$extension\DefaultIcon" -Value $icon | Out-Null
+    [LauncherSetup.FileTypeNotifications]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
+}
+
 function Set-LauncherInstallUpdateTrack {
     param(
         [Parameter(Mandatory)][ValidateSet('Prerelease', 'Beta', 'Special', 'Release')][string]$DistributionKind,

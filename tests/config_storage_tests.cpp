@@ -471,8 +471,8 @@ TEST_CASE("Configuration recovery chooses the installed starter only in installe
     const auto bundled_icons = program / "examples" / "Icons";
     fs::create_directories(bundled_icons / "nested");
     write_bytes(bundled_icons / "many-colors.svg", "<svg/>");
-    write_bytes(bundled_icons / "desktop.ini", "[.ShellClassInfo]\r\nIconFile=folder.ico\r\nIconIndex=0\r\n");
-    write_bytes(bundled_icons / "folder.ico", std::string_view("\0\1\0\2", 4));
+    write_bytes(bundled_icons / "desktop.ini", "[.ShellClassInfo]\r\nIconFile=folder-icons.ico\r\nIconIndex=0\r\n");
+    write_bytes(bundled_icons / "folder-icons.ico", std::string_view("\0\1\0\2", 4));
     write_bytes(bundled_icons / "nested" / "sample.svg", "<svg><!-- nested --></svg>");
     const auto demo_configuration = user / "Demos" / "demo_many_colors.toml";
     const launcher::FileLookup installed_files(installed_executable(), user);
@@ -483,7 +483,7 @@ TEST_CASE("Configuration recovery chooses the installed starter only in installe
         REQUIRE(read_bytes(result) == installed_text);
         REQUIRE(read_bytes(demo_configuration).find("All bundled color names") != std::string::npos);
         const auto icons = user / "Icons";
-        for (const auto& file : {"many-colors.svg", "desktop.ini", "folder.ico", "nested/sample.svg"}) {
+        for (const auto& file : {"many-colors.svg", "desktop.ini", "folder-icons.ico", "nested/sample.svg"}) {
             REQUIRE(read_bytes(icons / file) == read_bytes(bundled_icons / file));
         }
         constexpr DWORD ini_flags = FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;

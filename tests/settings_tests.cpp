@@ -1736,7 +1736,8 @@ TEST_CASE("Starter tools, HTML guides and quoted examples follow the shipped pro
         {"examples/basic_colors.toml", "basic_colors.toml"},
     };
     const std::vector<std::string> windows_targets = {
-        "notepad.exe", "calc.exe", "explorer.exe", "charmap.exe", "ms-settings:",
+        "notepad.exe", R"(shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App)",
+        "explorer.exe", "charmap.exe", "ms-settings:",
         "shell:::{ED7BA470-8E54-465E-825C-99712043E01C}", "shell:RecycleBinFolder", "."
     };
     for (const auto layout : {"Portable ZIP", "Program Files/Launcher"}) {
@@ -1746,10 +1747,8 @@ TEST_CASE("Starter tools, HTML guides and quoted examples follow the shipped pro
         fs::create_directories(program / "docs");
         fs::create_directories(program / "examples");
         fs::create_directories(profile);
-        std::vector<std::string> guide_arguments;
         for (const auto& [destination, original] : supplied_files) {
             write(program / destination, read(repository / original));
-            if (destination.extension() != ".cmd") { guide_arguments.push_back('"' + text(program / destination) + '"'); }
         }
         std::vector<std::string> html_targets;
         for (const auto name : {"Launcher", "Installer", "LauncherDrop", "SvgExtractor"}) {
@@ -1768,10 +1767,17 @@ TEST_CASE("Starter tools, HTML guides and quoted examples follow the shipped pro
         const auto config = (std::string_view(layout) == "Portable ZIP" ? program : profile) / "Launcher.toml";
         write(config, source);
         const auto loaded = launcher::load_configuration_files(config, profile, program);
-        std::size_t guide_count = 0;
+        const auto& launcher_items = loaded.configuration.tabs.front().items;
+        const auto configuration_folder = std::ranges::find_if(launcher_items, [](const auto& item) {
+            return item.label == "Configuration folder";
+        });
+        REQUIRE(configuration_folder != launcher_items.end());
+        CHECK(configuration_folder->icon_source == launcher::IconSource{launcher::PeResourceIcon{
+            program / "Launcher.exe", std::string("SVG"), std::string("FOLDER_SETTINGS"), std::nullopt
+        }});
         std::size_t html_count = 0;
         std::size_t demo_count = 0;
-        std::size_t edit_count = 0;
+        std::vector<std::string> edit_targets;
         for (const auto& tab : loaded.configuration.tabs) {
             for (const auto& item : tab.items) {
                 REQUIRE(item.launch.has_value());
@@ -1779,17 +1785,11 @@ TEST_CASE("Starter tools, HTML guides and quoted examples follow the shipped pro
                 CAPTURE(item.label, action.target);
                 if (action.handler == "configuration_editor") {
                     CHECK(action.arguments.empty());
-                    CHECK(action.target == text(program / "examples/demo_many_colors.toml"));
-                    ++edit_count;
+                    edit_targets.push_back(action.target);
                 } else if (!action.arguments.empty()) {
-                    REQUIRE(std::ranges::find(guide_arguments, action.arguments) != guide_arguments.end());
-                    if (action.target == text(program / "Launcher.exe")) {
-                        REQUIRE(action.arguments == '"' + text(program / "examples/demo_many_colors.toml") + '"');
-                        ++demo_count;
-                    } else {
-                        REQUIRE(action.target == "notepad.exe");
-                        ++guide_count;
-                    }
+                    REQUIRE(action.target == text(program / "Launcher.exe"));
+                    REQUIRE(action.arguments == '"' + text(program / "examples/demo_many_colors.toml") + '"');
+                    ++demo_count;
                 } else {
                     REQUIRE((std::ranges::find(program_targets, action.target) != program_targets.end() ||
                         std::ranges::find(windows_targets, action.target) != windows_targets.end()));
@@ -1799,9 +1799,11 @@ TEST_CASE("Starter tools, HTML guides and quoted examples follow the shipped pro
                 }
             }
         }
-        REQUIRE(guide_count == 1);
         REQUIRE(demo_count == 1);
-        REQUIRE(edit_count == 1);
+        REQUIRE(edit_targets == std::vector<std::string>{
+            text(program / "examples/demo_many_colors.toml"),
+            text(program / "examples/basic_colors.toml")
+        });
         REQUIRE(html_count == 4);
         REQUIRE(read(config) == source);
     }

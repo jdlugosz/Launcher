@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="folder-face" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#d7f2ff"/>
+      <stop offset="1" stop-color="#7cbde9"/>
+    </linearGradient>
+  </defs>
+  <path fill="#478dcc" d="M8 22a12 12 0 0 1 12-12h29l13 15h46a12 12 0 0 1 12 12v69a12 12 0 0 1-12 12H20a12 12 0 0 1-12-12Z"/>
+  <path fill="url(#folder-face)" d="M8 48a12 12 0 0 1 12-12h88a12 12 0 0 1 12 12v58a12 12 0 0 1-12 12H20a12 12 0 0 1-12-12Z"/>
+  <g transform="translate(64 78) scale(.72) translate(-64 -78)">
+    <path fill="#657785" stroke="#506371" stroke-width="2" stroke-linejoin="round" d="M58 44h12l2 8 4 2 8-4 8 8-4 8 2 4 8 2v12l-8 2-2 4 4 8-8 8-8-4-4 2-2 8H58l-2-8-4-2-8 4-8-8 4-8-2-4-8-2V72l8-2 2-4-4-8 8-8 8 4 4-2Z"/>
+    <circle cx="64" cy="78" r="16" fill="#1769a8" stroke="#edf8ff" stroke-width="5"/>
+  </g>
+</svg>

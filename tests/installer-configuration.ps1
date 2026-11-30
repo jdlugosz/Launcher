@@ -31,6 +31,7 @@ function Hash([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA25
 function Clear-InstallWorker { }
 function Show-WizardPage([int]$Page) { $script:completedPage = $Page }
 function Test-RecoveryShortcutAvailable($Request) { $Request.Scope -eq 'AllUsers' }
+function Initialize-LauncherTomlFileType { $script:tomlFileTypeInitializations++ }
 function Set-LauncherStartupOption {
     param($Discovery, [string]$Destination, [bool]$StartOnSignIn)
     Check ($Destination -eq $script:installRequest.DestinationDirectory) 'Startup used another installation.'
@@ -102,8 +103,8 @@ foreach ($scenario in @('clean', 'portable', 'existing', 'upgrade', 'repeat', 's
     Text (Join-Path $install 'examples\demo_many_colors.toml') 'installed demo decoy must not seed the working copy'
     if ($scenario -ne 'failed-icon') {
         Text (Join-Path $installedIcons 'many-colors.svg') '<svg/>'
-        Text (Join-Path $installedIcons 'desktop.ini') "[.ShellClassInfo]`nIconFile=folder.ico`nIconIndex=0`n"
-        Text (Join-Path $installedIcons 'folder.ico') 'sample-icon-bytes'
+        Text (Join-Path $installedIcons 'desktop.ini') "[.ShellClassInfo]`nIconFile=folder-icons.ico`nIconIndex=0`n"
+        Text (Join-Path $installedIcons 'folder-icons.ico') 'sample-icon-bytes'
         Text (Join-Path $installedIcons 'nested\example.svg') '<svg><!-- nested --></svg>'
     }
     Text (Join-Path $install 'Launcher.default.toml') 'portable template must not seed the installed profile'
@@ -130,6 +131,7 @@ foreach ($scenario in @('clean', 'portable', 'existing', 'upgrade', 'repeat', 's
         Scope = if ($scenario -in @('clean', 'upgrade')) { 'AllUsers' } else { 'CurrentUser' }
     }
     $script:completedPage = -1
+    $script:tomlFileTypeInitializations = 0
     $script:launchCheck.Checked = $true
     $completed = $result
     if ($scenario -eq 'upgrade') {
@@ -138,6 +140,7 @@ foreach ($scenario in @('clean', 'portable', 'existing', 'upgrade', 'repeat', 's
     }
     Complete-Installation $completed
     Check ($script:completedPage -eq 5) 'Setup did not finish after profile preparation.'
+    Check ($script:tomlFileTypeInitializations -eq [int]($script:installRequest.Action -eq 'Install')) 'Setup must only seed the TOML file type on a new installation.'
     Check ($script:recoveryHint.Visible -eq ($script:installRequest.Scope -eq 'AllUsers')) 'Finish did not follow the scoped Recovery shortcut result.'
     if ($scenario -eq 'upgrade') {
         Check ($script:finishLabel.Text.Contains('WARNING: Fixture shortcut warning.')) 'Setup did not display the recovery shortcut warning.'
@@ -152,7 +155,7 @@ foreach ($scenario in @('clean', 'portable', 'existing', 'upgrade', 'repeat', 's
     Check (Test-Path -LiteralPath $configuration -PathType Leaf) 'Setup finished without creating the initiating user configuration.'
     Check (Test-Path -LiteralPath $demo -PathType Leaf) 'Setup enabled launch before installing the personal demo.'
     Check (Test-Path -LiteralPath $icon -PathType Leaf) 'Setup enabled launch before installing the demo icon.'
-    foreach ($name in @('folder.ico', 'nested\example.svg')) {
+    foreach ($name in @('folder-icons.ico', 'nested\example.svg')) {
         Check ((Hash (Join-Path $profileIcons $name)) -ceq (Hash (Join-Path $installedIcons $name))) "Setup did not seed the bundled icon file: $name"
     }
     $ini = Join-Path $profileIcons 'desktop.ini'

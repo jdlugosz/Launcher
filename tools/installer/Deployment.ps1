@@ -116,6 +116,13 @@ function Test-LauncherQuickRollbackCompanions {
     return $true
 }
 
+function Get-LauncherIconsFolderIconName([string]$PackageDirectory) {
+    $icons = Join-Path $PackageDirectory 'examples\Icons'
+    if (!(Get-LauncherSetupEntry (Join-Path $icons 'folder-icons.ico')) -and
+        (Get-LauncherSetupEntry (Join-Path $icons 'folder.ico'))) { return 'folder.ico' }
+    return 'folder-icons.ico'
+}
+
 function Get-LauncherPayload {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$PackageDirectory)
@@ -132,7 +139,8 @@ function Get-LauncherPayload {
         'examples\colors-dark.toml',
         'Maintenance.ps1', 'Uninstall.cmd', 'Discovery.ps1', 'Processes.ps1', 'Lifecycle.ps1', 'Deployment.ps1', 'Registration.ps1', 'WindowTextQuery.cs')
     if (Get-LauncherSetupEntry (Join-Path $package 'examples\Icons')) {
-        $required += @('examples\Icons\desktop.ini', 'examples\Icons\folder.ico', 'examples\Icons\many-colors.svg')
+        $folderIcon = 'examples\Icons\' + (Get-LauncherIconsFolderIconName $package)
+        $required += @('examples\Icons\desktop.ini', $folderIcon, 'examples\Icons\many-colors.svg')
     }
     # Older archives used Launcher.html for the entire user guide.
     $referenceGuides = @('docs\Configuration.html', 'docs\LaunchTargets.html', 'docs\Appearance.html')

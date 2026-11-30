@@ -62,7 +62,7 @@ items = [
     { label = "SVG Extractor: find artwork", target = '$EXE\LauncherSvgExtractor.exe' },
     { label = "Launcher guide", icon = { file = '$SELF', type = 'SVG', name = 'LAUNCHER_GUIDE' }, target = '$EXE\docs\Launcher.html' },
     { label = "Setup and maintenance guide", icon = { file = '%SystemRoot%\System32\imageres.dll', index = 14 }, target = '$EXE\docs\Installer.html' },
-    { label = "Configuration folder", icon = { file = '%SystemRoot%\System32\imageres.dll', id = 112 }, target = "." },
+    { label = "Configuration folder", icon = { file = '$SELF', type = 'SVG', name = 'FOLDER_SETTINGS' }, target = "." },
     { label = "Program folder", icon = { file = '%SystemRoot%\System32\shell32.dll', id = 20 }, target = '$EXE' },
 ]
 
@@ -72,7 +72,7 @@ short_name = "Windows"
 color = "orange"
 items = [
     { label = "Notepad", target = "notepad.exe" },
-    { label = "Calculator", target = "calc.exe" },
+    { label = "Calculator", target = 'shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App' },
     { label = "File Explorer", target = "explorer.exe" },
     { label = "Character Map", target = "charmap.exe" },
     { label = "Windows Settings", target = "ms-settings:" },
@@ -90,7 +90,7 @@ items = [
     { kind = "edit", label = "Read the color demo configuration", icon = { file = '%SystemRoot%\System32\imageres.dll', index = 62 }, target = '$EXE\examples\demo_many_colors.toml' },
     { label = "Launcher Drop guide", icon = { file = '%SystemRoot%\System32\imageres.dll', index = 14 }, target = '$EXE\docs\LauncherDrop.html' },
     { label = "SVG Extractor guide", icon = { file = '%SystemRoot%\System32\imageres.dll', index = 14 }, target = '$EXE\docs\SvgExtractor.html' },
-    { label = "Basic color definitions", icon = { file = '%SystemRoot%\System32\imageres.dll', index = 62 }, target = "notepad.exe", arguments = '"$EXE\examples\basic_colors.toml"' },
+    { kind = "edit", label = "Basic color definitions", icon = { file = '%SystemRoot%\System32\imageres.dll', index = 62 }, target = '$EXE\examples\basic_colors.toml' },
 ]
 
 %STOP ===========examples below
@@ -129,17 +129,17 @@ items = [
     { label = "Checklist", target = 'Documents\Checklist.txt' },
     { label = "Home folder", target = '%USERPROFILE%' },
     { label = "Configuration folder", target = "." },
-    # These documents are normally present on Windows or beside the default config.
+    # This file is normally present on Windows.
     { label = "Windows configuration", target = '%SystemRoot%\win.ini' },
-    { label = "Launcher configuration", target = 'Launcher.toml' },
     { label = "Computer", target = "shell:MyComputerFolder" },
     { label = "Settings", target = "ms-settings:" },
     { label = "Website", target = "https://example.com" },
 
+    # Open a file in the preferred configuration editor.
+    { kind = "edit", label = "Edit Launcher configuration", target = 'Launcher.toml' },
     # Shortcuts preserve their customized icons and stored "Start in" directory.
     { label = "My shortcut", target = 'Shortcuts\Example.lnk' },
     # target is a filename, not a command line. arguments is a raw Windows command line.
-    { label = "Configuration in Notepad", target = "notepad.exe", arguments = '"Launcher.toml"' },
     # working_directory may be relative or absolute. show: normal, hidden or minimized.
     { label = "Console", target = "powershell.exe", arguments = "-NoProfile", working_directory = '%USERPROFILE%', show = "normal" },
     # Extra right-click actions use canonical Windows Shell verb names.

@@ -65,7 +65,7 @@ $required = @(
     'Maintenance.ps1', 'Uninstall.cmd', 'Registration.ps1',
     'examples/basic_colors.toml', 'examples/extra_colors.toml', 'examples/colors-light.toml', 'examples/colors-dark.toml',
     'examples/demo_many_colors.toml', 'examples/demo_many_colors.cmd', 'resources/many-colors.svg',
-    'examples/Icons/many-colors.svg', 'examples/Icons/desktop.ini', 'examples/Icons/folder.ico', 'docs/Launcher.md', 'docs/LauncherDrop.md', 'docs/Installer.md',
+    'examples/Icons/many-colors.svg', 'examples/Icons/desktop.ini', 'examples/Icons/folder-icons.ico', 'docs/Launcher.md', 'docs/LauncherDrop.md', 'docs/Installer.md',
     'docs/SvgExtractor.md', 'docs/advanced-icon-catalog.md',
     'docs/Launcher.html', 'docs/LauncherDrop.html', 'docs/Installer.html', 'docs/SvgExtractor.html', 'docs/advanced-icon-catalog.html', 'docs/FileLocations.html',
     'docs/Configuration.html', 'docs/LaunchTargets.html', 'docs/Appearance.html'
@@ -137,7 +137,7 @@ $sources = @{
     'resources/many-colors.svg' = Join-Path $buildRoot 'generated-resources\many-colors.svg'
     'examples/Icons/many-colors.svg' = Join-Path $buildRoot 'generated-resources\many-colors.svg'
     'examples/Icons/desktop.ini' = Join-Path $source 'examples\Icons\desktop.ini'
-    'examples/Icons/folder.ico' = Join-Path $source 'resources\artwork-folder.ico'
+    'examples/Icons/folder-icons.ico' = Join-Path $source 'resources\folder-icons.ico'
     'docs/Launcher.md' = Join-Path $source 'README.md'
     'docs/LauncherDrop.md' = Join-Path $source 'tools\drop-target\README.md'
     'docs/Installer.md' = Join-Path $source 'docs\installer.md'

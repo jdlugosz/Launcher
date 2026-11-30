@@ -129,7 +129,7 @@ function Assert-CleanPayload([string] $Directory) {
         'docs\Configuration.html', 'docs\LaunchTargets.html', 'docs\Appearance.html',
         'examples\basic_colors.toml', 'examples\extra_colors.toml', 'examples\colors-light.toml', 'examples\colors-dark.toml',
         'examples\demo_many_colors.toml', 'examples\demo_many_colors.cmd', 'resources\many-colors.svg')
-    $iconFiles = @('examples\Icons\many-colors.svg', 'examples\Icons\desktop.ini', 'examples\Icons\folder.ico')
+    $iconFiles = @('examples\Icons\many-colors.svg', 'examples\Icons\desktop.ini', 'examples\Icons\folder-icons.ico')
     $required += $iconFiles
     $packingFiles = @('Launcher.payload.sha256')
     if ($PackingListSignerSha256) { $packingFiles += 'Launcher.payload.p7s' }

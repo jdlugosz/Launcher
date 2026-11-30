@@ -15,12 +15,13 @@ constexpr wchar_t manifest_name[] = L"Launcher.payload.sha256";
 constexpr wchar_t signature_name[] = L"Launcher.payload.p7s";
 #endif
 constexpr char manifest_header[] = "Launcher Setup payload v1\n";
+constexpr wchar_t folder_icons_file[] = L"examples\\Icons\\folder-icons.ico";
 constexpr const wchar_t* required_files[] = {
     L"Worker.ps1", L"Maintenance.ps1", L"Discovery.ps1", L"Deployment.ps1", L"Lifecycle.ps1",
     L"Registration.ps1", L"Processes.ps1", L"WindowTextQuery.cs", L"Install.ps1", L"Install.cmd",
     L"Uninstall.cmd", L"Presentation.ps1", L"PortableProfile.ps1", L"examples\\demo_many_colors.cmd",
     L"LauncherDrop.exe", L"LauncherSvgExtractor.exe",
-    L"examples\\Icons\\many-colors.svg", L"examples\\Icons\\desktop.ini", L"examples\\Icons\\folder.ico",
+    L"examples\\Icons\\many-colors.svg", L"examples\\Icons\\desktop.ini", folder_icons_file,
 };
 constexpr const wchar_t* archive_files[] = {
     L"ArchiveRecovery.ps1", L"ArchiveSigner.cer", L"Launcher.archive.json", L"ArchiveRestoreJournal.ps1",
@@ -259,6 +260,8 @@ bool authenticate_manifest(Setup& setup, DWORD size, BCRYPT_ALG_HANDLE algorithm
 
 DWORD payload_index(const wchar_t* name)
 {
+    // Older authenticated packing lists use the same slot under its former name.
+    if (exact_name(name, L"examples\\Icons\\folder.ico")) name = folder_icons_file;
     for (DWORD i = 0; i < ARRAYSIZE(required_files); ++i)
         if (exact_name(name, required_files[i])) return i;
     for (DWORD i = 0; i < ARRAYSIZE(archive_files); ++i)

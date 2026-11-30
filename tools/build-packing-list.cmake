@@ -17,7 +17,7 @@ endforeach()
 append_payload_file("${EXAMPLE}" "examples\\demo_many_colors.cmd")
 append_payload_file("${DEMO_ICON}" "examples\\Icons\\many-colors.svg")
 append_payload_file("${FOLDER_INI}" "examples\\Icons\\desktop.ini")
-append_payload_file("${FOLDER_ICON}" "examples\\Icons\\folder.ico")
+append_payload_file("${FOLDER_ICON}" "examples\\Icons\\folder-icons.ico")
 
 get_filename_component(directory "${OUTPUT}" DIRECTORY)
 file(MAKE_DIRECTORY "${directory}")

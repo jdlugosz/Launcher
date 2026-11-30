@@ -87,6 +87,11 @@ stock guide/demo entries are updated with a backup. This step runs in the initia
 user's account, separately from the elevated program-file worker. If it fails,
 completion explains the problem and leaves **Start Launcher now** unchecked.
 
+On a new install, Setup gives unregistered `.toml` files a text classification
+and a gear-on-document icon in the initiating user's Explorer. Any existing
+`.toml` registration or default app takes precedence. Explorer can use the
+chosen app's file icon when the user later sets a default.
+
 When setup closes several Launcher instances, Finish can restart all of them
 with their individual configuration and launch options. Setup first asks every
 affected instance for its restart arguments; if any cannot reply, none are

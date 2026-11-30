@@ -34,7 +34,7 @@ project(Launcher VERSION 1.1.0 LANGUAGES CXX RC)
 set(LAUNCHER_PACKAGE_REVISION "0" CACHE STRING "Reserved fourth version component; zero for ordinary development builds")
 set(LAUNCHER_DROP_VERSION "1.1.0.51" CACHE STRING "Independent Launcher Drop file version")
 set(LAUNCHER_EXTRACTOR_VERSION "1.1.0.42" CACHE STRING "Independent SVG Extractor file version")
-set(LAUNCHER_SETUP_VERSION "1.1.0.46" CACHE STRING "Independent Launcher Setup file version")
+set(LAUNCHER_SETUP_VERSION "1.1.0.47" CACHE STRING "Independent Launcher Setup file version")
 foreach(component IN ITEMS DROP EXTRACTOR SETUP)
     set(version "${LAUNCHER_${component}_VERSION}")
     if(NOT version MATCHES "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$")
@@ -205,7 +205,7 @@ endforeach()
 add_custom_target(LauncherColorResources DEPENDS ${LAUNCHER_COMPACT_COLOR_FILES})
 set(LAUNCHER_DEMO_ICON "${LAUNCHER_GENERATED_RESOURCES}/many-colors.svg")
 set(LAUNCHER_ICONS_DESKTOP_INI "${CMAKE_CURRENT_SOURCE_DIR}/examples/Icons/desktop.ini")
-set(LAUNCHER_ICONS_FOLDER_ICON "${CMAKE_CURRENT_SOURCE_DIR}/resources/artwork-folder.ico")
+set(LAUNCHER_ICONS_FOLDER_ICON "${CMAKE_CURRENT_SOURCE_DIR}/resources/folder-icons.ico")
 add_custom_command(OUTPUT "${LAUNCHER_DEMO_ICON}"
     COMMAND "${LAUNCHER_POWERSHELL_EXECUTABLE}" -NoProfile -ExecutionPolicy Bypass
         -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/build-demo-icon.ps1"
@@ -260,7 +260,7 @@ foreach(configuration IN LISTS LAUNCHER_RESOURCE_CONFIGURATIONS)
     set(resource "${LAUNCHER_GENERATED_RESOURCES}/${configuration}/launcher.generated.rc")
     file(WRITE "${resource}" "#include \"launcher_build.h\"\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher.rc\"\n")
     set_source_files_properties("${resource}" PROPERTIES OBJECT_DEPENDS
-        "${LAUNCHER_GENERATED_RESOURCES}/${configuration}/launcher_build.h;${LAUNCHER_GENERATED_RESOURCES}/launcher.generated.manifest;${LAUNCHER_GENERATED_RESOURCES}/launcher_version.h;${LAUNCHER_GENERATED_RESOURCES}/UpdaterBootstrap.ps1;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher.rc;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher.ico;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher-recovery.ico;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher-guide.svg;${CMAKE_CURRENT_SOURCE_DIR}/resources/no-action-ding.wav;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher_resource.h;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending_overlay.rc;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending_overlay_resource.h;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending-blinds-4.svg;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending-blinds-5.svg;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending-blinds-6.svg")
+        "${LAUNCHER_GENERATED_RESOURCES}/${configuration}/launcher_build.h;${LAUNCHER_GENERATED_RESOURCES}/launcher.generated.manifest;${LAUNCHER_GENERATED_RESOURCES}/launcher_version.h;${LAUNCHER_GENERATED_RESOURCES}/UpdaterBootstrap.ps1;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher.rc;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher.ico;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher-recovery.ico;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher-guide.svg;${CMAKE_CURRENT_SOURCE_DIR}/resources/folder-settings.svg;${CMAKE_CURRENT_SOURCE_DIR}/resources/no-action-ding.wav;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher_resource.h;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending_overlay.rc;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending_overlay_resource.h;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending-blinds-4.svg;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending-blinds-5.svg;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending-blinds-6.svg")
 endforeach()
 set(LAUNCHER_RC "${LAUNCHER_GENERATED_RESOURCES}/$<CONFIG>/launcher.generated.rc")
 # CMake can inspect target sources without a configuration while resolving
@@ -473,9 +473,7 @@ add_custom_target(LauncherConfiguration ALL
         "$<TARGET_FILE_DIR:Launcher>/examples"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:Launcher>/examples/Icons"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-        "${LAUNCHER_DEMO_ICON}" "${LAUNCHER_ICONS_DESKTOP_INI}" "$<TARGET_FILE_DIR:Launcher>/examples/Icons"
-    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-        "${LAUNCHER_ICONS_FOLDER_ICON}" "$<TARGET_FILE_DIR:Launcher>/examples/Icons/folder.ico"
+        "${LAUNCHER_DEMO_ICON}" "${LAUNCHER_ICONS_DESKTOP_INI}" "${LAUNCHER_ICONS_FOLDER_ICON}" "$<TARGET_FILE_DIR:Launcher>/examples/Icons"
     DEPENDS Launcher
     COMMENT "Updating the bundled default, license, dependency notices and copyable examples")
 
@@ -953,8 +951,7 @@ if(NOT LAUNCHER_VERSION_TEST_HOOKS AND LAUNCHER_BUILD_INSTRUMENTATION STREQUAL "
     install(FILES "${LAUNCHER_INSTALLED_STARTER}" DESTINATION .)
     install(FILES ${LAUNCHER_EXAMPLE_FILES} DESTINATION examples)
     install(FILES "${LAUNCHER_DEMO_ICON}" DESTINATION resources)
-    install(FILES "${LAUNCHER_DEMO_ICON}" "${LAUNCHER_ICONS_DESKTOP_INI}" DESTINATION examples/Icons)
-    install(FILES "${LAUNCHER_ICONS_FOLDER_ICON}" DESTINATION examples/Icons RENAME folder.ico)
+    install(FILES "${LAUNCHER_DEMO_ICON}" "${LAUNCHER_ICONS_DESKTOP_INI}" "${LAUNCHER_ICONS_FOLDER_ICON}" DESTINATION examples/Icons)
     install(FILES "${LAUNCHER_GENERATED_RESOURCES}/LICENSE.txt" THIRD-PARTY-NOTICES.txt DESTINATION .)
     install(FILES "${LAUNCHER_GENERATED_RESOURCES}/README.txt" DESTINATION .)
     install(FILES tools/installer/Install.cmd tools/installer/Install.ps1

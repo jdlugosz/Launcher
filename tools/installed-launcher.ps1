@@ -89,12 +89,13 @@ function Assert-LauncherBundledExtractor([string]$Executable) {
 }
 
 function Get-LauncherOptionalCompanionFiles([string]$SourceDirectory) {
+    $folderIcon = 'examples\Icons\' + (Get-LauncherIconsFolderIconName $SourceDirectory)
     foreach ($name in @('Launcher.installed.default.toml', 'LauncherSvgExtractor.exe', 'docs\Launcher.md', 'docs\LauncherDrop.md',
         'docs\Installer.md', 'docs\SvgExtractor.md', 'docs\advanced-icon-catalog.md',
         'docs\Launcher.html', 'docs\LauncherDrop.html', 'docs\Installer.html', 'docs\SvgExtractor.html',
         'docs\advanced-icon-catalog.html', 'docs\FileLocations.html',
         'docs\Configuration.html', 'docs\LaunchTargets.html', 'docs\Appearance.html',
-        'examples\Icons\many-colors.svg', 'examples\Icons\desktop.ini', 'examples\Icons\folder.ico',
+        'examples\Icons\many-colors.svg', 'examples\Icons\desktop.ini', $folderIcon,
         'Maintenance.ps1', 'Uninstall.cmd', 'Discovery.ps1', 'Processes.ps1', 'Lifecycle.ps1', 'Deployment.ps1', 'Registration.ps1', 'WindowTextQuery.cs')) {
         $path = Join-Path $SourceDirectory $name
         if (!(Test-Path -LiteralPath $path -PathType Leaf)) { continue }

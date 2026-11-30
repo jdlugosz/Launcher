@@ -3,13 +3,15 @@
 ## Add a launch item
 
 Put each item inside a tab's `items` array. Windows Shell opens executables,
-shortcuts, documents, folders, and registered protocols using the same syntax.
+shortcuts, documents, folders, Store apps, and registered protocols using the
+same syntax.
 Use the included [Launcher Drop utility](../tools/drop-target/README.md) to
 turn dropped files into item entries you can paste into your configuration.
 
 ```toml
 items = [
     { target = "notepad.exe" },
+    { label = "Calculator", target = 'shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App' },
     { label = "Home folder", target = '%USERPROFILE%' },
     { label = "Settings", target = "ms-settings:" },
     { label = "All Control Panel Tasks (God Mode)", target = 'shell:::{ED7BA470-8E54-465E-825C-99712043E01C}' },
@@ -24,6 +26,10 @@ otherwise its filename. A non-file target falls back to its target text.
 Set `label = ""` to suppress the tooltip. An item can also contain just an
 icon and optional label to serve as a placeholder.
 
+For an installed Store app, `shell:AppsFolder\` followed by its AppUserModelID
+lets Windows open the app and supply its icon. The Calculator entry on the
+starter's Windows tab uses this form.
+
 | Field | Meaning |
 | --- | --- |
 | `label` | Optional tooltip text. An omitted label is inferred where possible. |
@@ -36,10 +42,10 @@ icon and optional label to serve as a placeholder.
 | `context_verbs` | Optional ordered list of `{ label, verb }` tables for additional Shell actions. |
 | `icon` | An optional file, stock name, or Windows resource selector. |
 
-Give `target` and `shift_target` the filename on its own, with arguments in
-`arguments`. TOML single quotes keep Windows backslashes literal. Spaces in a
-filename are allowed as written inside the TOML string. In the Notes example,
-the inner double quotes are part of the arguments that Notepad receives.
+For executables, give `target` and `shift_target` the filename on its own, with
+arguments in `arguments`. TOML single quotes keep Windows backslashes literal.
+Spaces in a filename are allowed as written inside the TOML string. In the Notes
+example, the inner double quotes are part of the arguments that Notepad receives.
 
 Relative launch targets and working directories start in the configuration
 directory. For bare executable names, Launcher checks the configured working

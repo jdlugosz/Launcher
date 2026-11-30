@@ -32,7 +32,7 @@ endif()
 project(Launcher VERSION 1.1.0 LANGUAGES CXX RC)
 
 set(LAUNCHER_PACKAGE_REVISION "0" CACHE STRING "Reserved fourth version component; zero for ordinary development builds")
-set(LAUNCHER_DROP_VERSION "1.1.0.50" CACHE STRING "Independent Launcher Drop file version")
+set(LAUNCHER_DROP_VERSION "1.1.0.51" CACHE STRING "Independent Launcher Drop file version")
 set(LAUNCHER_EXTRACTOR_VERSION "1.1.0.42" CACHE STRING "Independent SVG Extractor file version")
 set(LAUNCHER_SETUP_VERSION "1.1.0.46" CACHE STRING "Independent Launcher Setup file version")
 foreach(component IN ITEMS DROP EXTRACTOR SETUP)

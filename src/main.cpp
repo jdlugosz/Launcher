@@ -358,6 +358,24 @@ const std::filesystem::path& user_data_directory()
     return directory;
 }
 
+std::optional<std::filesystem::path> test_log_directory_override()
+{
+    constexpr wchar_t name[] = L"LAUNCHER_TEST_LOG_DIRECTORY";
+    const DWORD required = GetEnvironmentVariableW(name, nullptr, 0);
+    if (!required) { return std::nullopt; }
+    std::wstring value(required, L'\0');
+    const DWORD length = GetEnvironmentVariableW(name, value.data(), required);
+    if (!length || length >= required) {
+        throw std::runtime_error("Cannot read LAUNCHER_TEST_LOG_DIRECTORY.");
+    }
+    value.resize(length);
+    std::filesystem::path directory(std::move(value));
+    if (!directory.is_absolute()) {
+        throw std::runtime_error("LAUNCHER_TEST_LOG_DIRECTORY must be an absolute path.");
+    }
+    return directory;
+}
+
 std::wstring installation_status(launcher::InstallationScope scope)
 {
     using launcher::InstallationScope;
@@ -8311,9 +8329,21 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
             default_drawer.emplace(executable.parent_path());
             if (!staged_restart && !default_drawer->start(arguments.no_arguments)) { return background.result(0); }
         }
+        const bool test_mode = arguments.smoke_test || arguments.test_ui;
+        const auto test_log_override = test_mode ? test_log_directory_override() : std::nullopt;
+        std::filesystem::path test_directory;
+        if (test_log_override) {
+            test_directory = *test_log_override;
+        } else if (test_mode) {
+            test_directory = jmd::temp_directory() / L"Launcher-test-logs" /
+                (std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()));
+        }
+        // Smoke-test lookups use a disposable profile fallback. Test UI can
+        // still open a real profile for interactive debugging.
+        const auto user_directory = arguments.smoke_test ? test_directory : user_data_directory();
         // Buffer startup messages until the configuration selects their destination.
         // A staged replacement keeps buffering until the old process has exited.
-        Log& log = startup_log.emplace(user_data_directory() / L"launcher.log");
+        Log& log = startup_log.emplace((test_mode ? test_directory : user_directory) / L"launcher.log");
 #if LAUNCHER_VERSION_TEST_HOOKS
         if (scenario) { log.configure(launcher::LoggingOptions{scenario->output_directory() / L"launcher.log"}, scenario->output_directory()); }
 #endif
@@ -8325,7 +8355,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
             log.result("COM initialization failed", com.result());
             throw std::runtime_error("Windows COM initialization failed.");
         }
-        const auto user_directory = user_data_directory();
         loading_settings = true;
         const launcher::FileLookup initial_files(executable, user_directory, {}, !arguments.config.empty());
         auto configuration_source = arguments.color_demo ? std::optional{launcher::resolve_color_demo_source(
@@ -8347,6 +8376,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
             utf8(build.commit), "; source=", utf8(build.source_state), "; instrumentation=", utf8(build.instrumentation), ".");
         auto files = launcher::load_configuration_files(std::move(*configuration_source), lookup);
         loading_dock_settings = true;
+        if (test_log_override) { files.configuration.logging.file = test_directory / L"launcher.log"; }
 #if LAUNCHER_VERSION_TEST_HOOKS
         if (scenario) { files.configuration.logging.file = scenario->output_directory() / L"launcher.log"; }
 #endif

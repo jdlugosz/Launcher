@@ -1,8 +1,5 @@
 schema_version = 1
 
-[logging]
-file = "shift-target-smoke.log"
-
 [dock]
 edge = "top"
 auto_hide = true

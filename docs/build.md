@@ -179,32 +179,38 @@ file = 'logs/launcher.log'
 ```
 
 An explicit log path may be absolute or relative to the selected configuration.
-Logs rotate at 256 KiB and the latest backup has a `.1` suffix. See
+Logs rotate at 256 KiB per segment. The latest backup has a `.1` suffix,
+and older timestamped segments are retained for at least 48 hours. See
 [Configuration and file locations](file-locations.md) for profile paths and
 [External errors and useful diagnostics](manual/version-discovery/chapters/08-errors.md)
 for journal retention and notification behavior.
 
 ### Automated checks
 
-- `Launcher.exe --smoke-test --config <path>` draws through the native graphics
-  APIs in a hidden window and reports success or failure. CTest supplies
-  explicit configuration fixtures to bypass the personal profile.
+- Launcher calls its native integration checks **smoke tests**.
+  `Launcher.exe --smoke-test --config <path>` initializes and draws a dock,
+  then checks native geometry, icons, tooltips, input handling, tab selection,
+  and drawing recovery. CTest runs it against dedicated or generated TOML
+  fixtures and the repository's starter, examples, and color demo. These
+  checks run under CTest. The build itself compiles and links the executable.
 - `Launcher.TabStackingSmoke` checks page selection, exposed tab areas, and click
   ownership across multiple rows. Drawing recovery checks cover backbuffer
   recovery and simulate returning to the desktop from elevation.
 - `Launcher.DisplayEdges` tests two orientations on each connected monitor.
   It uses isolated configurations and checks only their own logs. Its report
   identifies whether secondary-monitor and different-DPI coverage were available.
-  Core native checks that share the default log use the
-  `LauncherNativeSmoke` CTest resource lock.
+  The `LauncherNativeSmoke` CTest resource lock serializes desktop checks.
 - CTest cleans up generated `*.runtime.toml` files in test locations. After a
   separate interactive test with a repository sample, run
   `cmake --build --preset release --target LauncherCleanTestRuntime`.
-- When a native smoke test exits with no output, check the Launcher log for
-  its first failed check. To get a separate diagnostic log, copy the fixture
-  TOML into a temporary directory, set `[logging].file` there, and rerun the
-  same `--smoke-test` command with that copy. Rerun the complete suite after
-  investigating the failure before packaging.
+- Direct CTest smoke cases write to
+  `<build>/test-logs/<configuration>/<test>/launcher.log`. Scripted cases
+  that supply their own diagnostic filename keep their logs beside their
+  generated fixtures. Smoke tests also use a separate settings fallback
+  directory. For a standalone `--smoke-test` run, set
+  `LAUNCHER_TEST_LOG_DIRECTORY` to an absolute output directory to choose
+  the log explicitly. Without a configured log, a standalone run uses a
+  per-process directory under `%TEMP%\Launcher-test-logs`.
 
 ### Interactive probes
 

@@ -489,6 +489,16 @@ add_custom_target(LauncherCleanTestRuntime
 
 include(CTest)
 if(BUILD_TESTING)
+    function(add_launcher_smoke_test name timeout)
+        add_test(NAME "${name}" COMMAND Launcher --smoke-test ${ARGN})
+        set_tests_properties("${name}" PROPERTIES
+            WORKING_DIRECTORY "$<TARGET_FILE_DIR:Launcher>"
+            TIMEOUT "${timeout}"
+            RESOURCE_LOCK LauncherNativeSmoke
+            ENVIRONMENT_MODIFICATION
+                "LAUNCHER_TEST_LOG_DIRECTORY=set:${CMAKE_CURRENT_BINARY_DIR}/test-logs/$<CONFIG>/${name}")
+    endfunction()
+
     find_package(Catch2 3 CONFIG REQUIRED)
     add_executable(LauncherTests
         tests/layout_tests.cpp tests/dock_tests.cpp tests/config_storage_tests.cpp tests/file_lookup_tests.cpp tests/config_text_tests.cpp
@@ -565,22 +575,12 @@ if(BUILD_TESTING)
     add_test(NAME Launcher.PeResourcesConfig COMMAND LauncherResourceProbe
         "${CMAKE_CURRENT_BINARY_DIR}/resource-icons-$<CONFIG>.toml"
         "${CMAKE_CURRENT_BINARY_DIR}/resource-payloads/$<CONFIG>")
-    add_test(NAME Launcher.PeResourcesSmoke COMMAND Launcher --smoke-test
+    add_launcher_smoke_test(Launcher.PeResourcesSmoke 15
         --config "${CMAKE_CURRENT_BINARY_DIR}/resource-icons-$<CONFIG>.toml")
-    set_tests_properties(Launcher.PeResourcesSmoke PROPERTIES
-        WORKING_DIRECTORY "$<TARGET_FILE_DIR:Launcher>" TIMEOUT 15 RESOURCE_LOCK LauncherNativeSmoke)
-    add_test(NAME Launcher.IconSourcesSmoke COMMAND Launcher --smoke-test
+    add_launcher_smoke_test(Launcher.IconSourcesSmoke 15
         --config "${CMAKE_CURRENT_SOURCE_DIR}/tests/icon-sources.toml")
-    set_tests_properties(Launcher.IconSourcesSmoke PROPERTIES
-        WORKING_DIRECTORY "$<TARGET_FILE_DIR:Launcher>"
-        TIMEOUT 15
-        RESOURCE_LOCK LauncherNativeSmoke)
-    add_test(NAME Launcher.SvgIconsSmoke COMMAND Launcher --smoke-test
+    add_launcher_smoke_test(Launcher.SvgIconsSmoke 15
         --config "${CMAKE_CURRENT_SOURCE_DIR}/tests/svg-icons.toml")
-    set_tests_properties(Launcher.SvgIconsSmoke PROPERTIES
-        WORKING_DIRECTORY "$<TARGET_FILE_DIR:Launcher>"
-        TIMEOUT 15
-        RESOURCE_LOCK LauncherNativeSmoke)
     foreach(probe IN ITEMS LauncherLaunchGuiProbe LauncherLaunchConsoleProbe)
         if(probe STREQUAL "LauncherLaunchGuiProbe")
             add_executable(${probe} WIN32 tests/launch_probe.cpp)
@@ -632,86 +632,45 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY "$<TARGET_FILE_DIR:Launcher>"
         TIMEOUT 45
         RESOURCE_LOCK LauncherNativeSmoke)
-    add_test(NAME Launcher.DrawingSmoke COMMAND Launcher --smoke-test
+    add_launcher_smoke_test(Launcher.DrawingSmoke 10
         --config "${CMAKE_CURRENT_SOURCE_DIR}/Launcher.toml")
-    set_tests_properties(Launcher.DrawingSmoke PROPERTIES
-        WORKING_DIRECTORY "$<TARGET_FILE_DIR:Launcher>"
-        TIMEOUT 10)
-    add_test(NAME Launcher.ColorDemoSmoke COMMAND Launcher --smoke-test --color-demo)
-    set_tests_properties(Launcher.ColorDemoSmoke PROPERTIES
-        WORKING_DIRECTORY "$<TARGET_FILE_DIR:Launcher>"
-        TIMEOUT 10
-        RESOURCE_LOCK LauncherNativeSmoke)
-    add_test(NAME Launcher.HoverSmoke COMMAND Launcher --smoke-test
+    add_launcher_smoke_test(Launcher.ColorDemoSmoke 10 --color-demo)
+    add_launcher_smoke_test(Launcher.HoverSmoke 10
         --config "${CMAKE_CURRENT_SOURCE_DIR}/tests/hover/Launcher.toml")
-    set_tests_properties(Launcher.HoverSmoke PROPERTIES
-        WORKING_DIRECTORY "$<TARGET_FILE_DIR:Launcher>"
-        TIMEOUT 10
-        RESOURCE_LOCK LauncherNativeSmoke)
-    add_test(NAME Launcher.TabSelectionSmoke COMMAND Launcher --smoke-test
+    add_launcher_smoke_test(Launcher.TabSelectionSmoke 10
         --config "${CMAKE_CURRENT_SOURCE_DIR}/tests/tab-selection.toml")
-    set_tests_properties(Launcher.TabSelectionSmoke PROPERTIES
-        WORKING_DIRECTORY "$<TARGET_FILE_DIR:Launcher>"
-        TIMEOUT 10)
-    add_test(NAME Launcher.ShiftTargetSmoke COMMAND Launcher --smoke-test
+    add_launcher_smoke_test(Launcher.ShiftTargetSmoke 15
         --config "${CMAKE_CURRENT_SOURCE_DIR}/tests/shift-target.toml")
-    set_tests_properties(Launcher.ShiftTargetSmoke PROPERTIES
-        WORKING_DIRECTORY "$<TARGET_FILE_DIR:Launcher>"
-        TIMEOUT 15)
-    add_test(NAME Launcher.OptionalLabelsSmoke COMMAND Launcher --smoke-test
+    add_launcher_smoke_test(Launcher.OptionalLabelsSmoke 30
         --config "${CMAKE_CURRENT_SOURCE_DIR}/tests/optional-labels.toml")
     set_tests_properties(Launcher.OptionalLabelsSmoke PROPERTIES
-        WORKING_DIRECTORY "$<TARGET_FILE_DIR:Launcher>"
-        TIMEOUT 30
         ENVIRONMENT "LAUNCHER_LABEL_SMOKE_DIR=$<TARGET_FILE_DIR:LauncherLaunchGuiProbe>;LAUNCHER_LABEL_SMOKE_EXE=$<TARGET_FILE:LauncherLaunchGuiProbe>")
-    add_test(NAME Launcher.VerticalGridSmoke COMMAND Launcher --smoke-test
+    add_launcher_smoke_test(Launcher.VerticalGridSmoke 10
         --config "${CMAKE_CURRENT_SOURCE_DIR}/tests/vertical-grid-order.toml")
-    set_tests_properties(Launcher.VerticalGridSmoke PROPERTIES
-        WORKING_DIRECTORY "$<TARGET_FILE_DIR:Launcher>"
-        TIMEOUT 10)
-    add_test(NAME Launcher.AdobeCCSmoke COMMAND Launcher --smoke-test
+    add_launcher_smoke_test(Launcher.AdobeCCSmoke 30
         --config "${CMAKE_CURRENT_SOURCE_DIR}/examples/Adobe-CC.toml")
-    set_tests_properties(Launcher.AdobeCCSmoke PROPERTIES
-        WORKING_DIRECTORY "$<TARGET_FILE_DIR:Launcher>"
-        TIMEOUT 30)
     add_test(NAME Launcher.TargetVersionsSmoke COMMAND "${LAUNCHER_POWERSHELL_EXECUTABLE}" -NoProfile -ExecutionPolicy Bypass
         -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/target-versions-smoke.ps1"
         -Launcher "$<TARGET_FILE:Launcher>" -Probe "$<TARGET_FILE:LauncherLaunchGuiProbe>"
         -OutputDirectory "${CMAKE_CURRENT_BINARY_DIR}/target-versions-smoke")
     set_tests_properties(Launcher.TargetVersionsSmoke PROPERTIES TIMEOUT 30)
-    add_test(NAME Launcher.TabStackingSmoke COMMAND Launcher --smoke-test
+    add_launcher_smoke_test(Launcher.TabStackingSmoke 10
         --config "${CMAKE_CURRENT_SOURCE_DIR}/tests/tab-stacking.toml")
-    set_tests_properties(Launcher.TabStackingSmoke PROPERTIES
-        WORKING_DIRECTORY "$<TARGET_FILE_DIR:Launcher>"
-        TIMEOUT 10)
-    add_test(NAME Launcher.PrismDescendersSmoke COMMAND Launcher --smoke-test
+    add_launcher_smoke_test(Launcher.PrismDescendersSmoke 10
         --config "${CMAKE_CURRENT_SOURCE_DIR}/tests/prism-descenders.toml")
-    set_tests_properties(Launcher.PrismDescendersSmoke PROPERTIES
-        WORKING_DIRECTORY "$<TARGET_FILE_DIR:Launcher>"
-        TIMEOUT 10)
-    add_test(NAME Launcher.ThicknessFittingSmoke COMMAND Launcher --smoke-test
+    add_launcher_smoke_test(Launcher.ThicknessFittingSmoke 10
         --config "${CMAKE_CURRENT_SOURCE_DIR}/tests/thickness-fitting.toml")
-    set_tests_properties(Launcher.ThicknessFittingSmoke PROPERTIES
-        WORKING_DIRECTORY "$<TARGET_FILE_DIR:Launcher>"
-        TIMEOUT 10)
     foreach(edge IN ITEMS left right top bottom)
         if(edge STREQUAL "right")
             set(orientation_fixture "prism-reversed-right.toml")
         else()
             set(orientation_fixture "prism-reversed-left.toml")
         endif()
-        add_test(NAME Launcher.Reversed-${edge} COMMAND Launcher --smoke-test --preview-edge ${edge}
+        add_launcher_smoke_test(Launcher.Reversed-${edge} 10 --preview-edge ${edge}
             --config "${CMAKE_CURRENT_SOURCE_DIR}/tests/${orientation_fixture}")
-        set_tests_properties(Launcher.Reversed-${edge} PROPERTIES
-            WORKING_DIRECTORY "$<TARGET_FILE_DIR:Launcher>"
-            TIMEOUT 10
-            RESOURCE_LOCK LauncherNativeSmoke)
     endforeach()
-    add_test(NAME Launcher.InvalidPreviewEdge COMMAND Launcher --smoke-test --preview-edge diagonal)
-    set_tests_properties(Launcher.InvalidPreviewEdge PROPERTIES
-        WORKING_DIRECTORY "$<TARGET_FILE_DIR:Launcher>"
-        WILL_FAIL TRUE
-        TIMEOUT 10)
+    add_launcher_smoke_test(Launcher.InvalidPreviewEdge 10 --preview-edge diagonal)
+    set_tests_properties(Launcher.InvalidPreviewEdge PROPERTIES WILL_FAIL TRUE)
     find_program(LAUNCHER_TEST_POWERSHELL NAMES powershell.exe REQUIRED)
     if(LAUNCHER_VERSION_TEST_HOOKS)
         add_test(NAME Launcher.VersionScenario.Native COMMAND "${LAUNCHER_TEST_POWERSHELL}"
@@ -774,12 +733,6 @@ if(BUILD_TESTING)
     set_tests_properties(Launcher.DisplayEdges PROPERTIES
         WORKING_DIRECTORY "$<TARGET_FILE_DIR:Launcher>"
         TIMEOUT 60)
-    # Most native smoke tests share the rotating app log. Keep their evidence separate
-    # even when CTest runs the rest of the suite in parallel.
-    set_tests_properties(Launcher.DrawingSmoke Launcher.TabSelectionSmoke Launcher.VerticalGridSmoke
-        Launcher.TabStackingSmoke Launcher.PrismDescendersSmoke Launcher.ThicknessFittingSmoke Launcher.InvalidPreviewEdge Launcher.AdobeCCSmoke Launcher.OptionalLabelsSmoke PROPERTIES
-        RESOURCE_LOCK LauncherNativeSmoke)
-
     add_test(NAME Launcher.TestRuntimeCleanup COMMAND "${CMAKE_COMMAND}"
         "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/clean-test-runtime-tests/$<CONFIG>"
         "-DCLEANUP_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tools/clean-test-runtime.cmake"

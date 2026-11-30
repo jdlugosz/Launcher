@@ -509,7 +509,8 @@ function Initialize-LauncherInstalledIcons {
 
 function Get-LauncherInstalledStarterReplacements {
     $quote = [string][char]0x27
-    $demo = '"$USERDATA\Demos\demo_many_colors.toml"'
+    $demoFile = '$USERDATA\Demos\demo_many_colors.toml'
+    $demo = '"' + $demoFile + '"'
     $gear = '{ file = ' + $quote + '%SystemRoot%\System32\imageres.dll' + $quote + ', index = 62 }'
     $html = '{ file = ' + $quote + '%SystemRoot%\System32\imageres.dll' + $quote + ', index = 14 }'
     $replacements = [ordered]@{}
@@ -530,12 +531,17 @@ function Get-LauncherInstalledStarterReplacements {
     $replacements[$prefix + $quote + '$SELF' + $quote + ', arguments = ' + $quote + '"$USERDATA\Demos\ManyColors\Launcher.toml"' + $quote + ' },'] = $launch
     $portableLaunch = '{ label = "Try the many-colors demo", icon = ' + $quote + '$EXE\resources\many-colors.svg' + $quote + ', target = ' + $quote + '$SELF' + $quote + ', arguments = ' + $quote + '"$EXE\examples\demo_many_colors.toml"' + $quote + ' },'
     $replacements[$portableLaunch] = $launch
-    $prefix = '{ label = "Read the color demo configuration", icon = { stock = "document" }, target = "notepad.exe", arguments = '
-    $read = '{ label = "Read the color demo configuration", icon = ' + $gear + ', target = "notepad.exe", arguments = ' + $quote + $demo + $quote + ' },'
+    $readLabel = 'label = "Read the color demo configuration", icon = '
+    $prefix = '{ ' + $readLabel + '{ stock = "document" }, target = "notepad.exe", arguments = '
+    $read = '{ ' + $readLabel + $gear + ', target = "notepad.exe", arguments = ' + $quote + $demo + $quote + ' },'
     foreach ($arguments in @('"$EXE\examples\demo_many_colors.toml"', '"$USERDATA\Demos\ManyColors\Launcher.toml"')) {
         $replacements[$prefix + $quote + $arguments + $quote + ' },'] = $read
     }
-    $replacements['{ label = "Read the color demo configuration", icon = ' + $gear + ', target = "notepad.exe", arguments = ' + $quote + '"$EXE\examples\demo_many_colors.toml"' + $quote + ' },'] = $read
+    $currentRead = '{ ' + $readLabel + $gear + ', target = "notepad.exe", arguments = ' + $quote
+    $replacements[$currentRead + '"$EXE\examples\demo_many_colors.toml"' + $quote + ' },'] = $read
+    # Older stock items keep their compatible form when Setup updates a shared profile.
+    $readEditor = '{ kind = "edit", ' + $readLabel + $gear + ', target = ' + $quote
+    $replacements[$readEditor + '$EXE\examples\demo_many_colors.toml' + $quote + ' },'] = $readEditor + $demoFile + $quote + ' },'
     $oldBasic = '{ label = "Basic color definitions", icon = { stock = "document" }, target = "notepad.exe", arguments = ' + $quote + '"$EXE\examples\basic_colors.toml"' + $quote + ' },'
     $replacements[$oldBasic] = $oldBasic.Replace('{ stock = "document" }', $gear)
     return $replacements

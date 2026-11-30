@@ -1771,12 +1771,17 @@ TEST_CASE("Starter tools, HTML guides and quoted examples follow the shipped pro
         std::size_t guide_count = 0;
         std::size_t html_count = 0;
         std::size_t demo_count = 0;
+        std::size_t edit_count = 0;
         for (const auto& tab : loaded.configuration.tabs) {
             for (const auto& item : tab.items) {
                 REQUIRE(item.launch.has_value());
                 const auto& action = *item.launch;
                 CAPTURE(item.label, action.target);
-                if (!action.arguments.empty()) {
+                if (action.handler == "configuration_editor") {
+                    CHECK(action.arguments.empty());
+                    CHECK(action.target == text(program / "examples/demo_many_colors.toml"));
+                    ++edit_count;
+                } else if (!action.arguments.empty()) {
                     REQUIRE(std::ranges::find(guide_arguments, action.arguments) != guide_arguments.end());
                     if (action.target == text(program / "Launcher.exe")) {
                         REQUIRE(action.arguments == '"' + text(program / "examples/demo_many_colors.toml") + '"');
@@ -1794,8 +1799,9 @@ TEST_CASE("Starter tools, HTML guides and quoted examples follow the shipped pro
                 }
             }
         }
-        REQUIRE(guide_count == 2);
+        REQUIRE(guide_count == 1);
         REQUIRE(demo_count == 1);
+        REQUIRE(edit_count == 1);
         REQUIRE(html_count == 4);
         REQUIRE(read(config) == source);
     }

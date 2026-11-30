@@ -939,6 +939,24 @@ TEST_CASE("Configuration edit launches the selected action with exact file and p
         CHECK(report.arguments == std::vector<std::wstring>{probe.native(), receipt.native(), L"--goto",
             config.native() + L":42:6", L"{line}"});
     }
+    SECTION("edit item names the file and uses the preferred plain action") {
+        const auto profile = launcher::parse_configuration("[[tabs]]\nname='Editor'\nitems=[{ kind='edit', target='" +
+            utf8(config.filename().native()) + "', shift_target='Notes' }]\n");
+        const auto& item = profile.tabs.front().items.front();
+        REQUIRE(item.launch);
+        REQUIRE(item.shift_launch);
+        CHECK(item.icon_source == launcher::IconSource{launcher::StockIcon::document});
+        const auto prepared = launcher::prepare_launch_action(*item.launch, fixture.directory());
+        REQUIRE(prepared.action);
+        CHECK(prepared.action->target == config.native());
+        CHECK_FALSE(launcher::can_run_as_administrator(*prepared.action));
+        REQUIRE(launcher::launch_prepared_action(*prepared.action, 0, {}, &editor).success);
+        const auto report = read_receipt(receipt);
+        CHECK(report.arguments == std::vector<std::wstring>{probe.native(), receipt.native(), L"plain edit", config.native()});
+        const auto alternate = launcher::prepare_launch_action(*item.shift_launch, fixture.directory());
+        REQUIRE(alternate.action);
+        CHECK(alternate.action->target == fixture.path(L"Notes").native());
+    }
 }
 
 TEST_CASE("Shift target configuration launches its own executable with shared options", "[launch][native][shift-target]") {

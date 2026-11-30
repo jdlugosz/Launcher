@@ -55,6 +55,19 @@ An executable supplied as a filesystem path starts in its own directory when
 configuration directory. Shortcuts keep their stored **Start in** setting
 unless a working directory is supplied.
 
+## Edit a file
+
+Use `kind = "edit"` to open a file in the [configuration editor](configuration.md#choose-a-preferred-editor).
+Set `target` to the file path. Relative paths start beside the active profile.
+An optional `shift_target` edits a second file on Shift-click.
+
+```toml
+{ kind = "edit", label = "Read the color demo configuration", target = '$EXE\examples\demo_many_colors.toml' },
+```
+
+The editor uses its plain `edit` command. Set any editor-specific arguments in
+that command. **Reveal in Explorer** and **Windows commands** use the file itself.
+
 ## Alternate actions and Shell commands
 
 For a normal or alternate click, press and release on the same icon. Launcher

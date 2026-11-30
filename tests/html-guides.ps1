@@ -21,6 +21,11 @@ function Reject([scriptblock]$Action, [string]$Reason) {
 $sources = @('README.md', 'tools/drop-target/README.md', 'docs/installer.md',
     'docs/svg-extractor.md', 'docs/advanced-icon-catalog.md', 'docs/file-locations.md',
     'docs/configuration.md', 'docs/launch-targets.md', 'docs/appearance.md')
+$toolIcons = @('tools/drop-target/drop-icon.svg', 'tools/advanced-icon-catalog/svg-extractor-icon.svg')
+$inlineIconTags = @(foreach ($icon in $toolIcons) {
+    $data = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $source $icon)))
+    '<img src="data:image/svg+xml;base64,' + $data + '" alt="" width="52" height="52" />'
+})
 $expected = @('Launcher.html', 'LauncherDrop.html', 'Installer.html', 'SvgExtractor.html',
     'advanced-icon-catalog.html', 'FileLocations.html', 'Configuration.html', 'LaunchTargets.html', 'Appearance.html')
 $before = @{}
@@ -46,8 +51,18 @@ function Verify-Documents([string]$Directory) {
         $html = [IO.File]::ReadAllText($path)
         Check ($html.StartsWith('<!doctype html>') -and $html.Contains('<html lang="en">') -and $html.Contains('<meta charset="utf-8">')) "The guide is not a standalone UTF-8 document: $name"
         Check ($html.Contains('<style>') -and $html.Contains('@media print') -and $html.Contains('@media(max-width:540px)')) "Responsive or print styles are missing: $name"
-        Check ($html.Contains('aria-label="On this page"')) "The guide has no heading contents navigation: $name"
-        Check ($html -notmatch '(?i)<(?:script|link|img|iframe|object|embed)\b|@import|url\s*\(') "The guide requires executable or fetched rendering resources: $name"
+        $hasSections = $html -match '<h[2-6]\b[^>]*\bid="'
+        Check ($html.Contains('aria-label="On this page"') -eq $hasSections) "Contents navigation does not match the guide sections: $name"
+        Check ($html.Contains('class="document-layout single-column"') -ne $hasSections) "The guide uses the wrong column layout: $name"
+        $inspectionHtml = $html
+        if ($name -ceq 'Launcher.html') {
+            Check ($html.Contains('<div class="tool-links">')) 'The quick start lost its tool links layout.'
+            foreach ($icon in $inlineIconTags) {
+                Check ($html.Contains($icon)) 'A quick-start tool icon was not embedded from its SVG source.'
+                $inspectionHtml = $inspectionHtml.Replace($icon, '')
+            }
+        }
+        Check ($inspectionHtml -notmatch '(?i)<(?:script|link|img|iframe|object|embed)\b|@import|url\s*\(') "The guide requires executable or fetched rendering resources: $name"
         foreach ($match in [regex]::Matches($html, 'href="([^"]+)"')) {
             $href = [Net.WebUtility]::HtmlDecode($match.Groups[1].Value)
             if ($href -match '^(?i:https?://|mailto:)') { continue }
@@ -80,10 +95,15 @@ Check ($main.Contains('(source checkout:') -and $main -notmatch 'href="(?:Agile-
 $drop = [IO.File]::ReadAllText((Join-Path $actualDocs 'LauncherDrop.html'))
 Check ($drop.Contains('href="FileLocations.html"')) 'A guide nested in the source tree did not map back to the included locations guide.'
 
-# Copy only the Markdown inputs; synthetic additions exercise the engine
+# Copy the guide inputs; synthetic additions exercise the engine
 # without changing source documents or requiring a checkout beside the output.
 $fixture = Join-Path $run ('source ' + [char]0x5DE5 + [char]0x5177)
 foreach ($relative in $sources) { WriteText (Join-Path $fixture $relative) ([IO.File]::ReadAllText((Join-Path $source $relative))) }
+foreach ($relative in $toolIcons) {
+    $target = Join-Path $fixture $relative
+    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
+    [IO.File]::Copy((Join-Path $source $relative), $target, $false)
+}
 $fixtureMain = Join-Path $fixture 'README.md'
 $unicodeHeading = [string][char]0x5DE5 + [char]0x5177 + ' and paths'
 $addition = @'

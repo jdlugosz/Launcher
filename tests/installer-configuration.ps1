@@ -62,7 +62,7 @@ items = [
 name = "Examples"
 items = [
     { label = "Try the many-colors demo", icon = { stock = "image" }, target = '$SELF', arguments = '"$USERDATA\Demos\demo_many_colors.toml"' },
-    { label = "Read the color demo configuration", icon = { stock = "document" }, target = "notepad.exe", arguments = '"$USERDATA\Demos\demo_many_colors.toml"' },
+    { kind = "edit", label = "Read the color demo configuration", icon = { file = '%SystemRoot%\System32\imageres.dll', index = 62 }, target = '$EXE\examples\demo_many_colors.toml' },
 ]
 '@
 $installedSource = ConvertTo-LauncherInstalledStarterText -Text $installedSource
@@ -189,7 +189,9 @@ foreach ($scenario in @('clean', 'portable', 'existing', 'upgrade', 'repeat', 's
         $installed = [IO.File]::ReadAllText($configuration)
         Check ($installed.Contains('$EXE\docs\Launcher.html') -and $installed.Contains('$EXE\docs\Installer.html') -and
             $installed.Contains("target = '" + '$SELF' + "'") -and
-            $installed.Contains('"$USERDATA\Demos\demo_many_colors.toml"')) 'Fresh installed configuration lacks HTML and AppData demo links.'
+            $installed.Contains('"$USERDATA\Demos\demo_many_colors.toml"') -and
+            $installed.Contains('{ kind = "edit", label = "Read the color demo configuration"') -and
+            $installed.Contains("target = '" + '$USERDATA\Demos\demo_many_colors.toml' + "'")) 'Fresh installed configuration lacks HTML and AppData demo links.'
     }
     if ($scenario -in @('upgrade', 'repeat')) {
         Check ($script:finishLabel.Text.Contains('NOT copied during upgrades')) 'Default seeding hid the upgrade portable-file warning.'

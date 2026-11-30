@@ -32,6 +32,7 @@ $bundled.Add('LICENSE.txt', '../LICENSE.txt')
 $bundled.Add('THIRD-PARTY-NOTICES.txt', '../THIRD-PARTY-NOTICES.txt')
 $documents = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
 $headingsPattern = '(?s)<h(?<level>[1-6])\b[^>]*\bid="(?<id>[^"]+)"[^>]*>(?<text>.*?)</h\k<level>>'
+$toolIconPattern = '<img src="(?<path>tools/drop-target/drop-icon\.svg|tools/advanced-icon-catalog/svg-extractor-icon\.svg)" alt="" width="52" height="52" />'
 function Encode([string]$Value) { [Net.WebUtility]::HtmlEncode($Value) }
 
 # Render everything before publishing any file. The source remains Markdown;
@@ -39,9 +40,18 @@ function Encode([string]$Value) { [Net.WebUtility]::HtmlEncode($Value) }
 foreach ($relative in $guides.Keys) {
     $path = Join-Path $source $relative
     $body = (ConvertFrom-Markdown -LiteralPath $path).Html
-    $unsupported = [regex]::Match($body, '(?is)<(?:img|picture|video|audio|source|iframe|object|embed|script|link|base|style)\b[^>]*>|<meta\b[^>]*http-equiv\s*=|<[^>]*\son[a-z]+\s*=')
+    $validationBody = if ($relative -ceq 'README.md') { [regex]::Replace($body, $toolIconPattern, '') } else { $body }
+    $unsupported = [regex]::Match($validationBody, '(?is)<(?:img|picture|video|audio|source|iframe|object|embed|script|link|base|style)\b[^>]*>|<meta\b[^>]*http-equiv\s*=|<[^>]*\son[a-z]+\s*=')
     if ($unsupported.Success) {
         throw "Unsupported embedded asset or executable HTML in $relative`: $($unsupported.Value). Include only self-contained Markdown text in the packaged guides."
+    }
+    if ($relative -ceq 'README.md') {
+        $body = [regex]::Replace($body, $toolIconPattern, {
+            param($match)
+            $icon = $match.Groups['path'].Value
+            $bytes = [IO.File]::ReadAllBytes((Join-Path $source $icon))
+            $match.Value.Replace($icon, ('data:image/svg+xml;base64,' + [Convert]::ToBase64String($bytes)))
+        })
     }
     $ids = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $headings = @([regex]::Matches($body, $headingsPattern) | ForEach-Object {
@@ -83,11 +93,11 @@ foreach ($relative in $guides.Keys) {
     })
     $body = $body.Replace('<table>', '<div class="table-scroll"><table>').Replace('</table>', '</table></div>')
     $tocHeadings = @($document.Headings | Where-Object Level -GE 2)
-    if (!$tocHeadings.Count) { $tocHeadings = @($document.Headings | Select-Object -First 1) }
     $contents = @($tocHeadings | ForEach-Object {
         '<li class="depth-' + $_.Level + '"><a href="#' + (Encode $_.Id) + '">' + (Encode $_.Text) + '</a></li>'
     }) -join "`n"
-    $toc = if ($contents) { '<nav class="contents" aria-label="On this page"><h2>On this page</h2><ol>' + $contents + '</ol></nav>' } else { '<div></div>' }
+    $toc = if ($contents) { '<nav class="contents" aria-label="On this page"><h2>On this page</h2><ol>' + $contents + '</ol></nav>' }
+    $layout = if ($toc) { 'document-layout' } else { 'document-layout single-column' }
     $title = Encode $document.Headings[0].Text
     $css = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'html-guides.css'))
     if ($css -match '(?i)@import|url\s*\(') { throw 'Packaged guide styles must not load external resources.' }
@@ -98,7 +108,7 @@ foreach ($relative in $guides.Keys) {
 $css
 </style></head>
 <body><a class="skip-link" href="#guide-content">Skip to guide</a><header class="document-header"><a href="Launcher.html">Launcher</a><span>Included documentation · available offline</span></header>
-<div class="document-layout">$toc<main id="guide-content">$body</main></div>
+<div class="$layout">$toc<main id="guide-content">$body</main></div>
 <footer class="document-footer">Included guide. References marked “source checkout” describe material outside this download.</footer>
 </body></html>
 "@

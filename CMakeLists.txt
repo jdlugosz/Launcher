@@ -205,7 +205,7 @@ endforeach()
 add_custom_target(LauncherColorResources DEPENDS ${LAUNCHER_COMPACT_COLOR_FILES})
 set(LAUNCHER_DEMO_ICON "${LAUNCHER_GENERATED_RESOURCES}/many-colors.svg")
 set(LAUNCHER_ICONS_DESKTOP_INI "${CMAKE_CURRENT_SOURCE_DIR}/examples/Icons/desktop.ini")
-set(LAUNCHER_ICONS_FOLDER_ICON "${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher.ico")
+set(LAUNCHER_ICONS_FOLDER_ICON "${CMAKE_CURRENT_SOURCE_DIR}/resources/artwork-folder.ico")
 add_custom_command(OUTPUT "${LAUNCHER_DEMO_ICON}"
     COMMAND "${LAUNCHER_POWERSHELL_EXECUTABLE}" -NoProfile -ExecutionPolicy Bypass
         -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/build-demo-icon.ps1"
@@ -260,7 +260,7 @@ foreach(configuration IN LISTS LAUNCHER_RESOURCE_CONFIGURATIONS)
     set(resource "${LAUNCHER_GENERATED_RESOURCES}/${configuration}/launcher.generated.rc")
     file(WRITE "${resource}" "#include \"launcher_build.h\"\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher.rc\"\n")
     set_source_files_properties("${resource}" PROPERTIES OBJECT_DEPENDS
-        "${LAUNCHER_GENERATED_RESOURCES}/${configuration}/launcher_build.h;${LAUNCHER_GENERATED_RESOURCES}/launcher.generated.manifest;${LAUNCHER_GENERATED_RESOURCES}/launcher_version.h;${LAUNCHER_GENERATED_RESOURCES}/UpdaterBootstrap.ps1;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher.rc;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher.ico;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher-recovery.ico;${CMAKE_CURRENT_SOURCE_DIR}/resources/no-action-ding.wav;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher_resource.h;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending_overlay.rc;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending_overlay_resource.h;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending-blinds-4.svg;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending-blinds-5.svg;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending-blinds-6.svg")
+        "${LAUNCHER_GENERATED_RESOURCES}/${configuration}/launcher_build.h;${LAUNCHER_GENERATED_RESOURCES}/launcher.generated.manifest;${LAUNCHER_GENERATED_RESOURCES}/launcher_version.h;${LAUNCHER_GENERATED_RESOURCES}/UpdaterBootstrap.ps1;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher.rc;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher.ico;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher-recovery.ico;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher-guide.svg;${CMAKE_CURRENT_SOURCE_DIR}/resources/no-action-ding.wav;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher_resource.h;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending_overlay.rc;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending_overlay_resource.h;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending-blinds-4.svg;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending-blinds-5.svg;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending-blinds-6.svg")
 endforeach()
 set(LAUNCHER_RC "${LAUNCHER_GENERATED_RESOURCES}/$<CONFIG>/launcher.generated.rc")
 # CMake can inspect target sources without a configuration while resolving
@@ -874,6 +874,8 @@ if(NOT LAUNCHER_VERSION_TEST_HOOKS AND LAUNCHER_BUILD_INSTRUMENTATION STREQUAL "
             -OutputDirectory "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/docs"
         DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/build-html-guides.ps1"
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/html-guides.css"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/drop-target/drop-icon.svg"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/advanced-icon-catalog/svg-extractor-icon.svg"
             "${CMAKE_CURRENT_SOURCE_DIR}/README.md"
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/drop-target/README.md"
             "${CMAKE_CURRENT_SOURCE_DIR}/docs/installer.md"

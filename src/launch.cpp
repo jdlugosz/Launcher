@@ -287,6 +287,18 @@ PreparedLaunch prepare_launch_action(const LaunchAction& action,
     const fs::path& configuration_directory) {
     try {
         const auto handler = utf16(action.handler);
+        if (handler == L"configuration_editor") {
+            const auto target = utf16(action.target);
+            if (target.empty() || shell_namespace(target) || uri(target) || has_target_wildcards(target)) {
+                return {std::nullopt, failure(ERROR_INVALID_PARAMETER, L"An editor target must name one file.")};
+            }
+            const auto base = configuration_base(configuration_directory);
+            NativeLaunchAction resolved;
+            resolved.target = absolute_path(fs::path(target), base).native();
+            resolved.working_directory = base.native();
+            resolved.use_configuration_editor = true;
+            return {std::move(resolved), {true, 0, {}}};
+        }
         std::optional<AdobeCCInstallation> adobe;
         if (handler == L"adobeCC") {
             adobe = adobe_cc_latest(scan_adobe_cc_for_action(action, configuration_directory), utf16(action.target), action.include_beta);
@@ -530,7 +542,7 @@ std::wstring launch_display_label(const NativeLaunchAction& action) {
 
 bool can_run_as_administrator(const NativeLaunchAction& action) noexcept {
     try {
-        if (action.shell_namespace || action.target.empty() || uri(action.target)) {
+        if (action.use_configuration_editor || action.shell_namespace || action.target.empty() || uri(action.target)) {
             return false;
         }
         const auto& value = action.target;
@@ -641,7 +653,12 @@ LaunchResult show_target_properties(const NativeLaunchAction& action, std::uintp
 }
 
 LaunchResult launch_prepared_action(const NativeLaunchAction& resolved,
-    std::uintptr_t owner_window, std::string_view verb) {
+    std::uintptr_t owner_window, std::string_view verb, const ConfigurationEditor* editor) {
+    if (resolved.use_configuration_editor) {
+        if (!verb.empty()) { return failure(ERROR_NOT_SUPPORTED, L"Editor actions do not support Shell verbs."); }
+        return edit_configuration_file(editor ? *editor : ConfigurationEditor{}, resolved.working_directory,
+            resolved.target, 0, 0, owner_window);
+    }
     std::wstring native_verb;
     try {
         native_verb = utf16(verb);

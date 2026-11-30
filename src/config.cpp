@@ -735,13 +735,30 @@ Item read_item(const toml::table& table, const string& location, const toml::tab
             invalid(location, "launch settings require 'target' or 'shift_target'");
         }
         read_context_verbs(table, item, location);
+    } else if (kind == "edit") {
+        check_keys(table, {"kind", "label", "icon", "target", "shift_target", "flags"}, location);
+        const auto read_target = [&](string_view key) -> std::optional<LaunchAction> {
+            if (!table.contains(key)) { return std::nullopt; }
+            LaunchAction action;
+            action.handler = "configuration_editor";
+            action.target = read_path_string(table, key, location, paths);
+            if (action.target.empty()) { invalid(location, "'" + string(key) + "' must name a file to edit"); }
+            return action;
+        };
+        item.launch = read_target("target");
+        item.shift_launch = read_target("shift_target");
+        if (!item.launch && !item.shift_launch) { invalid(location, "edit entries require 'target' or 'shift_target'"); }
+        item.label = read_string(table, "label", location);
+        item.label_explicit = table.contains("label");
+        item.icon_explicit = table.contains("icon");
+        item.icon_source = item.icon_explicit ? read_icon_source(table, location, paths) : IconSource{StockIcon::document};
     } else if (kind == "spacer" || kind == "break") {
         item.kind = kind == "spacer" ? ItemKind::spacer : ItemKind::line_break;
         if (table.size() != 1U + static_cast<unsigned>(table.contains("flags"))) {
             invalid(location, "structural entries accept only 'kind' and 'flags'");
         }
     } else {
-        invalid(location, "'kind' must be 'icon', 'adobeCC', 'spacer', or 'break'");
+        invalid(location, "'kind' must be 'icon', 'adobeCC', 'edit', 'spacer', or 'break'");
     }
     return item;
 }

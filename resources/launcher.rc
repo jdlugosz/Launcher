@@ -8,6 +8,7 @@ IDI_LAUNCHER ICON "launcher.ico"
 IDI_UPDATE_RECOVERY ICON "launcher-recovery.ico"
 IDW_NO_ACTION_DING WAVE "no-action-ding.wav"
 IDR_UPDATER_BOOTSTRAP RCDATA "UpdaterBootstrap.ps1"
+LAUNCHER_GUIDE SVG "launcher-guide.svg"
 
 #include "pending_overlay.rc"
 

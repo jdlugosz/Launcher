@@ -60,10 +60,10 @@ color = "salmon"
 items = [
     { label = "Launcher Drop: gather filenames", target = '$EXE\LauncherDrop.exe' },
     { label = "SVG Extractor: find artwork", target = '$EXE\LauncherSvgExtractor.exe' },
-    { label = "Launcher guide", icon = { file = '%SystemRoot%\System32\imageres.dll', index = 14 }, target = '$EXE\docs\Launcher.html' },
+    { label = "Launcher guide", icon = { file = '$SELF', type = 'SVG', name = 'LAUNCHER_GUIDE' }, target = '$EXE\docs\Launcher.html' },
     { label = "Setup and maintenance guide", icon = { file = '%SystemRoot%\System32\imageres.dll', index = 14 }, target = '$EXE\docs\Installer.html' },
-    { label = "Configuration folder", icon = { stock = "folder" }, target = "." },
-    { label = "Program folder", icon = { stock = "folder" }, target = '$EXE' },
+    { label = "Configuration folder", icon = { file = '%SystemRoot%\System32\imageres.dll', id = 112 }, target = "." },
+    { label = "Program folder", icon = { file = '%SystemRoot%\System32\shell32.dll', id = 20 }, target = '$EXE' },
 ]
 
 [[tabs]]
@@ -87,7 +87,7 @@ color = "green"
 items = [
     { label = "Try the many-colors demo", icon = '$EXE\resources\many-colors.svg', target = '$SELF', arguments = '"$EXE\examples\demo_many_colors.toml"' },
     { label = "Example files and color definitions", icon = { stock = "folder" }, target = '$EXE\examples' },
-    { label = "Read the color demo configuration", icon = { file = '%SystemRoot%\System32\imageres.dll', index = 62 }, target = "notepad.exe", arguments = '"$EXE\examples\demo_many_colors.toml"' },
+    { kind = "edit", label = "Read the color demo configuration", icon = { file = '%SystemRoot%\System32\imageres.dll', index = 62 }, target = '$EXE\examples\demo_many_colors.toml' },
     { label = "Launcher Drop guide", icon = { file = '%SystemRoot%\System32\imageres.dll', index = 14 }, target = '$EXE\docs\LauncherDrop.html' },
     { label = "SVG Extractor guide", icon = { file = '%SystemRoot%\System32\imageres.dll', index = 14 }, target = '$EXE\docs\SvgExtractor.html' },
     { label = "Basic color definitions", icon = { file = '%SystemRoot%\System32\imageres.dll', index = 62 }, target = "notepad.exe", arguments = '"$EXE\examples\basic_colors.toml"' },

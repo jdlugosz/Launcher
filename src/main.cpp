@@ -6127,6 +6127,7 @@ private:
         // on the UI thread. Its explicit action is prepared by this worker.
         const auto prepared = snapshot && snapshot->action ? std::optional(*snapshot) : std::nullopt;
         const auto directory = config_directory_;
+        const auto editor = action.handler == "configuration_editor" ? std::optional(configuration_.configuration_editor) : std::nullopt;
 #if LAUNCHER_VERSION_TEST_HOOKS
         const auto scenario = scenario_;
 #endif
@@ -6134,7 +6135,7 @@ private:
         try {
             // Shell activation can wait for another app or extension. Keep it
             // off the drawing thread; the worker owns all data it references.
-            background_.start([completion, prepared, action, directory, verb, reveal
+            background_.start([completion, prepared, action, directory, verb, reveal, editor
 #if LAUNCHER_VERSION_TEST_HOOKS
                 , scenario
 #endif
@@ -6151,7 +6152,7 @@ private:
                     } else if (reveal) {
                         completion->result = launcher::reveal_launch_target(*launch.action, 0);
                     } else {
-                        completion->result = launcher::launch_prepared_action(*launch.action, 0, verb);
+                        completion->result = launcher::launch_prepared_action(*launch.action, 0, verb, editor ? &*editor : nullptr);
                     }
                 } catch (...) {
                     completion->result.error_code = ERROR_GEN_FAILURE;
@@ -6259,23 +6260,24 @@ private:
             recover_drawing();
             if (completion->result.success) {
                 log_.write("Launch accepted: label=", utf8(completion->label), ".");
-                continue;
-            }
-            if (completion->result.error_code == ERROR_CANCELLED) {
+                if (completion->result.message.empty()) { continue; }
+            } else if (completion->result.error_code == ERROR_CANCELLED) {
                 log_.write("Icon action canceled: label=", utf8(completion->label), ".");
                 continue;
-            }
-            log_.result("Launch failed: label=" + utf8(completion->label),
-                HRESULT_FROM_WIN32(completion->result.error_code));
+            } else {
+                log_.result("Launch failed: label=" + utf8(completion->label),
+                    HRESULT_FROM_WIN32(completion->result.error_code));
 #if LAUNCHER_VERSION_TEST_HOOKS
-            if (scenario_) { scenario_->checkpoint("action-failed"); continue; }
+                if (scenario_) { scenario_->checkpoint("action-failed"); continue; }
 #endif
-            const auto message = L"Could not complete the action for \"" + completion->label + L"\".\n\n" +
+            }
+            const auto message = completion->result.success ? completion->result.message :
+                L"Could not complete the action for \"" + completion->label + L"\".\n\n" +
                 (completion->result.message.empty() ? L"Windows could not complete the launch."
                     : completion->result.message);
             launch_dialog_active_ = true;
             set_interaction_hold(true);
-            MessageBoxW(window_, message.c_str(), L"Launcher", MB_OK | MB_ICONERROR);
+            MessageBoxW(window_, message.c_str(), L"Launcher", MB_OK | (completion->result.success ? MB_ICONWARNING : MB_ICONERROR));
             set_interaction_hold(false);
             launch_dialog_active_ = false;
         }

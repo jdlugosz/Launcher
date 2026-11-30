@@ -24,6 +24,7 @@ configuration opens the offline documentation from its **Launcher guide** icon.
 ## Use the dock
 
 - Point at the tabs to reveal the dock. Click a tab to select its page.
+- With the dock open, drag a blank area to move it along its assigned edge.
 - Let the pointer rest on an icon to see its label. Click to open its target.
   An icon with no target is a placeholder.
 - Right-click a tab or an empty part of the dock for **Adjust sizes...**,
@@ -55,9 +56,15 @@ items = [
 ]
 ```
 
-Use [Launcher Drop](tools/drop-target/README.md) to collect filenames and build
-item entries. Use [Launcher SVG Extractor](docs/svg-extractor.md) to find SVG
-artwork for icons.
+<div class="tool-links">
+
+<img src="tools/drop-target/drop-icon.svg" alt="" width="52" height="52" /> **[Launcher Drop](tools/drop-target/README.md)**<br />
+Collect filenames and build item entries.
+
+<img src="tools/advanced-icon-catalog/svg-extractor-icon.svg" alt="" width="52" height="52" /> **[Launcher SVG Extractor](docs/svg-extractor.md)**<br />
+Find SVG artwork for icons.
+
+</div>
 
 ## Documentation
 

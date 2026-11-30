@@ -82,6 +82,19 @@ struct LoggingOptions {
     std::optional<std::filesystem::path> file;
 };
 
+struct ConfigurationEditorAction {
+    std::string target;
+    std::vector<std::string> arguments{"{file}"};
+};
+
+struct ConfigurationEditor {
+    std::optional<ConfigurationEditorAction> edit;
+    std::optional<ConfigurationEditorAction> edit_at;
+};
+
+std::string expand_editor_argument(std::string_view text, std::string_view file,
+    std::uint32_t line = 0, std::uint32_t column = 0);
+
 struct LaunchAction {
     // Configuration substitutions are complete before an action is stored.
     std::string handler = "shell";
@@ -125,6 +138,7 @@ struct Configuration {
     AppearanceOptions appearance;
     AdjustmentFactors adjustments;
     LoggingOptions logging;
+    ConfigurationEditor configuration_editor;
     std::vector<Tab> tabs;
     std::vector<std::string> color_sets; // Applied in order after basic_colors and extra_colors.
 };

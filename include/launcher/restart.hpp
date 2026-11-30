@@ -22,6 +22,12 @@ struct UpdateStartupHandles final {
     std::uintptr_t error = 0;
 };
 
+struct SettingsErrorLocation final {
+    std::filesystem::path file;
+    std::uint32_t line = 0;
+    std::uint32_t column = 0;
+};
+
 // Success means the replacement initialized while hidden and is waiting for
 // this process to exit. Run off the UI thread; cancellation retains the parent.
 // An optional cancellation handle transfers to the caller on success. Signal
@@ -29,12 +35,14 @@ struct UpdateStartupHandles final {
 // Arguments contain the application's synthesized persistent options, without
 // argv[0] or private handoff switches. Their interpretation belongs to the caller.
 LaunchResult restart_launcher(const std::filesystem::path& executable, std::wstring_view arguments,
-    std::stop_token stop = {}, std::uintptr_t* cancellation_handle = nullptr);
+    std::stop_token stop = {}, std::uintptr_t* cancellation_handle = nullptr,
+    SettingsErrorLocation* settings_error = nullptr);
 
 // The child calls this after hidden initialization and before opening the shared
 // log or showing its window. Both child helpers consume the inherited handles.
 LaunchResult complete_restart_handoff(RestartHandles handles);
-void report_restart_failure(RestartHandles handles, std::wstring_view message) noexcept;
+void report_restart_failure(RestartHandles handles, std::wstring_view message,
+    std::wstring_view settings_file = {}, std::uint32_t line = 0, std::uint32_t column = 0) noexcept;
 
 // Post-update startup uses the same event and diagnostic pipe as Restart,
 // without a previous process to wait for. Each helper consumes both handles.

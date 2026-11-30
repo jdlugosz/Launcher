@@ -36,7 +36,9 @@ a separate dock with its own settings.
 
 ## Configure Launcher
 
-Choose **Edit configuration** to open the active TOML file. Save changes, then
+Choose **Edit configuration** to open the active TOML file in Notepad++ when
+registered, or Windows Notepad otherwise. Notepad++ has built-in syntax
+highlighting for `.toml` files. Save changes, then
 choose **Restart / Reload** to reload it. The [starter configuration](Launcher.toml)
 contains examples below its `%STOP` line. Copy an example into the active
 settings above that line before editing it.

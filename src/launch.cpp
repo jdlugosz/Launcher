@@ -10,6 +10,7 @@ import std;
 #include "launcher/adobe_cc.hpp"
 #include "launcher/target_versions.hpp"
 #include "launcher/target_version_scan.hpp"
+#include "win32/window_text_reply.hpp"
 
 #include <algorithm>
 #include <climits>
@@ -197,9 +198,9 @@ std::wstring system_directory(bool windows) {
     return {value, value + written};
 }
 
-std::wstring registered_application(HKEY root, const std::wstring& executable) {
+std::wstring registered_application(HKEY root, const std::wstring& executable, DWORD view = 0) {
     const std::wstring key = L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\" + executable;
-    constexpr DWORD flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
+    const DWORD flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND | view;
     DWORD bytes = 0;
     DWORD type = 0;
     if (RegGetValueW(root, key.c_str(), nullptr, flags, &type, nullptr, &bytes) != ERROR_SUCCESS ||
@@ -689,6 +690,68 @@ LaunchResult launch_action(const LaunchAction& action,
     const auto prepared = prepare_launch_action(action, configuration_directory);
     if (!prepared.result.success) { return prepared.result; }
     return launch_prepared_action(*prepared.action, owner_window, verb);
+}
+
+LaunchResult edit_configuration_file(const ConfigurationEditor& editor,
+    const fs::path& configuration_directory, const fs::path& file,
+    std::uint32_t line, std::uint32_t column, std::uintptr_t owner_window) {
+    if (!file.is_absolute() || !existing_file(file)) {
+        return failure(ERROR_FILE_NOT_FOUND, L"Cannot open the configuration file " + file.wstring() + L".");
+    }
+    const auto start = [&](const std::wstring& executable, std::wstring arguments) {
+        return launch_prepared_action({executable, std::move(arguments), configuration_directory.wstring()}, owner_window);
+    };
+    const auto file_argument = win32::quote_command_argument(file.native());
+    const bool positioned = line && column;
+    const auto& preferred = positioned && editor.edit_at ? editor.edit_at : editor.edit;
+    std::wstring notice;
+    if (preferred) {
+        LaunchAction configured;
+        configured.target = preferred->target;
+        const auto file_utf8 = file.u8string();
+        const std::string file_text(file_utf8.begin(), file_utf8.end());
+        try {
+            std::wstring arguments;
+            for (const auto& pattern : preferred->arguments) {
+                if (!arguments.empty()) { arguments += L' '; }
+                arguments += win32::quote_command_argument(utf16(expand_editor_argument(pattern, file_text, line, column)));
+            }
+            const auto prepared = prepare_launch_action(configured, configuration_directory);
+            auto result = prepared.result;
+            if (prepared.action) {
+                const fs::path executable(prepared.action->target);
+                if (executable.is_absolute() && equal_insensitive(executable.extension().wstring(), L".exe") && existing_file(executable)) {
+                    result = start(executable.native(), std::move(arguments));
+                } else {
+                    result = failure(ERROR_FILE_NOT_FOUND, L"The configured editor does not name an existing executable.");
+                }
+            }
+            if (result.success) { return result; }
+            notice = L"Could not start the configured editor " + utf16(preferred->target) + L".\n" + result.message;
+        } catch (const std::exception& error) {
+            notice = L"Could not prepare the configured editor.\n" + utf16(error.what());
+        }
+    }
+    for (const HKEY root : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
+        for (const DWORD view : {RRF_SUBKEY_WOW6464KEY, RRF_SUBKEY_WOW6432KEY}) {
+            const auto registered = registered_application(root, L"notepad++.exe", view);
+            if (registered.empty() || !equal_insensitive(fs::path(registered).extension().wstring(), L".exe")) { continue; }
+            auto arguments = line ? L"-n" + std::to_wstring(line) + L" " : std::wstring{};
+            if (positioned) { arguments += L"-c" + std::to_wstring(column) + L" "; }
+            auto result = start(registered, arguments + file_argument);
+            if (result.success) {
+                if (!notice.empty()) { result.message = std::move(notice) + L"\nOpened the file in Notepad++."; }
+                return result;
+            }
+        }
+    }
+    const auto system = system_directory(false);
+    auto result = system.empty() ? failure(ERROR_PATH_NOT_FOUND, L"Cannot locate Windows Notepad.") :
+        start((fs::path(system) / L"notepad.exe").native(), file_argument);
+    if (!notice.empty()) {
+        result.message = std::move(notice) + L"\n" + (result.success ? L"Opened the file in Notepad." : result.message);
+    }
+    return result;
 }
 
 } // namespace launcher

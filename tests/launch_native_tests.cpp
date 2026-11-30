@@ -918,6 +918,29 @@ TEST_CASE("Launching a GUI executable delivers literal arguments and the configu
     CHECK_FALSE(report.console_attached);
 }
 
+TEST_CASE("Configuration edit launches the selected action with exact file and position arguments", "[launch][native][configuration-editor]") {
+    const Fixture fixture;
+    const auto probe = fixture.copy_probe(false);
+    const auto config = fixture.file(L"Settings 资料 {line}.toml");
+    const auto receipt = fixture.path(L"Editor receipt.bin");
+    const auto target = utf8(probe.native());
+    const auto receipt_text = utf8(receipt.native());
+    const launcher::ConfigurationEditor editor{
+        launcher::ConfigurationEditorAction{target, {receipt_text, "plain edit", "{file}"}},
+        launcher::ConfigurationEditorAction{target, {receipt_text, "--goto", "{file}:{line}:{col0}", "{{line}}"}}};
+    SECTION("ordinary edit") {
+        REQUIRE(launcher::edit_configuration_file(editor, fixture.directory(), config, 0, 0).success);
+        const auto report = read_receipt(receipt);
+        CHECK(report.arguments == std::vector<std::wstring>{probe.native(), receipt.native(), L"plain edit", config.native()});
+    }
+    SECTION("positioned edit") {
+        REQUIRE(launcher::edit_configuration_file(editor, fixture.directory(), config, 42, 7).success);
+        const auto report = read_receipt(receipt);
+        CHECK(report.arguments == std::vector<std::wstring>{probe.native(), receipt.native(), L"--goto",
+            config.native() + L":42:6", L"{line}"});
+    }
+}
+
 TEST_CASE("Shift target configuration launches its own executable with shared options", "[launch][native][shift-target]") {
     const Fixture fixture;
     const auto probe = fixture.copy_probe(false);

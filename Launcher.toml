@@ -101,6 +101,17 @@ items = [
 # Replace example paths with your own. Single quotes keep backslashes literal.
 # You can also copy a whole [[tabs]] section above the marker to add a new tab.
 
+# Optional preferred editor. Without these settings Launcher uses registered
+# Notepad++ or Windows Notepad. Copy both tables above %STOP to use VS Code.
+# Set target to the full path to Code.exe if the bare name does not resolve.
+[configuration_editor.edit]
+target = 'Code.exe'
+arguments = ['--reuse-window', '{file}']
+
+[configuration_editor.edit_at]
+target = 'Code.exe'
+arguments = ['--reuse-window', '--goto', '{file}:{line}:{column}']
+
 [[tabs]]
 name = "Item examples"
 color = "orange"

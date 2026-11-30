@@ -3,6 +3,8 @@
 ## Edit the current profile
 
 Right-click a tab or an empty part of the panel and choose **Edit configuration**.
+Launcher opens the active TOML file directly in registered Notepad++ or Windows
+Notepad. Notepad++ has built-in syntax highlighting for `.toml` files.
 **Open configuration folder** opens the same file's parent in Explorer and selects
 the file. The submenu labeled with the active filename, such as **Launcher.toml file**,
 contains the file's Windows commands, including **Open with** and any installed
@@ -11,12 +13,38 @@ Git commands available for that file.
 Save your changes, then choose **Restart / Reload** to reload the configuration,
 palettes, and saved adjustments. The current dock stays available while the
 replacement loads. A configuration error leaves the current dock running and
-shows the error. **Quit** cancels a restart in progress.
+shows the error. Choose **Edit** there to open the failing file. Notepad++ can
+jump to the reported line and column. **Quit** cancels a restart in progress.
 
 The starter has **Launcher**, **Windows**, and **Examples** tabs. They open the
 bundled tools and guides, standard Windows apps and folders, and the color demo.
 **Hide** minimizes the dock to the Windows taskbar until restored. Use its taskbar
 button to restore it on the same tab.
+
+### Choose a preferred editor
+
+Add one or both optional editor actions to the active profile. This example uses
+Visual Studio Code. If `Code.exe` does not resolve, give `target` its full path.
+
+```toml
+[configuration_editor.edit]
+target = 'Code.exe'
+arguments = ['--reuse-window', '{file}']
+
+[configuration_editor.edit_at]
+target = 'Code.exe'
+arguments = ['--reuse-window', '--goto', '{file}:{line}:{column}']
+```
+
+`edit_at` applies when Reload reports a line and column. If that action is
+omitted or there are no coordinates, Launcher uses `edit` when configured.
+During a failed Reload, Launcher uses the editor settings from the last
+successful load. A failed editor launch falls back to the built-in choices.
+
+Each `arguments` entry is one command-line argument. Omit the array to pass
+the filename alone. `{file}` is the full path. `{line}` and `{col}` (also
+`{column}`) are one-based. `{line0}` and `{col0}` (also `{column0}`) are zero-based.
+Write `{{` or `}}` to pass a literal brace. The position fields belong in `edit_at`.
 
 ## Select a different profile
 

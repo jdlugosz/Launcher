@@ -31,6 +31,10 @@ struct Handle final {
 
 constexpr DWORD kRestartTimeoutMs = 15000;
 constexpr DWORD kDiagnosticBytes = 4096;
+constexpr std::wstring_view settings_prefix = L"settings\n";
+constexpr std::wstring_view file_prefix = L"Settings file: ";
+constexpr std::wstring_view location_prefix = L"Settings location: ";
+constexpr std::wstring_view separator = L"\n\n";
 
 template<std::size_t Count>
 struct InheritedHandles final {
@@ -60,17 +64,15 @@ void write_diagnostic(HANDLE pipe, std::wstring_view message) noexcept {
     WriteFile(pipe, message.data(), bytes, &written, nullptr);
 }
 
-void write_update_diagnostic(HANDLE pipe, bool settings_error, std::wstring_view message,
+void write_startup_diagnostic(HANDLE pipe, bool settings_error, std::wstring_view message,
     std::wstring_view settings_file = {}, std::uint32_t line = 0, std::uint32_t column = 0) noexcept {
     if (!pipe || GetFileType(pipe) != FILE_TYPE_PIPE) { return; }
     // A single bounded write fits in the inherited pipe even if the watchdog
     // waits for process exit before reading. Prefix the existing UTF-16 text
     // with the classification so no interpretation of error text is required.
-    const std::wstring_view prefix = settings_error ? L"settings\n" : L"startup\n";
+    const std::wstring_view prefix = settings_error ? settings_prefix : L"startup\n";
     std::array<wchar_t, kDiagnosticBytes / sizeof(wchar_t)> diagnostic;
     auto next = std::copy(prefix.begin(), prefix.end(), diagnostic.begin());
-    constexpr std::wstring_view file_prefix = L"Settings file: ";
-    constexpr std::wstring_view separator = L"\n\n";
     constexpr std::size_t minimum_message_room = 512;
     // Older monitors display the optional header as part of the diagnostic.
     // Never send a partial path or accept a line break inside it.
@@ -86,7 +88,6 @@ void write_update_diagnostic(HANDLE pipe, bool settings_error, std::wstring_view
             const auto delimiter = std::to_chars(location.data(), location.data() + location.size(), line).ptr;
             *delimiter = ':';
             const auto end = std::to_chars(delimiter + 1, location.data() + location.size(), column).ptr;
-            constexpr std::wstring_view location_prefix = L"Settings location: ";
             const auto room = static_cast<std::size_t>(diagnostic.end() - next);
             if (room >= location_prefix.size() + static_cast<std::size_t>(end - location.data()) + separator.size() + minimum_message_room) {
                 next = std::copy(location_prefix.begin(), location_prefix.end(), next);
@@ -109,6 +110,41 @@ std::wstring read_diagnostic(HANDLE pipe) {
     if (!ReadFile(pipe, message.data(), std::min(available, kDiagnosticBytes), &read, nullptr)) { return {}; }
     message.resize(read / sizeof(wchar_t));
     return message;
+}
+
+std::uint32_t read_coordinate(std::wstring_view text) noexcept {
+    std::array<char, 10> digits{};
+    if (text.empty() || text.size() > digits.size() ||
+        std::ranges::any_of(text, [](wchar_t value) { return value < L'0' || value > L'9'; })) { return 0; }
+    std::copy(text.begin(), text.end(), digits.begin());
+    std::uint32_t coordinate = 0;
+    const auto parsed = std::from_chars(digits.data(), digits.data() + text.size(), coordinate);
+    return parsed.ec == std::errc{} ? coordinate : 0;
+}
+
+std::wstring_view read_settings_diagnostic(std::wstring_view detail, SettingsErrorLocation* output) {
+    if (!detail.starts_with(settings_prefix)) { return detail; }
+    detail.remove_prefix(settings_prefix.size());
+    const auto end = detail.find(separator);
+    if (!detail.starts_with(file_prefix) || end == detail.npos || end <= file_prefix.size()) { return detail; }
+    const auto file = detail.substr(file_prefix.size(), end - file_prefix.size());
+    if (std::ranges::any_of(file, [](wchar_t character) { return character < L' '; })) { return detail; }
+    const std::filesystem::path path(file);
+    if (!path.is_absolute()) { return detail; }
+    detail.remove_prefix(end + separator.size());
+    SettingsErrorLocation location{path};
+    const auto position_end = detail.find(separator);
+    if (detail.starts_with(location_prefix) && position_end != detail.npos && position_end > location_prefix.size()) {
+        const auto position = detail.substr(location_prefix.size(), position_end - location_prefix.size());
+        const auto colon = position.find(L':');
+        if (colon != position.npos) {
+            location.line = read_coordinate(position.substr(0, colon));
+            location.column = read_coordinate(position.substr(colon + 1));
+            if (location.line && location.column) { detail.remove_prefix(position_end + separator.size()); }
+        }
+    }
+    if (output) { *output = std::move(location); }
+    return detail;
 }
 
 struct Attributes final {
@@ -134,8 +170,9 @@ std::wstring restart_command_line(const std::filesystem::path& executable, std::
 }
 
 LaunchResult restart_launcher(const std::filesystem::path& executable, std::wstring_view arguments,
-        std::stop_token stop, std::uintptr_t* cancellation_handle) {
+        std::stop_token stop, std::uintptr_t* cancellation_handle, SettingsErrorLocation* settings_error) {
     if (cancellation_handle) { *cancellation_handle = 0; }
+    if (settings_error) { *settings_error = {}; }
     const auto executable_text = executable.wstring();
     if (!executable.is_absolute() || executable_text.find(L'\0') != std::wstring::npos || arguments.find(L'\0') != arguments.npos) {
         return failure(ERROR_INVALID_PARAMETER, L"Restart needs an absolute executable path and argument text without NUL characters.");
@@ -199,7 +236,8 @@ LaunchResult restart_launcher(const std::filesystem::path& executable, std::wstr
     const DWORD wait_error = result == WAIT_FAILED ? GetLastError() : ERROR_GEN_FAILURE;
     SetEvent(cancel.value);
     if (result == WAIT_OBJECT_0 + 1) {
-        const auto detail = read_diagnostic(error_read.value);
+        const auto diagnostic = read_diagnostic(error_read.value);
+        const auto detail = read_settings_diagnostic(diagnostic, settings_error);
         return failure(ERROR_APP_INIT_FAILURE, detail.empty()
             ? L"The replacement process exited before initialization completed." : detail);
     }
@@ -229,9 +267,11 @@ LaunchResult complete_restart_handoff(RestartHandles handles) {
     return result;
 }
 
-void report_restart_failure(RestartHandles handles, std::wstring_view message) noexcept {
+void report_restart_failure(RestartHandles handles, std::wstring_view message,
+        std::wstring_view settings_file, std::uint32_t line, std::uint32_t column) noexcept {
     InheritedHandles inherited(std::array{handles.parent, handles.ready, handles.cancel, handles.error});
-    write_diagnostic(inherited.owned[3].value, message);
+    if (settings_file.empty()) { write_diagnostic(inherited.owned[3].value, message); }
+    else { write_startup_diagnostic(inherited.owned[3].value, true, message, settings_file, line, column); }
 }
 
 LaunchResult complete_update_startup(UpdateStartupHandles handles) {
@@ -239,12 +279,12 @@ LaunchResult complete_update_startup(UpdateStartupHandles handles) {
     const auto pipe = inherited.owned[1].value;
     if (!inherited.valid || GetFileType(pipe) != FILE_TYPE_PIPE) {
         auto result = failure(ERROR_INVALID_HANDLE, L"Launcher received invalid update startup handles.");
-        write_update_diagnostic(pipe, false, result.message);
+        write_startup_diagnostic(pipe, false, result.message);
         return result;
     }
     if (!SetEvent(inherited.owned[0].value)) {
         auto result = failure(GetLastError(), L"Launcher could not signal that update startup completed.");
-        write_update_diagnostic(pipe, false, result.message);
+        write_startup_diagnostic(pipe, false, result.message);
         return result;
     }
     return {true, 0, {}};
@@ -253,7 +293,7 @@ LaunchResult complete_update_startup(UpdateStartupHandles handles) {
 void report_update_startup_failure(UpdateStartupHandles handles, bool settings_error, std::wstring_view message,
     std::wstring_view settings_file, std::uint32_t line, std::uint32_t column) noexcept {
     InheritedHandles inherited(std::array{handles.ready, handles.error});
-    write_update_diagnostic(inherited.owned[1].value, settings_error, message, settings_file, line, column);
+    write_startup_diagnostic(inherited.owned[1].value, settings_error, message, settings_file, line, column);
 }
 
 } // namespace launcher

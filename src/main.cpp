@@ -798,6 +798,7 @@ struct LaunchCompletion final {
 struct RestartCompletion final {
     std::atomic<bool> ready = false;
     launcher::LaunchResult result;
+    launcher::SettingsErrorLocation settings_error;
     HANDLE cancel = nullptr;
     bool committed = false;
     ~RestartCompletion() {
@@ -6565,67 +6566,29 @@ private:
         set_interaction_hold(false);
     }
 
-    void open_configuration(bool folder)
+    void edit_configuration(const std::filesystem::path& file, std::uint32_t line = 0, std::uint32_t column = 0)
     {
-        const auto& path = folder ? config_directory_ : config_path_;
-        SHELLEXECUTEINFOW operation{};
-        operation.cbSize = sizeof(operation);
-        operation.fMask = SEE_MASK_FLAG_NO_UI;
-        operation.hwnd = window_;
-        operation.lpVerb = L"open";
-        operation.lpFile = path.c_str();
-        operation.nShow = SW_SHOWNORMAL;
-        bool opened = false;
-        DWORD error = ERROR_SUCCESS;
-        if (folder) {
-            // Reveal the actual configuration item through its Shell identity.
-            // This opens its parent and selects the file instead of relying on
-            // the generic folder-open verb or Explorer's existing location.
-            launcher::NativeLaunchAction target;
-            target.target = config_path_.wstring();
-            const auto result = launcher::reveal_launch_target(target, reinterpret_cast<std::uintptr_t>(window_));
-            opened = result.success;
-            error = result.error_code;
-        } else {
-            opened = ShellExecuteExW(&operation) != FALSE;
-            if (!opened) { error = GetLastError(); }
+        const auto result = launcher::edit_configuration_file(configuration_.configuration_editor,
+            config_directory_, file, line, column, reinterpret_cast<std::uintptr_t>(window_));
+        if (result.success) { log_.write("Opened configuration in editor: ", utf8(file.native()), "."); }
+        else { log_.result("Opening configuration failed", HRESULT_FROM_WIN32(result.error_code)); }
+        if (window_ != nullptr && !result.message.empty()) {
+            MessageBoxW(window_, result.message.c_str(), L"Launcher", MB_OK | (result.success ? MB_ICONWARNING : MB_ICONERROR));
         }
-        if (opened) {
-            if (folder) {
-                log_.write("Opened configuration folder: ", utf8(config_directory_.wstring()),
-                    "; selected=", utf8(config_path_.wstring()), ".");
-            } else {
-                log_.write("Opened configuration in associated editor: ", utf8(config_path_.wstring()), ".");
-            }
-            return;
+    }
+
+    void open_configuration_folder()
+    {
+        launcher::NativeLaunchAction target;
+        target.target = config_path_.wstring();
+        const auto result = launcher::reveal_launch_target(target, reinterpret_cast<std::uintptr_t>(window_));
+        if (result.success) {
+            log_.write("Opened configuration folder: ", utf8(config_directory_.wstring()),
+                "; selected=", utf8(config_path_.wstring()), ".");
+        } else if (window_ != nullptr) {
+            log_.result("Opening configuration folder failed", HRESULT_FROM_WIN32(result.error_code));
+            MessageBoxW(window_, result.message.c_str(), L"Launcher", MB_OK | MB_ICONERROR);
         }
-        if (window_ == nullptr) {
-            return;
-        }
-        if (!folder && (error == ERROR_NO_ASSOCIATION ||
-                reinterpret_cast<INT_PTR>(operation.hInstApp) == SE_ERR_ASSOCINCOMPLETE)) {
-            // Use Windows' text editor when TOML has no registered application.
-            try {
-                const auto editor = jmd::system_directory() / L"notepad.exe";
-                const std::wstring arguments = L"\"" + config_path_.wstring() + L"\"";
-                operation.lpFile = editor.c_str();
-                operation.lpParameters = arguments.c_str();
-                if (ShellExecuteExW(&operation)) {
-                    log_.write("Opened configuration in Notepad.");
-                    return;
-                }
-                error = GetLastError();
-            } catch (const std::system_error&) {
-                error = ERROR_PATH_NOT_FOUND;
-            }
-        }
-        if (window_ == nullptr) {
-            return;
-        }
-        log_.result("Opening configuration failed", HRESULT_FROM_WIN32(error));
-        const std::wstring message = L"Windows could not open " + path.wstring() +
-            L".\nError " + std::to_wstring(error) + L".";
-        MessageBoxW(window_, message.c_str(), L"Launcher", MB_OK | MB_ICONERROR);
     }
 
     static LRESULT CALLBACK version_menu_filter(int code, WPARAM word, LPARAM parameter)
@@ -7220,7 +7183,8 @@ private:
             restart_worker_ = std::jthread([completion, executable, arguments, notification](std::stop_token stop) {
                 std::uintptr_t cancellation = 0;
                 try {
-                    completion->result = launcher::restart_launcher(executable, arguments, stop, &cancellation);
+                    completion->result = launcher::restart_launcher(executable, arguments, stop, &cancellation,
+                        &completion->settings_error);
                 } catch (const std::exception& error) {
                     completion->result = {false, ERROR_GEN_FAILURE, utf16(error.what())};
                 }
@@ -7255,6 +7219,27 @@ private:
         }
         log_.result("Restart failed; current dock retained", HRESULT_FROM_WIN32(result.error_code));
         log_.write("Restart failure: ", utf8(result.message));
+        const auto& settings = completion->settings_error;
+        if (!settings.file.empty()) {
+            constexpr int edit_button = 100;
+            const TASKDIALOG_BUTTON button{edit_button, L"Edit"};
+            TASKDIALOGCONFIG dialog{};
+            dialog.cbSize = sizeof(dialog);
+            dialog.hwndParent = window_;
+            dialog.dwCommonButtons = TDCBF_CLOSE_BUTTON;
+            dialog.pszWindowTitle = L"Cannot restart Launcher";
+            dialog.pszMainIcon = TD_ERROR_ICON;
+            dialog.pszMainInstruction = L"Launcher could not load its settings";
+            dialog.pszContent = result.message.c_str();
+            dialog.cButtons = 1;
+            dialog.pButtons = &button;
+            dialog.nDefaultButton = IDCLOSE;
+            int selected = 0;
+            if (SUCCEEDED(TaskDialogIndirect(&dialog, &selected, nullptr, nullptr))) {
+                if (selected == edit_button) { edit_configuration(settings.file, settings.line, settings.column); }
+                return;
+            }
+        }
         MessageBoxW(window_, result.message.c_str(), L"Cannot restart Launcher", MB_OK | MB_ICONERROR);
     }
 
@@ -7515,7 +7500,8 @@ private:
             }
             // Keep the dock revealed while Shell error dialogs run a modal loop.
             if (command == kEditConfigurationCommand || command == kConfigurationFolderCommand) {
-                open_configuration(command == kConfigurationFolderCommand);
+                if (command == kEditConfigurationCommand) { edit_configuration(config_path_); }
+                else { open_configuration_folder(); }
                 if (window_ == nullptr) {
                     return;
                 }
@@ -8465,11 +8451,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         }
     } catch (const std::exception& error) {
         const bool monitored = update_startup.ready != 0;
+        const auto* settings = loading_settings ? dynamic_cast<const launcher::ConfigError*>(&error) : nullptr;
+        std::wstring_view settings_file;
+        if (settings && !settings->source_file.empty()) { settings_file = settings->source_file.native(); }
+        else if (settings && loading_dock_settings) { settings_file = configuration_path.native(); }
         if (monitored) {
-            const auto* settings = loading_settings ? dynamic_cast<const launcher::ConfigError*>(&error) : nullptr;
-            std::wstring_view settings_file;
-            if (settings && !settings->source_file.empty()) { settings_file = settings->source_file.native(); }
-            else if (settings && loading_dock_settings) { settings_file = configuration_path.native(); }
             launcher::report_update_startup_failure(std::exchange(update_startup, {}),
                 settings != nullptr, utf16(error.what()), settings_file,
                 settings ? settings->source_line : 0, settings ? settings->source_column : 0);
@@ -8482,7 +8468,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
             startup_log->write("Fatal: ", error.what());
         }
         if (restart.parent != 0) {
-            launcher::report_restart_failure(std::exchange(restart, {}), utf16(error.what()));
+            launcher::report_restart_failure(std::exchange(restart, {}), utf16(error.what()), settings_file,
+                settings ? settings->source_line : 0, settings ? settings->source_column : 0);
         }
         std::string message = error.what();
         if (const auto* color_error = dynamic_cast<const launcher::UnknownColorError*>(&error); color_error && show_color_report && !monitored) {

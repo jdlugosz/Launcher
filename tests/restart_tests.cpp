@@ -561,6 +561,19 @@ TEST_CASE("A replacement syntax error preserves its parent process and configura
     REQUIRE(exit == 0);
 }
 
+TEST_CASE("Restart sends the failing configuration file and coordinates back to the running dock", "[restart][restart-process]") {
+    RestartFixture fixture;
+    fixture.write("# Broken settings\nbroken = [");
+    launcher::SettingsErrorLocation location;
+    const auto arguments = L"--config " + win32::quote_command_argument(fixture.configuration.native()) + L" --test-ui";
+    const auto result = launcher::restart_launcher(test_directory() / L"Launcher.exe", arguments, {}, nullptr, &location);
+    CHECK_FALSE(result.success);
+    CHECK(result.message.starts_with(L"Invalid TOML:"));
+    CHECK(location.file == fixture.configuration);
+    CHECK(location.line == 2);
+    CHECK(location.column == 11);
+}
+
 TEST_CASE("Monitored update startup reports a usable window or a typed settings error", "[update-startup][restart-process]") {
     RestartFixture fixture;
     const auto failure_diagnostic = [&] {

@@ -19,6 +19,7 @@ import std;
 #include "launcher/launch.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -33,6 +34,45 @@ import std;
 #include <string_view>
 #include <utility>
 #include <vector>
+
+TEST_CASE("Configuration editor arguments expand named fields once", "[config][configuration-editor]") {
+    constexpr auto file = R"(C:\Profiles\Layout {line}.toml)";
+    CHECK(launcher::expand_editor_argument("{file}:{line}:{col}:{column}", file, 42, 7) ==
+        R"(C:\Profiles\Layout {line}.toml:42:7:7)");
+    CHECK(launcher::expand_editor_argument("{{{line}}} {{column}} {line0}:{col0}:{column0}", file, 1, 1) == "{1} {column} 0:0:0");
+    CHECK_THROWS_AS(launcher::expand_editor_argument("{colum}", file), launcher::ConfigError);
+    CHECK_THROWS_AS(launcher::expand_editor_argument("{file", file), launcher::ConfigError);
+    CHECK_THROWS_AS(launcher::expand_editor_argument("file}", file), launcher::ConfigError);
+    CHECK_THROWS_AS(launcher::expand_editor_argument("{line0}", file), launcher::ConfigError);
+}
+
+TEST_CASE("Configuration profiles load independent plain and positioned editor actions", "[config][configuration-editor]") {
+    const auto configuration = launcher::parse_configuration(R"(
+[configuration_editor.edit]
+target = 'Code.exe'
+[configuration_editor.edit_at]
+target = 'Code.exe'
+arguments = ['--goto', '{file}:{line}:{column}']
+[[tabs]]
+name = 'Workspace'
+items = [{ target = 'notepad.exe' }]
+)");
+    REQUIRE(configuration.configuration_editor.edit);
+    REQUIRE(configuration.configuration_editor.edit_at);
+    CHECK(configuration.configuration_editor.edit->target == "Code.exe");
+    CHECK(configuration.configuration_editor.edit->arguments == std::vector<std::string>{"{file}"});
+    CHECK(configuration.configuration_editor.edit_at->arguments == std::vector<std::string>{"--goto", "{file}:{line}:{column}"});
+    CHECK_THROWS_WITH(launcher::parse_configuration(R"(
+[configuration_editor.edit]
+target = 'Code.exe'
+arguments = ['{line}']
+)"), "configuration_editor.edit: Editor argument requires a line number.");
+    CHECK_THROWS_WITH(launcher::parse_configuration(R"(
+[configuration_editor.edit_at]
+target = 'Code.exe'
+arguments = ['{colum}']
+)"), "configuration_editor.edit_at: Unknown editor argument field '{colum}'.");
+}
 
 namespace {
 

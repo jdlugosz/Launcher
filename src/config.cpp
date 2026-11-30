@@ -36,6 +36,37 @@ using std::size_t;
 using std::string;
 using std::string_view;
 
+string expand_editor_argument(string_view text, string_view file, std::uint32_t line, std::uint32_t column) {
+    string result;
+    result.reserve(text.size());
+    for (size_t index = 0; index < text.size(); ++index) {
+        const auto character = text[index];
+        if (character != '{' && character != '}') {
+            result += character;
+            continue;
+        }
+        if (index + 1 < text.size() && text[index + 1] == character) {
+            result += character;
+            ++index;
+            continue;
+        }
+        if (character == '}') { throw ConfigError("Unmatched '}' in editor argument."); }
+        const auto end = text.find_first_of("{}", index + 1);
+        if (end == text.npos || text[end] != '}') { throw ConfigError("Unmatched '{' in editor argument."); }
+        const auto field = text.substr(index + 1, end - index - 1);
+        if (field == "file") { result += file; }
+        else if (field == "line" || field == "line0") {
+            if (!line) { throw ConfigError("Editor argument requires a line number."); }
+            result += std::to_string(line - (field == "line0"));
+        } else if (field == "col" || field == "column" || field == "col0" || field == "column0") {
+            if (!column) { throw ConfigError("Editor argument requires a column number."); }
+            result += std::to_string(column - (field == "col0" || field == "column0"));
+        } else { throw ConfigError("Unknown editor argument field '{" + string(field) + "}'."); }
+        index = end;
+    }
+    return result;
+}
+
 namespace {
 
 std::mutex color_configuration_mutex;
@@ -774,8 +805,35 @@ std::vector<Tab> read_tabs(const toml::table& document, const toml::table* paths
     return result;
 }
 
+std::optional<ConfigurationEditorAction> read_editor_action(const toml::table& editor,
+    string_view key, const toml::table& paths, bool positioned) {
+    const auto* node = editor.get(key);
+    if (!node) { return std::nullopt; }
+    const auto location = "configuration_editor." + string(key);
+    const auto* table = node->as_table();
+    if (!table) { invalid(location, "must be a table"); }
+    check_keys(*table, {"target", "arguments"}, location);
+    ConfigurationEditorAction action;
+    action.target = read_path_string(*table, "target", location, &paths);
+    if (action.target.empty()) { invalid(location, "'target' must name an executable"); }
+    if (const auto* arguments = table->get("arguments")) {
+        const auto* array = arguments->as_array();
+        if (!array) { invalid(location, "'arguments' must be an array of strings"); }
+        action.arguments.clear();
+        for (const auto& item : *array) {
+            if (!item.is_string()) { invalid(location, "'arguments' must be an array of strings"); }
+            auto argument = *item.value<string>();
+            if (argument.find('\0') != string::npos) { invalid(location, "'arguments' contains embedded NUL"); }
+            try { (void)expand_editor_argument(argument, "", positioned ? 1 : 0, positioned ? 1 : 0); }
+            catch (const ConfigError& error) { invalid(location, error.what()); }
+            action.arguments.push_back(std::move(argument));
+        }
+    }
+    return action;
+}
+
 Configuration read_configuration(const toml::table& document, const FileLookup& files) {
-    check_keys(document, {"schema_version", "colors", "paths", "dock", "grid", "appearance", "adjustments", "logging", "tabs"},
+    check_keys(document, {"schema_version", "colors", "paths", "dock", "grid", "appearance", "adjustments", "logging", "configuration_editor", "tabs"},
                "configuration");
     if (const auto* version = document.get("schema_version")) {
         if (!version->is_integer() || version->value<std::int64_t>() != 1) {
@@ -786,6 +844,13 @@ Configuration read_configuration(const toml::table& document, const FileLookup& 
     const auto paths = read_paths(document, files);
     Configuration configuration;
     read_configuration_options(document, configuration);
+    if (const auto* editor = document.get("configuration_editor")) {
+        const auto* table = editor->as_table();
+        if (!table) { invalid("configuration_editor", "must be a table"); }
+        check_keys(*table, {"edit", "edit_at"}, "configuration_editor");
+        configuration.configuration_editor = {read_editor_action(*table, "edit", paths, false),
+            read_editor_action(*table, "edit_at", paths, true)};
+    }
     configuration.tabs = read_tabs(document, &paths);
     return configuration;
 }

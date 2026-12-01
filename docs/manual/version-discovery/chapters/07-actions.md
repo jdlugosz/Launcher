@@ -42,7 +42,9 @@ The icon context menu copies its item, version vector, selected default, and fre
 
 Up to 50 versions appear inline. Additional entries use lazily initialized pages and bounded grouping rather than a recursively growing chain. The scanner's accepted catalog and the menu's native allocation limits remain different concepts: menu construction failure is reported as limited availability, never disguised as a complete filesystem scan.
 
-Right-clicking an installed-version row opens commands for that exact file. Apps and Shift+F10 reach the same operation through a thread-local native menu filter, since a tracking menu does not route keys like an ordinary application window. Disabled headings, separators, and grouping rows cannot masquerade as installations.
+Selecting **Installed Versions** closes the first popup and reopens it as a default-version chooser using the same rows and page mappings. The chooser disables unrelated commands and keeps version pages available. Picking a version saves that exact file as the default once the popup closes.
+
+Right-clicking an installed-version row in the original menu opens commands for that exact file. Apps and Shift+F10 reach the same operation through a thread-local native menu filter, since a tracking menu does not route keys like an ordinary application window. The chooser command, separators, and grouping rows cannot masquerade as installations.
 
 The child menu provides Open, Run as administrator where applicable, Reveal in Explorer, Properties, configured verbs, and a lazy Windows commands submenu. The child stores an accepted choice, returns from its recursive tracking call, and then closes the parent. Dispatch happens after the outer menu unwinds, so an elevated program, Properties dialog, or another application is not started inside a fragile nested menu callback.
 

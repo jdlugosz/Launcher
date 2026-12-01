@@ -104,6 +104,7 @@ constexpr UINT kIconAdministratorCommand = 11;
 constexpr UINT kIconRevealCommand = 12;
 constexpr UINT kIconLatestCommand = 13;
 constexpr UINT kIconAlternateCommand = 14;
+constexpr UINT kIconChooseVersionCommand = 15;
 constexpr UINT kIconConfiguredFirst = 100;
 constexpr UINT kIconVersionFirst = 0x800;
 constexpr UINT kIconShellFirst = 0x3000;
@@ -117,6 +118,7 @@ constexpr UINT kVersionConfiguredFirst = 0x9100;
 constexpr UINT kVersionShellFirst = 0xa000;
 constexpr UINT kVersionShellLast = 0xefff;
 constexpr wchar_t kInstalledVersionsHeading[] = L"Installed Versions";
+constexpr wchar_t kChooseDefaultVersionHeading[] = L"Choose default version";
 constexpr UINT kFullscreenMessage = WM_APP + 1;
 constexpr UINT kReconfigureMessage = WM_APP + 2;
 constexpr UINT kDesktopSwitchMessage = WM_APP + 4;
@@ -129,6 +131,8 @@ constexpr UINT_PTR kRestartCompletionTimer = 54;
 constexpr UINT_PTR kMotionTimer = 55;
 constexpr UINT_PTR kUpdaterTimer = 56;
 constexpr UINT_PTR kDisplayRefreshTimer = 57;
+constexpr UINT_PTR kVersionHeadingCueTimer = 58;
+constexpr UINT kVersionHeadingCueDelayMs = 180;
 constexpr UINT kDisplaySettleMs = 500;
 constexpr std::uint64_t kDisplayRefreshTimeoutMs = 5000;
 constexpr std::uint64_t kLaunchRevealGraceMs = 2000;
@@ -746,10 +750,15 @@ struct VersionMenuSession final {
     std::vector<launcher::TargetVersion> versions;
     std::optional<launcher::LaunchAction> normal_action;
     HMENU root = nullptr;
+    HMENU more_versions = nullptr;
     std::vector<VersionMenuPage> pages;
     std::optional<std::pair<HMENU, UINT>> focused_row;
     std::optional<VersionMenuChoice> choice;
     bool tracking_child = false;
+    bool choosing_default = false;
+    bool heading_highlighted = false;
+    std::uint64_t heading_cue_due = 0;
+    launcher::PopupMenuDrawing* drawing = nullptr;
     bool limited = false;
     bool latest_known = false;
     bool saved_default = false;
@@ -5408,7 +5417,8 @@ private:
         heading.cbSize = sizeof(heading);
         heading.fMask = MIIM_FTYPE | MIIM_STATE | MIIM_ID | MIIM_DATA | MIIM_STRING;
         heading.fType = MFT_STRING;
-        heading.fState = MFS_DISABLED;
+        heading.fState = session ? MFS_ENABLED : MFS_DISABLED;
+        heading.wID = session ? kIconChooseVersionCommand : 0;
         heading.dwItemData = reinterpret_cast<ULONG_PTR>(kInstalledVersionsHeading);
         heading.dwTypeData = heading_text.data();
         if (!AppendMenuW(menu, MF_SEPARATOR, 0, nullptr) ||
@@ -5451,7 +5461,7 @@ private:
                 session->pages.resize(prior_pages);
                 session->limited = true;
                 AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"Additional version menu unavailable");
-            }
+            } else { session->more_versions = more; }
         }
         if (limited) { AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"Version menu limit reached; some entries unavailable"); }
         if (!AppendMenuW(menu, MF_SEPARATOR, 0, nullptr)) {
@@ -6621,12 +6631,28 @@ private:
     void select_version_menu_row(HMENU menu, UINT command, UINT flags)
     {
         if (!active_version_menu_ || active_version_menu_->tracking_child) { return; }
-        active_version_menu_->focused_row.reset();
-        if (!menu || (flags & (MF_POPUP | MF_SEPARATOR | MF_DISABLED | MF_GRAYED)) != 0) { return; }
+        auto& session = *active_version_menu_;
+        const bool selectable = menu && (flags & (MF_POPUP | MF_SEPARATOR | MF_DISABLED | MF_GRAYED)) == 0;
+        const bool heading = selectable && menu == session.root && command == kIconChooseVersionCommand;
+        if (session.drawing && heading != session.heading_highlighted) {
+            session.heading_highlighted = heading;
+            if (heading) {
+                session.heading_cue_due = GetTickCount64() + kVersionHeadingCueDelayMs;
+                if (!SetTimer(window_, kVersionHeadingCueTimer, kVersionHeadingCueDelayMs, nullptr)) {
+                    session.heading_cue_due = 0;
+                }
+            } else {
+                KillTimer(window_, kVersionHeadingCueTimer);
+                session.heading_cue_due = 0;
+                session.drawing->show_heading_cue(false);
+            }
+        }
+        session.focused_row.reset();
+        if (!selectable || session.choosing_default) { return; }
         const int count = GetMenuItemCount(menu);
         for (int position = 0; position < count; ++position) {
             if (GetMenuItemID(menu, position) == command && version_menu_row(menu, static_cast<UINT>(position))) {
-                active_version_menu_->focused_row = std::pair{menu, static_cast<UINT>(position)};
+                session.focused_row = std::pair{menu, static_cast<UINT>(position)};
                 return;
             }
         }
@@ -6634,6 +6660,7 @@ private:
 
     void version_row_context_menu(HMENU parent, UINT position, POINT screen)
     {
+        if (active_version_menu_ && active_version_menu_->choosing_default) { return; }
         const auto selected = version_menu_row(parent, position);
         if (!selected || !active_version_menu_ || active_version_menu_->tracking_child) {
             scenario_checkpoint("invalid-version-row");
@@ -6656,13 +6683,14 @@ private:
         built = AppendMenuW(owner->menu, MF_STRING, kVersionRevealCommand, L"Reveal in Explorer") != FALSE && built;
         built = AppendMenuW(owner->menu, MF_STRING, kVersionPropertiesCommand, L"Properties") != FALSE && built;
         if (prepared.action) { SetMenuDefaultItem(owner->menu, kVersionOpenCommand, FALSE); }
-        decorate_context_menu(owner->menu, {
-            {kVersionAdministratorCommand, launcher::MenuIcon::shield},
-            {kVersionRevealCommand, launcher::MenuIcon::folder}});
         built = AppendMenuW(owner->menu, MF_SEPARATOR, 0, nullptr) != FALSE && built;
         const bool is_default = session.saved_default && session.normal_action &&
             installation.executable.wstring() == utf16(session.normal_action->target);
         built = AppendMenuW(owner->menu, MF_STRING | (is_default ? MF_CHECKED : 0U), kVersionSetDefaultCommand, L"Set as default") != FALSE && built;
+        decorate_context_menu(owner->menu, {
+            {kVersionAdministratorCommand, launcher::MenuIcon::shield},
+            {kVersionRevealCommand, launcher::MenuIcon::folder},
+            {kVersionSetDefaultCommand, launcher::MenuIcon::bolt}});
         const auto verbs = std::min<std::size_t>(session.item.context_verbs.size(), kVersionShellFirst - kVersionConfiguredFirst);
         if (verbs != 0) { built = AppendMenuW(owner->menu, MF_SEPARATOR, 0, nullptr) != FALSE && built; }
         for (std::size_t verb = 0; verb < verbs; ++verb) {
@@ -6844,6 +6872,38 @@ private:
         }
     }
 
+    std::optional<std::filesystem::path> choose_default_version(VersionMenuSession& session, POINT screen, HMENU native_submenu)
+    {
+        const auto menu = session.root;
+        std::wstring title{kChooseDefaultVersionHeading};
+        MENUITEMINFOW heading{sizeof(heading)};
+        heading.fMask = MIIM_STRING;
+        heading.dwTypeData = title.data();
+        if (!SetMenuItemInfoW(menu, kIconChooseVersionCommand, FALSE, &heading)) {
+            log_.result("Could not open the default version chooser", HRESULT_FROM_WIN32(GetLastError()));
+            return std::nullopt;
+        }
+        const int count = GetMenuItemCount(menu);
+        for (int position = 0; position < count; ++position) {
+            const auto row = static_cast<UINT>(position);
+            if (version_menu_row(menu, row) || (session.more_versions && GetSubMenu(menu, position) == session.more_versions)) { continue; }
+            if ((GetMenuState(menu, row, MF_BYPOSITION) & MF_SEPARATOR) == 0) {
+                EnableMenuItem(menu, row, MF_BYPOSITION | MF_GRAYED);
+            }
+        }
+        session.choosing_default = true;
+        session.focused_row.reset();
+        launcher::PopupMenuDrawingOptions options;
+        options.checkbox_first = kIconVersionFirst;
+        options.checkbox_end = kIconShellFirst;
+        launcher::PopupMenuDrawing drawing(window_, menu, dpi_,
+            reinterpret_cast<ULONG_PTR>(kInstalledVersionsHeading), native_submenu, options);
+        const auto command = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_LEFTBUTTON | TPM_NOANIMATION,
+            screen.x, screen.y, window_, nullptr);
+        if (command < kIconVersionFirst || command - kIconVersionFirst >= session.versions.size()) { return std::nullopt; }
+        return session.versions[command - kIconVersionFirst].executable;
+    }
+
     void icon_context_menu(std::size_t index, POINT screen)
     {
         if (index >= icons_.size()) { return; }
@@ -6954,14 +7014,25 @@ private:
             if (!tracking.hook) { log_.result("Version menu keyboard context unavailable", HRESULT_FROM_WIN32(GetLastError())); }
             std::optional<launcher::PopupMenuDrawing> drawing;
             if (!installed_versions.empty()) {
-                drawing.emplace(window_, menu, dpi_, reinterpret_cast<ULONG_PTR>(kInstalledVersionsHeading), lazy.menu);
+                launcher::PopupMenuDrawingOptions options;
+                options.heading_cue = L"Choose…";
+                options.heading_alternate_measure = kChooseDefaultVersionHeading;
+                drawing.emplace(window_, menu, dpi_, reinterpret_cast<ULONG_PTR>(kInstalledVersionsHeading), lazy.menu, options);
+                session.drawing = &*drawing;
             }
             SetForegroundWindow(window_);
             const UINT command = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_LEFTBUTTON,
                 screen.x, screen.y, window_, nullptr);
+            if (window_ && session.heading_cue_due != 0) { KillTimer(window_, kVersionHeadingCueTimer); }
+            session.heading_cue_due = 0;
+            session.drawing = nullptr;
+            drawing.reset();
+            const auto chosen_default = window_ && command == kIconChooseVersionCommand
+                ? choose_default_version(session, screen, lazy.menu) : std::nullopt;
             scenario_checkpoint("menu-chain-closed");
             if (window_ != nullptr) {
-                if (session.choice) { dispatch_version_menu_choice(session, icons_[index].label); }
+                if (chosen_default) { change_default_version(session.source, chosen_default); }
+                else if (session.choice) { dispatch_version_menu_choice(session, icons_[index].label); }
                 else if (command == kIconLatestCommand) { change_default_version(session.source, std::nullopt); }
                 else if (command == kIconOpenCommand) { launch_icon(index, {}, true, false, nullptr, &prepared); }
                 else if (command == kIconAlternateCommand) { launch_icon(index, {}, true, false, nullptr, nullptr, true); }
@@ -7558,7 +7629,10 @@ private:
         if (message == WM_INITMENUPOPUP) {
             const auto popup = reinterpret_cast<HMENU>(word);
             if (active_version_menu_) {
-                if (popup == active_version_menu_->root) { scenario_checkpoint("root-menu-opened"); }
+                if (popup == active_version_menu_->root) {
+                    scenario_checkpoint("root-menu-opened");
+                    if (active_version_menu_->choosing_default) { scenario_checkpoint("version-chooser-opened"); }
+                }
                 if (popup == active_version_menu_->child_menu && active_version_menu_->tracking_child) { scenario_checkpoint("child-menu-opened"); }
             }
             initialize_version_page(popup);
@@ -7707,6 +7781,16 @@ private:
             return 0;
         }
         case WM_TIMER:
+            if (word == kVersionHeadingCueTimer) {
+                auto* session = active_version_menu_;
+                if (session && session->drawing && !session->tracking_child && session->heading_cue_due &&
+                        GetTickCount64() >= session->heading_cue_due) {
+                    KillTimer(window_, kVersionHeadingCueTimer);
+                    session->heading_cue_due = 0;
+                    if (session->drawing->show_heading_cue(true)) { scenario_checkpoint("version-heading-cue-shown"); }
+                }
+                return 0;
+            }
             if (word == kMotionTimer) {
                 if (!hidden_to_taskbar_) { advance_motion(GetTickCount64()); }
                 return 0;

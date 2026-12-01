@@ -250,6 +250,11 @@ the newest eligible version, and the checkmark shows what a normal click
 opens. Select a row to open that exact file once. Long lists continue under
 **More versions** in groups of 50.
 
+Select the **Installed Versions** heading to open the default-version chooser.
+When you pause on the heading, its label becomes **Choose…**. The chooser
+shows a checked square beside the version a normal click would open. Choose a
+version to save it as the default and close the menu.
+
 Right-click a version row for **Open**, **Run as administrator**, **Reveal
 in Explorer**, **Properties**, **Set as default**, and **Windows commands**.
 The Apps key or Shift+F10 opens the same menu for the highlighted row. These

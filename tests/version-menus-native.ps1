@@ -410,6 +410,62 @@ function ChoosePreference([IntPtr] $Menu, [uint32] $Command) {
     WaitCondition { (StageCount 'menu-chain-closed') -gt $closed } 'preference choice closed the entire native menu chain'
     CheckNoDispatch $before
 }
+function OpenVersionChooser($Root, [switch] $Keyboard) {
+    $heading = Row $Root.Menu 15
+    Check ($heading.Text.StartsWith('Installed Versions') -and ($heading.State -band 3) -eq 0) 'Installed Versions cannot be selected.'
+    $normalRows = @(Rows $Root.Menu)
+    $normalVersions = @($normalRows | Where-Object { $_.Id -ge 0x800 -and $_.Id -lt 0x1000 })
+    $before = CaptureCount
+    $opened = StageCount 'version-chooser-opened'
+    if ($Keyboard) {
+        # The enabled Installed Versions heading is the only row beginning with I.
+        [LauncherVersionMenuNative]::Key($script:menuPid, 0x49)
+    } else {
+        SelectRow $Root.Menu $normalVersions[0].Position
+        $cue = StageCount 'version-heading-cue-shown'
+        SelectRow $Root.Menu $heading.Position
+        WaitCondition { (StageCount 'version-heading-cue-shown') -gt $cue } 'delayed Choose cue painted on the highlighted row'
+        if ($CaptureImages) { Snapshot 'choose-cue' $Root.Menu }
+        [LauncherVersionMenuNative]::Mouse($script:menuPid, $Root.Menu, $heading.Position, $false)
+    }
+    WaitCondition { (StageCount 'version-chooser-opened') -gt $opened } 'native version chooser opened'
+    WaitCondition {
+        $popup = FindPopup 10
+        $null -ne $popup -and ((Row $popup.Menu 10).State -band 3) -ne 0
+    } 'reopened version chooser with Launch commands grayed'
+    $chooser = FindPopup 10
+    $rows = @(Rows $chooser.Menu)
+    $versions = @($rows | Where-Object { $_.Id -ge 0x800 -and $_.Id -lt 0x1000 })
+    Check ($versions.Count -eq $normalVersions.Count) 'The chooser changed the number of visible versions.'
+    for ($i = 0; $i -lt $versions.Count; ++$i) {
+        $current = $versions[$i]
+        $original = $normalVersions[$i]
+        Check ($current.Id -eq $original.Id -and $current.Text -eq $original.Text -and ($current.State -band 3) -eq 0 -and
+            ($current.State -band 8) -eq ($original.State -band 8)) 'The chooser changed a version row, its availability, or its checked state.'
+    }
+    $commands = @(10, 11, 12, 13, 100)
+    foreach ($row in @($rows | Where-Object { $_.Id -in $commands -or $_.Text -eq 'Windows commands' })) {
+        Check (($row.State -band 3) -ne 0) "The chooser left an unrelated command enabled: $($row.Text)."
+    }
+    Check ((CaptureCount) -eq $before) 'Entering the chooser launched a target.'
+    Snapshot 'version-chooser' $chooser.Menu
+    return $chooser
+}
+function OpenLastVersionPage([IntPtr] $Menu) {
+    $more = @(Rows $Menu | Where-Object { $_.Text -eq 'More versions' })
+    Check ($more.Count -eq 1 -and $more[0].Submenu -ne [IntPtr]::Zero) 'A 65-entry snapshot lost its More versions submenu.'
+    SelectRow $Menu $more[0].Position
+    [LauncherVersionMenuNative]::Key($script:menuPid, 0x27)
+    WaitCondition { $null -ne (PopupFor $more[0].Submenu) } 'More versions hierarchy'
+    Snapshot 'more-versions' $more[0].Submenu
+    $page = @(Rows $more[0].Submenu | Where-Object { $_.Submenu -ne [IntPtr]::Zero })
+    Check ($page.Count -eq 1) 'The 51-65 version page is missing or duplicated.'
+    SelectRow $more[0].Submenu $page[0].Position
+    [LauncherVersionMenuNative]::Key($script:menuPid, 0x27)
+    WaitCondition { $null -ne (PopupFor $page[0].Submenu) -and @(Rows $page[0].Submenu | Where-Object { $_.Id -eq 0x840 }).Count -eq 1 } 'last accepted snapshot entry on a populated version page'
+    Snapshot 'versions-51-65' $page[0].Submenu
+    return $page[0].Submenu
+}
 function CloseRoot {
     [LauncherVersionMenuNative]::Key($script:menuPid, 0x1b)
     NoMenuCapture
@@ -558,20 +614,14 @@ attempts = [ {}, {}, {} ]
             $root = OpenRoot
             $older = Join-Path $menuRun ('Version 001\' + $filename)
             if ($menuCase -eq 'Paged') {
-                $more = @(Rows $root.Menu | Where-Object { $_.Text -eq 'More versions' })
-                Check ($more.Count -eq 1 -and $more[0].Submenu -ne [IntPtr]::Zero) 'A 65-entry snapshot lost its More versions submenu.'
-                SelectRow $root.Menu $more[0].Position
-                [LauncherVersionMenuNative]::Key($script:menuPid, 0x27)
-                WaitCondition { $null -ne (PopupFor $more[0].Submenu) } 'More versions hierarchy'
-                Snapshot 'more-versions' $more[0].Submenu
-                $page = @(Rows $more[0].Submenu | Where-Object { $_.Submenu -ne [IntPtr]::Zero })
-                Check ($page.Count -eq 1) 'The 51-65 version page is missing or duplicated.'
-                SelectRow $more[0].Submenu $page[0].Position
-                [LauncherVersionMenuNative]::Key($script:menuPid, 0x27)
-                WaitCondition { $null -ne (PopupFor $page[0].Submenu) -and @(Rows $page[0].Submenu | Where-Object { $_.Id -eq 0x840 }).Count -eq 1 } 'last accepted snapshot entry on a populated version page'
-                Snapshot 'versions-51-65' $page[0].Submenu
-                $child = OpenChild $page[0].Submenu 0x840 'Apps'
+                $page = OpenLastVersionPage $root.Menu
+                $child = OpenChild $page 0x840 'Apps'
                 ChooseChild $child 0x9003 'properties' $false $older $true
+                $root = OpenRoot
+                $chooser = OpenVersionChooser $root -Keyboard
+                $page = OpenLastVersionPage $chooser.Menu
+                ChoosePreference $page 0x840
+                ActivateExpected $older
             } elseif ($menuCase -eq 'Admin') {
                 $child = OpenChild $root.Menu 0x801 'ShiftF10'
                 ChooseChild $child 0x9001 'runas' $false $older
@@ -581,6 +631,23 @@ attempts = [ {}, {}, {} ]
                 Check (((Row $root.Menu 13).State -band 8) -ne 0) 'Always use latest is not initially checked.'
                 Check (((Row $root.Menu 0x800).State -band 8) -ne 0) 'The newest version is not initially active.'
                 Check ((Row $root.Menu 0x800).Text.Contains('Latest')) 'The newest version lacks its independent Latest label.'
+                $before = CaptureCount
+                $closed = StageCount 'menu-chain-closed'
+                $ordinary = Row $root.Menu 0x801
+                [LauncherVersionMenuNative]::Mouse($script:menuPid, $root.Menu, $ordinary.Position, $false)
+                CheckCapture $before '' $false $older $closed
+                $root = OpenPreferenceRoot 0x800 $true
+                $before = CaptureCount
+                $null = OpenVersionChooser $root
+                CloseRoot
+                CheckNoDispatch $before
+                $root = OpenPreferenceRoot 0x800 $true
+                $chooser = OpenVersionChooser $root
+                ChoosePreference $chooser.Menu 0x801
+                Check ([IO.File]::Exists($runtime) -and [IO.File]::ReadAllText($runtime).Contains('Version 001')) 'The chooser did not persist the exact older installation.'
+                $root = OpenPreferenceRoot 0x801 $false
+                ChoosePreference $root.Menu 13
+                $root = OpenPreferenceRoot 0x800 $true
                 $child = OpenChild $root.Menu 0x801 'Apps'
                 Check (((Row $child.Menu 0x9004).State -band 8) -eq 0) 'An unpinned older version claims to be the saved default.'
                 ChoosePreference $child.Menu 0x9004
@@ -627,21 +694,19 @@ attempts = [ {}, {}, {} ]
                 ActivateExpected $newer
                 $result.AutomaticLatestRestored = $true
             } else {
-                $heading = @(Rows $root.Menu | Where-Object { $_.Id -eq 0 -and ($_.State -band 3) -ne 0 -and ($_.State -band 0x800) -eq 0 }) | Select-Object -First 1
-                Check ($null -ne $heading) 'The disabled Installed versions heading was not present.'
+                $heading = Row $root.Menu 15
+                Check ($heading.Text.StartsWith('Installed Versions') -and ($heading.State -band 3) -eq 0) 'The enabled Installed Versions heading was not present.'
                 $childBefore = StageCount 'child-menu-opened'
                 $captureBefore = CaptureCount
                 $invalidBefore = StageCount 'invalid-version-row'
                 [LauncherVersionMenuNative]::Mouse($script:menuPid, $root.Menu, $heading.Position, $true)
-                # Windows can suppress owner notifications for disabled rows.
-                # Observe the actual input without fabricating that message:
-                # either its trace arrives, or the responsive native parent
-                # remains unchanged throughout a bounded negative observation.
+                # The heading is a command, but must never route as a version
+                # when Windows sends the right-click notification.
                 $headingWatch = [Diagnostics.Stopwatch]::StartNew()
                 do { if ((StageCount 'invalid-version-row') -gt $invalidBefore) { break }; Start-Sleep -Milliseconds 25 } while ($headingWatch.ElapsedMilliseconds -lt 500)
                 $result.InvalidHeadingForwarded = (StageCount 'invalid-version-row') -gt $invalidBefore
                 Check ([LauncherVersionMenuNative]::Barrier($script:menuPid) -and $null -ne (PopupFor $root.Menu)) 'Right-clicking a heading dismissed or blocked the parent menu.'
-                Check ((StageCount 'child-menu-opened') -eq $childBefore -and (CaptureCount) -eq $captureBefore) 'A structural menu heading opened a version child or dispatched an action.'
+                Check ((StageCount 'child-menu-opened') -eq $childBefore -and (CaptureCount) -eq $captureBefore) 'The heading opened a version child or dispatched an action.'
                 OpenShell $root.Menu 'root-shell-opened'
                 $child = OpenChild $root.Menu 0x801 'Mouse'
                 Check (((Row $child.Menu 0x9001).State -band 3) -ne 0) 'A document version unexpectedly enabled elevation.'

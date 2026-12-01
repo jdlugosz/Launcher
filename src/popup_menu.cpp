@@ -80,15 +80,22 @@ struct PopupMenuDrawing::State {
         HBITMAP bitmap = nullptr; // Borrowed from the caller's persistent image cache.
         std::wstring text;
         bool heading = false;
+        bool checkbox = false;
         SIZE label{}, shortcut{}, bitmap_size{};
         UINT height = 0;
+        UINT item_state = 0;
     };
     struct Layout { int width = 0, gutter = 0; };
 
     HWND owner = nullptr;
+    HMENU root = nullptr;
     HMENU excluded = nullptr;
     UINT dpi = 96;
     ULONG_PTR heading_tag = 0;
+    std::wstring heading_cue;
+    std::wstring heading_alternate_measure;
+    UINT checkbox_first = 0, checkbox_end = 0;
+    bool cue_visible = false;
     HTHEME theme = nullptr;
     HFONT normal_font = nullptr, bold_font = nullptr;
     int item_part = MENU_POPUPITEM;
@@ -133,9 +140,14 @@ struct PopupMenuDrawing::State {
         SetMenuItemInfoW(menu, position, TRUE, &item);
     }
 
-    void initialize(HWND window, HMENU menu, UINT resolution, ULONG_PTR tag, HMENU native)
+    void initialize(HWND window, HMENU menu, UINT resolution, ULONG_PTR tag, HMENU native, PopupMenuDrawingOptions options)
     {
         owner = window; excluded = native; dpi = resolution ? resolution : 96; heading_tag = tag;
+        root = menu;
+        heading_cue = options.heading_cue;
+        heading_alternate_measure = options.heading_alternate_measure;
+        checkbox_first = options.checkbox_first;
+        checkbox_end = options.checkbox_end;
         NONCLIENTMETRICSW metrics{sizeof(metrics)};
         if (SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, dpi)) {
             normal_font = CreateFontIndirectW(&metrics.lfMenuFont);
@@ -186,7 +198,7 @@ struct PopupMenuDrawing::State {
         const int count = GetMenuItemCount(menu);
         for (int position = 0; position < count; ++position) {
             MENUITEMINFOW item{sizeof(item)};
-            item.fMask = MIIM_FTYPE | MIIM_DATA | MIIM_STRING | MIIM_STATE | MIIM_SUBMENU | MIIM_BITMAP;
+            item.fMask = MIIM_FTYPE | MIIM_DATA | MIIM_STRING | MIIM_STATE | MIIM_SUBMENU | MIIM_BITMAP | MIIM_ID;
             if (!GetMenuItemInfoW(menu, position, TRUE, &item)) { continue; }
             auto existing = rows.find(item.dwItemData);
             Row* row = existing == rows.end() ? nullptr : existing->second.get();
@@ -205,6 +217,7 @@ struct PopupMenuDrawing::State {
                 auto record = std::make_unique<Row>();
                 record->menu = menu; record->original_type = item.fType; record->original_data = item.dwItemData;
                 record->submenu = item.hSubMenu; record->heading = heading_tag && item.dwItemData == heading_tag;
+                record->checkbox = !item.hSubMenu && item.wID >= checkbox_first && item.wID < checkbox_end;
                 record->text.resize(static_cast<std::size_t>(item.cch) + 1);
                 item.dwTypeData = record->text.data(); item.cch = static_cast<UINT>(record->text.size());
                 if (!GetMenuItemInfoW(menu, position, TRUE, &item)) { continue; }
@@ -227,6 +240,15 @@ struct PopupMenuDrawing::State {
                     RECT extent{};
                     DrawTextW(dc, label.data(), static_cast<int>(label.size()), &extent, DT_SINGLELINE | DT_CALCRECT);
                     row->label = {extent.right, extent.bottom};
+                    if (row->heading) {
+                        for (const auto* caption : {&heading_cue, &heading_alternate_measure}) {
+                            if (caption->empty()) { continue; }
+                            extent = {};
+                            DrawTextW(dc, caption->data(), static_cast<int>(caption->size()), &extent,
+                                DT_SINGLELINE | DT_CALCRECT | DT_NOPREFIX);
+                            row->label.cx = std::max(row->label.cx, extent.right);
+                        }
+                    }
                     extent = {};
                     DrawTextW(dc, shortcut.data(), static_cast<int>(shortcut.size()), &extent, DT_SINGLELINE | DT_CALCRECT | DT_NOPREFIX);
                     row->shortcut = {extent.right, extent.bottom};
@@ -252,10 +274,39 @@ struct PopupMenuDrawing::State {
         return row == rows.end() ? nullptr : row->second.get();
     }
 
+    RECT checkmark_rect(const RECT& row, int row_gutter) const
+    {
+        const auto left = row.left + (row_gutter - check_size.cx) / 2;
+        const auto top = (row.top + row.bottom - check_size.cy) / 2;
+        return {left, top, left + check_size.cx, top + check_size.cy};
+    }
+
+    void draw_checkbox(const DRAWITEMSTRUCT& item, int row_gutter, COLORREF color, bool themed) const
+    {
+        const auto dc = item.hDC;
+        const auto& row = item.rcItem;
+        const auto size = scale(13);
+        const auto left = row.left + (row_gutter - size) / 2;
+        const auto top = (row.top + row.bottom - size) / 2;
+        SelectObject(dc, GetStockObject(DC_PEN));
+        SelectObject(dc, GetStockObject(NULL_BRUSH));
+        SetDCPenColor(dc, color);
+        Rectangle(dc, left, top, left + size, top + size);
+        if ((item.itemState & ODS_CHECKED) == 0) { return; }
+        const RECT interior{left + 1, top + 1, left + size - 1, top + size - 1};
+        const auto check = checkmark_rect(row, row_gutter);
+        const auto state = (item.itemState & (ODS_DISABLED | ODS_GRAYED)) ? MC_CHECKMARKDISABLED : MC_CHECKMARKNORMAL;
+        if (themed && SUCCEEDED(DrawThemeBackground(theme, dc, MENU_POPUPCHECK, state, &check, &interior))) { return; }
+        const POINT tick[] = {{left + scale(3), top + scale(6)}, {left + scale(5), top + scale(8)},
+            {left + scale(10), top + scale(3)}};
+        Polyline(dc, tick, ARRAYSIZE(tick));
+    }
+
     void draw(const DRAWITEMSTRUCT& item, const Row& row) const
     {
-        const bool disabled = (item.itemState & (ODS_DISABLED | ODS_GRAYED)) != 0 && !row.heading;
-        const bool selected = (item.itemState & ODS_SELECTED) != 0 && !row.heading;
+        const bool caption = row.heading && heading_cue.empty();
+        const bool disabled = (item.itemState & (ODS_DISABLED | ODS_GRAYED)) != 0 && !caption;
+        const bool selected = (item.itemState & ODS_SELECTED) != 0 && !caption;
         const int state = disabled ? (selected ? MPI_DISABLEDHOT : MPI_DISABLED) : selected ? MPI_HOT : MPI_NORMAL;
         const int row_gutter = menus.at(row.menu).gutter;
         RECT content = item.rcItem;
@@ -284,7 +335,7 @@ struct PopupMenuDrawing::State {
             const bool bold = row.heading || (item.itemState & ODS_DEFAULT);
             SelectObject(item.hDC, font(bold));
             COLORREF color = GetSysColor(disabled ? COLOR_GRAYTEXT : selected ? COLOR_HIGHLIGHTTEXT : COLOR_MENUTEXT);
-            if (themed && !row.heading) { GetThemeColor(theme, item_part, state, TMT_TEXTCOLOR, &color); }
+            if (themed && !caption) { GetThemeColor(theme, item_part, state, TMT_TEXTCOLOR, &color); }
             SetTextColor(item.hDC, color);
             DWORD flags = DT_SINGLELINE | DT_VCENTER;
             if (row.heading) { flags |= DT_NOPREFIX; }
@@ -297,12 +348,12 @@ struct PopupMenuDrawing::State {
                     DrawTextW(item.hDC, value.data(), static_cast<int>(value.size()), &content, format);
                 }
             };
-            text(label, flags);
+            text(row.heading && selected && cue_visible ? std::wstring_view{heading_cue} : label, flags);
             if (!shortcut.empty()) { text(shortcut, DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_NOPREFIX); }
-            if (item.itemState & ODS_CHECKED) {
-                RECT check{item.rcItem.left + (row_gutter - check_size.cx) / 2,
-                    (item.rcItem.top + item.rcItem.bottom - check_size.cy) / 2, 0, 0};
-                check.right = check.left + check_size.cx; check.bottom = check.top + check_size.cy;
+            if (row.checkbox) {
+                draw_checkbox(item, row_gutter, color, themed);
+            } else if (item.itemState & ODS_CHECKED) {
+                auto check = checkmark_rect(item.rcItem, row_gutter);
                 if (themed) {
                     RECT background{check.left - check_margin.cxLeftWidth, check.top - check_margin.cyTopHeight,
                         check.right + check_margin.cxRightWidth, check.bottom + check_margin.cyBottomHeight};
@@ -334,6 +385,50 @@ struct PopupMenuDrawing::State {
         if (row.submenu) { ExcludeClipRect(item.hDC, arrow.left, item.rcItem.top, item.rcItem.right, item.rcItem.bottom); }
     }
 
+    bool show_heading_cue(bool visible) noexcept
+    {
+        if (heading_cue.empty() || cue_visible == visible) { return false; }
+        cue_visible = visible;
+
+        GUITHREADINFO gui{sizeof(gui)};
+        if (!owner || !GetGUIThreadInfo(GetCurrentThreadId(), &gui) || gui.hwndMenuOwner != owner ||
+                !(gui.flags & GUI_INMENUMODE)) { return false; }
+        const int count = GetMenuItemCount(root);
+        for (int position = 0; position < count; ++position) {
+            MENUITEMINFOW entry{sizeof(entry)};
+            entry.fMask = MIIM_DATA;
+            if (!GetMenuItemInfoW(root, position, TRUE, &entry)) { continue; }
+            const auto* row = find(entry.dwItemData);
+            if (!row || !row->heading) { continue; }
+            if (visible && !(row->item_state & ODS_SELECTED)) { return false; }
+
+            RECT bounds{};
+            if (!GetMenuItemRect(nullptr, root, static_cast<UINT>(position), &bounds)) { return false; }
+            const POINT center{(bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2};
+            const HWND popup = WindowFromPoint(center);
+            MENUBARINFO menu_info{sizeof(menu_info)};
+            if (!popup || GetWindowThreadProcessId(popup, nullptr) != GetCurrentThreadId() ||
+                    !GetMenuBarInfo(popup, OBJID_CLIENT, 0, &menu_info) || menu_info.hMenu != root) { return false; }
+
+            // A tracked menu does not necessarily repaint when invalidated.
+            // Paint the existing owner-drawn row with its last native item state.
+            const WindowDC acquired{popup};
+            if (!acquired.value) { return false; }
+            MapWindowPoints(HWND_DESKTOP, popup, reinterpret_cast<POINT*>(&bounds), 2);
+            const SavedDC saved{acquired.value};
+            if (!saved.saved || IntersectClipRect(acquired.value, bounds.left, bounds.top, bounds.right, bounds.bottom) <= NULLREGION) {
+                return false;
+            }
+            DRAWITEMSTRUCT item{};
+            item.itemState = row->item_state;
+            item.hDC = acquired.value;
+            item.rcItem = bounds;
+            draw(item, *row);
+            return true;
+        }
+        return false;
+    }
+
     LRESULT menu_character(HMENU menu, wchar_t key) const
     {
         std::vector<UINT> matches, initials;
@@ -345,7 +440,8 @@ struct PopupMenuDrawing::State {
             if (!GetMenuItemInfoW(menu, position, TRUE, &item)) { continue; }
             if (item.fState & MFS_HILITE) { selected = position; }
             const auto* row = find(item.dwItemData);
-            if (row && !row->heading && !(item.fState & MFS_DISABLED) && !(item.fType & MFT_SEPARATOR)) {
+            if (row && (!row->heading || !heading_cue.empty()) && !(item.fState & MFS_DISABLED) &&
+                    !(item.fType & MFT_SEPARATOR)) {
                 const auto label = columns(row->text).first;
                 if (mnemonic(label, key)) { matches.push_back(static_cast<UINT>(position)); }
                 if (initial(label, key)) { initials.push_back(static_cast<UINT>(position)); }
@@ -383,7 +479,11 @@ struct PopupMenuDrawing::State {
         } else if (message == WM_DRAWITEM) {
             const auto* item = reinterpret_cast<const DRAWITEMSTRUCT*>(parameter);
             if (item && item->CtlType == ODT_MENU) {
-                if (const auto* row = self.find(item->itemData)) { self.draw(*item, *row); return TRUE; }
+                if (auto* row = self.find(item->itemData)) {
+                    row->item_state = item->itemState;
+                    self.draw(*item, *row);
+                    return TRUE;
+                }
             }
         } else if (message == WM_MENUCHAR && self.menus.contains(reinterpret_cast<HMENU>(parameter))) {
             try { return self.menu_character(reinterpret_cast<HMENU>(parameter), LOWORD(word)); } catch (...) {}
@@ -392,12 +492,18 @@ struct PopupMenuDrawing::State {
     }
 };
 
-PopupMenuDrawing::PopupMenuDrawing(HWND owner, HMENU menu, UINT dpi, ULONG_PTR heading_tag, HMENU native_submenu)
+PopupMenuDrawing::PopupMenuDrawing(HWND owner, HMENU menu, UINT dpi, ULONG_PTR heading_tag, HMENU native_submenu,
+    PopupMenuDrawingOptions options)
     : state_(std::make_unique<State>())
 {
-    state_->initialize(owner, menu, dpi, heading_tag, native_submenu);
+    state_->initialize(owner, menu, dpi, heading_tag, native_submenu, options);
 }
 
 PopupMenuDrawing::~PopupMenuDrawing() = default;
+
+bool PopupMenuDrawing::show_heading_cue(bool visible) noexcept
+{
+    return state_->show_heading_cue(visible);
+}
 
 } // namespace launcher

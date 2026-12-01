@@ -31,7 +31,7 @@ namespace launcher {
 namespace {
 
 using Microsoft::WRL::ComPtr;
-constexpr auto kMenuIconCount = static_cast<std::size_t>(MenuIcon::restart) + 1;
+constexpr auto kMenuIconCount = static_cast<std::size_t>(MenuIcon::bolt) + 1;
 constexpr IconResourceId kConfigurationFileIcon{154}; // SHELL32 document with gears.
 
 void check(HRESULT result, const char* operation)
@@ -93,6 +93,11 @@ struct MenuIcons::State {
             check(render_svg_data(factory.Get(),
                 R"(<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M13.5 4.5V8H10M13.5 8A5.5 5.5 0 1 0 11.9 11.9" fill="none" stroke="#1672c4" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>)",
                 size, result), "Render Restart / Reload menu icon");
+            break;
+        case MenuIcon::bolt:
+            check(render_svg_data(factory.Get(),
+                R"(<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M9.5 1.5 3.5 8.75h4.15l-1.2 5.75 6.05-7.75H8.35z" fill="#f5b625" stroke="#946000" stroke-width=".9" stroke-linejoin="round"/></svg>)",
+                size, result), "Render Set as default menu icon");
             break;
         }
         return result;

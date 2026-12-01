@@ -17,7 +17,7 @@ namespace {
 
 constexpr std::array icon_kinds{launcher::MenuIcon::edit, launcher::MenuIcon::folder,
     launcher::MenuIcon::information, launcher::MenuIcon::quit, launcher::MenuIcon::shield,
-    launcher::MenuIcon::configuration_file, launcher::MenuIcon::restart};
+    launcher::MenuIcon::configuration_file, launcher::MenuIcon::restart, launcher::MenuIcon::bolt};
 
 class WicFixture final {
 public:

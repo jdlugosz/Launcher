@@ -6,7 +6,7 @@
 
 namespace launcher {
 
-enum class MenuIcon { edit, folder, information, quit, shield, configuration_file, restart };
+enum class MenuIcon { edit, folder, information, quit, shield, configuration_file, restart, bolt };
 
 // Borrowed bitmaps are cached at their physical menu size and survive popup
 // destruction. Keep this object alive while any menu uses one of its bitmaps.

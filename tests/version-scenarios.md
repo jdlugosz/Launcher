@@ -121,11 +121,14 @@ Admin routing is captured without requesting UAC. Properties dispatch is also
 captured here; the separate `LauncherExactFileUiProbe` verifies an actual native
 Properties dialog and exact Explorer selection on its own files.
 
-`-Mode Default` exercises **Set as default** and **Always use latest**, including
-ordinary icon activation, restart persistence, unavailable saved installations,
-and restoring automatic selection. Preference commands must never launch a
-target. This mode is also registered as `Launcher.VersionScenario.DefaultVersion`
-in the isolated test build; it requires an interactive desktop with input access.
+`-Mode Default` exercises the **Installed Versions** chooser, **Set as default**
+and **Always use latest**. It verifies the delayed **Choose…** cue, chooser
+cancellation, one-time version launches, ordinary icon activation, restart
+persistence, unavailable saved installations, and restoring automatic
+selection. Preference commands must never launch a target. `-Mode Paged`
+also verifies keyboard entry to the chooser and saving a version from a later
+page. The Default mode is registered as `Launcher.VersionScenario.DefaultVersion`
+in the isolated test build and requires an interactive desktop with input access.
 The driver verifies fixture executable paths across 32-bit and 64-bit hosts.
 
 `owners-cleaned` is written after Window, COM and logger cleanup and before the

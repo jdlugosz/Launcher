@@ -1,13 +1,16 @@
 [CmdletBinding()]
 param(
-    [string] $ImageMagickPath = 'C:\Program Files\ImageMagick-7.1.2-Q16-HDRI\magick.exe'
+    [string] $ImageMagickPath = 'C:\Program Files\ImageMagick-7.1.2-Q16-HDRI\magick.exe',
+    [switch] $Setup
 )
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $source = Join-Path $projectRoot 'resources\launcher.ico'
-$output = Join-Path $projectRoot 'resources\launcher-recovery.ico'
-$intermediate = Join-Path $projectRoot 'build\launcher-recovery-icon'
+$purpose = if ($Setup) { 'setup' } else { 'recovery' }
+$borderColor = if ($Setup) { '#238641' } else { '#D72F40' }
+$output = Join-Path $projectRoot "resources\launcher-$purpose.ico"
+$intermediate = Join-Path $projectRoot "build\launcher-$purpose-icon"
 [void] (New-Item -ItemType Directory -Path $intermediate -Force)
 
 function Invoke-IconMagick([string[]] $CommandArguments) {
@@ -29,12 +32,12 @@ $frames = for ($index = 0; $index -lt $sourceSizes.Count; ++$index) {
     $frame = Join-Path $intermediate "$size.png"
     Invoke-IconMagick @("$source[$index]", '-filter', 'Lanczos', '-resize', "${inner}x$inner",
         '-background', 'none', '-gravity', 'center', '-extent', "${size}x$size", '+gravity',
-        '-fill', '#D72F40', '+antialias', '-draw', $outline, '-depth', '8', "PNG32:$frame")
+        '-fill', $borderColor, '+antialias', '-draw', $outline, '-depth', '8', "PNG32:$frame")
     $frame
 }
 Invoke-IconMagick ($frames + @('-type', 'TrueColorAlpha', $output))
 $outputSizes = @(Invoke-IconMagick @('identify', '-format', '%wx%h\n', $output))
 if (($sourceSizes -join ',') -ne ($outputSizes -join ',')) {
-    throw 'The recovery icon frame sizes must match the source icon.'
+    throw 'The framed icon sizes must match the source icon.'
 }
-Write-Output "Packed the red recovery frame at $($outputSizes.Count) icon sizes."
+Write-Output "Packed the $purpose icon at $($outputSizes.Count) sizes."

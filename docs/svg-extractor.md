@@ -49,11 +49,12 @@ limitations; it is supplied as `docs\Launcher.md` in the combined download.
 For a portable profile, copy the chosen SVGs into that profile's `Icons` folder
 if you want to move the profile to another computer.
 
-To use the Extractor's own vector icon in Launcher, reference the native
-`SVG` resource named `APP_ICON` inside the executable.
+The Extractor embeds its own vector icon as a native `SVG` resource named
+`APP_ICON`. Launcher can find it automatically from the Extractor's executable
+target. To select the resource explicitly, use this item.
 
 ```toml
-icon = { file = '$EXE\LauncherSvgExtractor.exe', type = 'SVG', name = 'APP_ICON' }
+{ target = '$EXE\LauncherSvgExtractor.exe', icon = '{SVG}' },
 ```
 
 ## What it can find

@@ -8,6 +8,7 @@ import std;
 
 #include "launcher/icon_images.hpp"
 #include "launcher/config_error.hpp"
+#include "launcher/item_presentation.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -18,12 +19,18 @@ import std;
 #include <fstream>
 #include <span>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
 namespace {
 using Microsoft::WRL::ComPtr;
 namespace fs = std::filesystem;
+
+constexpr std::string_view app_svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'>"
+    "<rect width='10' height='10' fill='#ff00ff'/></svg>";
+constexpr std::array<BYTE, 4> app_svg_pixel{255, 0, 255, 255};
+constexpr WORD app_svg_language = MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US);
 
 void number(std::vector<BYTE>& bytes, std::uint32_t value, unsigned count)
 {
@@ -98,13 +105,13 @@ public:
         REQUIRE(output.good());
         return path;
     }
-    fs::path executable()
+    fs::path executable(std::string_view artwork = {}, std::wstring_view name = L"Native colors 资料.exe")
     {
         std::wstring original(32768, L'\0');
         const DWORD count = GetModuleFileNameW(nullptr, original.data(), static_cast<DWORD>(original.size()));
         REQUIRE(count > 0);
         original.resize(count);
-        const auto path = root / L"Native colors 资料.exe";
+        const auto path = root / name;
         REQUIRE(fs::copy_file(original, path));
         HANDLE update = BeginUpdateResourceW(path.c_str(), TRUE);
         REQUIRE(update != nullptr);
@@ -132,6 +139,10 @@ public:
         second[4] = 1;
         success &= UpdateResourceW(update, RT_GROUP_ICON, MAKEINTRESOURCEW(202), 0,
             second.data(), static_cast<DWORD>(second.size())) != FALSE;
+        if (!artwork.empty()) {
+            success &= UpdateResourceW(update, L"SVG", L"APP_ICON", app_svg_language,
+                const_cast<char*>(artwork.data()), static_cast<DWORD>(artwork.size())) != FALSE;
+        }
         success &= EndUpdateResourceW(update, !success) != FALSE;
         REQUIRE(success);
         return path;
@@ -310,6 +321,40 @@ TEST_CASE("Executable icon resources are resized without Shell padding", "[icons
     verify_sizes(fixture, launcher::ShellItemIcon{fixture.executable()});
 }
 
+TEST_CASE("The ordinary Shell executable icon prefers a renderable SVG APP_ICON", "[icons][svg][native]")
+{
+    Fixture fixture;
+    const auto path = fixture.executable(app_svg);
+    ComPtr<IWICBitmapSource> bitmap;
+    REQUIRE_NOTHROW(fixture.cache.load(launcher::ShellItemIcon{path}, 48, bitmap));
+    CHECK(pixel(bitmap.Get(), 24, 24) == app_svg_pixel);
+    REQUIRE_NOTHROW(fixture.cache.load(launcher::FileIcon{path}, 48, bitmap));
+    CHECK(pixel(bitmap.Get(), 24, 24) == std::array<BYTE, 4>{255, 0, 0, 255});
+
+    const auto malformed = fixture.executable("<svg><broken", L"Malformed vector.exe");
+    verify_sizes(fixture, launcher::ShellItemIcon{malformed});
+
+    const launcher::TargetResourceIcon resource{std::string("SVG"), std::string("APP_ICON"), app_svg_language};
+    launcher::ItemPresentationRequest request;
+    request.pixel_size = 48;
+    request.configuration_directory = fixture.root;
+    request.item.icon_explicit = true;
+    request.item.icon_source = resource;
+    request.item.launch.emplace();
+    request.item.launch->target = "Original location */tool.exe";
+    request.source = resource;
+    request.action = request.item.launch;
+    const auto selected = path.u8string();
+    request.action->target.assign(selected.begin(), selected.end());
+    const auto presentation = launcher::prepare_item_presentation(request);
+    REQUIRE(presentation.launch.action);
+    CHECK(presentation.launch.action->target == path.native());
+    CHECK(presentation.diagnostics.empty());
+    REQUIRE(presentation.pixels.size() == 48 * 48 * 4);
+    const auto center = presentation.pixels.begin() + 24 * presentation.stride + 24 * 4;
+    CHECK(std::array<BYTE, 4>{center[0], center[1], center[2], center[3]} == app_svg_pixel);
+}
+
 TEST_CASE("Explicit icon groups select by index or ID and keep distinct cache entries", "[icons][icon-group][native]")
 {
     Fixture fixture;
@@ -426,6 +471,37 @@ TEST_CASE("Shortcut icons retain their configured artwork", "[icons][native]")
     REQUIRE(SUCCEEDED(persistent->Save(shortcut.c_str(), TRUE)));
     fixture.cache.clear();
     verify_sizes(fixture, launcher::ShellItemIcon{shortcut});
+}
+
+TEST_CASE("An explicit Shell resource uses the shortcut's icon module and exact selector", "[icons][svg][native]")
+{
+    Fixture fixture;
+    const auto target = fixture.executable();
+    const auto artwork = fixture.executable(app_svg, L"Different artwork.exe");
+    const auto shortcut = fixture.root / L"External artwork.lnk";
+    ComPtr<IShellLinkW> link;
+    ComPtr<IPersistFile> persistent;
+    REQUIRE(SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(link.GetAddressOf()))));
+    REQUIRE(SUCCEEDED(link->SetPath(target.c_str())));
+    REQUIRE(SUCCEEDED(link->SetIconLocation(artwork.c_str(), -202)));
+    REQUIRE(SUCCEEDED(link.As(&persistent)));
+    REQUIRE(SUCCEEDED(persistent->Save(shortcut.c_str(), TRUE)));
+
+    ComPtr<IWICBitmapSource> bitmap;
+    REQUIRE_NOTHROW(fixture.cache.load(launcher::ShellItemIcon{shortcut}, 16, bitmap));
+    CHECK(pixel(bitmap.Get(), 8, 8) == std::array<BYTE, 4>{0, 0, 255, 255});
+    const launcher::TargetResourceIcon selected{std::string("SVG"), std::string("APP_ICON"), app_svg_language};
+    REQUIRE_NOTHROW(fixture.cache.load(launcher::ShellItemIcon{shortcut, selected}, 16, bitmap));
+    CHECK(pixel(bitmap.Get(), 8, 8) == app_svg_pixel);
+
+    auto missing = selected;
+    missing.language = std::uint16_t{0};
+    CHECK_THROWS_AS(fixture.cache.load(launcher::ShellItemIcon{shortcut, missing}, 16, bitmap), std::system_error);
+    CHECK_FALSE(bitmap);
+    missing = selected;
+    missing.name = std::string("MISSING");
+    CHECK_THROWS_AS(fixture.cache.load(launcher::ShellItemIcon{shortcut, missing}, 16, bitmap), std::system_error);
+    CHECK_FALSE(bitmap);
 }
 
 TEST_CASE("Icon cache reuses sizes and releases entries independently of callers", "[icons][native]")

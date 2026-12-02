@@ -62,14 +62,23 @@ struct PeResourceIcon final {
     bool operator==(const PeResourceIcon&) const = default;
 };
 
+// Bind this configured selector to a concrete launch target during presentation.
+struct TargetResourceIcon final {
+    ResourceIdentifier type;
+    ResourceIdentifier name;
+    std::optional<std::uint16_t> language;
+    bool operator==(const TargetResourceIcon&) const = default;
+};
+
 // Prepared launch targets use Shell lookup; explicit files use image decoding first.
 struct ShellItemIcon final {
     std::filesystem::path path;
+    std::optional<TargetResourceIcon> resource{};
     bool operator==(const ShellItemIcon&) const = default;
 };
 
 // Add other resource extractors as distinct alternatives, with their own selectors.
 // The same description, with resolved paths, also forms the decoded-image cache key.
-using IconSource = std::variant<StockIcon, FileIcon, IconGroup, PeResourceIcon, ShellItemIcon>;
+using IconSource = std::variant<StockIcon, FileIcon, IconGroup, PeResourceIcon, ShellItemIcon, TargetResourceIcon>;
 
 } // namespace launcher

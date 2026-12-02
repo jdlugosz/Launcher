@@ -2,6 +2,8 @@
 string(REGEX REPLACE "(^| )[-/]RTC[1csu]+( |$)" " " CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
 
 configure_file(LauncherSetup.rc.in LauncherSetup.rc @ONLY)
+set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/LauncherSetup.rc" PROPERTIES
+    OBJECT_DEPENDS "${PROJECT_SOURCE_DIR}/resources/launcher-setup.ico")
 set(packing_inputs)
 foreach(name IN ITEMS Worker.ps1 Maintenance.ps1 Discovery.ps1 Deployment.ps1 Lifecycle.ps1 Registration.ps1
                       Processes.ps1 WindowTextQuery.cs Install.ps1 Install.cmd Uninstall.cmd Presentation.ps1 PortableProfile.ps1)

@@ -1,6 +1,6 @@
 #include <windows.h>
 
-1 ICON "launcher.ico"
+1 ICON "launcher-setup.ico"
 
 1 VERSIONINFO
  FILEVERSION @LAUNCHER_SETUP_VERSION_RESOURCE@

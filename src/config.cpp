@@ -119,6 +119,11 @@ constexpr bool identifier_character(char character) noexcept {
     return identifier_start(character) || (character >= '0' && character <= '9');
 }
 
+constexpr bool braced_identifier(string_view text) noexcept {
+    return text.size() >= 3 && text.front() == '{' && text.back() == '}' &&
+        identifier_start(text[1]) && std::ranges::all_of(text.substr(2, text.size() - 3), identifier_character);
+}
+
 enum class TextUse { path, arguments, directory };
 
 string decode_dollar_symbols(string_view value) {
@@ -180,6 +185,11 @@ IconSource read_icon_source(const toml::table& item, string_view location, const
     const auto* node = item.get("icon");
     if (!node) { return StockIcon::application; }
     const auto icon_location = string(location) + ".icon";
+    const auto reject_unknown_placeholder = [&](string_view text) {
+        if (braced_identifier(text)) {
+            invalid(icon_location, "unknown icon placeholder '" + string(text) + "'; use '.\\" + string(text) + "' for a literal filename");
+        }
+    };
     const auto file_path = [&](const toml::table& table, string_view key) {
         const auto field_location = key == "icon" ? location : string_view(icon_location);
         const auto text = read_path_string(table, key, field_location, paths);
@@ -188,6 +198,9 @@ IconSource read_icon_source(const toml::table& item, string_view location, const
         return std::filesystem::path(std::u8string(text.begin(), text.end()));
     };
     if (node->is_string()) {
+        const auto text = *node->value<string>();
+        if (text == "{SVG}") { return TargetResourceIcon{string("SVG"), string("APP_ICON"), std::nullopt}; }
+        reject_unknown_placeholder(text);
         return FileIcon{file_path(item, "icon")};
     }
     const auto* table = node->as_table();
@@ -200,8 +213,10 @@ IconSource read_icon_source(const toml::table& item, string_view location, const
         if (!stock) { invalid(icon_location, "unknown stock icon '" + name + "'"); }
         return *stock;
     }
-    if (!table->contains("file")) { invalid(icon_location, "requires 'stock' or 'file'"); }
-    auto path = file_path(*table, "file");
+    const auto* file = table->get("file");
+    const auto configured_file = file ? file->value<string>() : std::nullopt;
+    const bool use_target = !file || configured_file == "{target}";
+    if (!use_target && configured_file) { reject_unknown_placeholder(*configured_file); }
     if (table->contains("type")) {
         const auto numeric = [&](string_view key) {
             const auto* value = table->get(key);
@@ -218,14 +233,24 @@ IconSource read_icon_source(const toml::table& item, string_view location, const
             }
             return text;
         };
-        if (table->contains("index") || table->contains("name") == table->contains("id")) {
+        const bool has_name = table->contains("name");
+        const bool has_id = table->contains("id");
+        ResourceIdentifier type = table->get("type")->is_string() ? ResourceIdentifier{named("type")} : ResourceIdentifier{numeric("type")};
+        const auto* named_type = std::get_if<string>(&type);
+        const bool svg = named_type && *named_type == "SVG";
+        if (table->contains("index") || (has_name && has_id) || (!has_name && !has_id && !svg)) {
             invalid(icon_location, "a resource 'type' requires exactly one of 'name' or 'id', and cannot use 'index'");
         }
-        ResourceIdentifier type = table->get("type")->is_string() ? ResourceIdentifier{named("type")} : ResourceIdentifier{numeric("type")};
-        ResourceIdentifier name = table->contains("name") ? ResourceIdentifier{named("name")} : ResourceIdentifier{numeric("id")};
+        ResourceIdentifier name = string("APP_ICON");
+        if (has_name) { name = named("name"); }
+        else if (has_id) { name = numeric("id"); }
         const auto language = table->contains("language") ? std::optional{numeric("language")} : std::nullopt;
-        return PeResourceIcon{std::move(path), std::move(type), std::move(name), language};
+        if (use_target) { return TargetResourceIcon{std::move(type), std::move(name), language}; }
+        return PeResourceIcon{file_path(*table, "file"), std::move(type), std::move(name), language};
     }
+    if (!file) { invalid(icon_location, "requires 'stock', 'file', or a resource 'type'"); }
+    if (use_target) { invalid(icon_location, "file '{target}' requires a resource 'type'"); }
+    auto path = file_path(*table, "file");
     if (table->contains("name") || table->contains("language")) {
         invalid(icon_location, "'name' and 'language' require a resource 'type'");
     }
@@ -759,6 +784,9 @@ Item read_item(const toml::table& table, const string& location, const toml::tab
         }
     } else {
         invalid(location, "'kind' must be 'icon', 'adobeCC', 'edit', 'spacer', or 'break'");
+    }
+    if (std::holds_alternative<TargetResourceIcon>(item.icon_source) && !item.launch && !item.shift_launch) {
+        invalid(location + ".icon", "a target resource icon requires 'target' or 'shift_target'");
     }
     return item;
 }

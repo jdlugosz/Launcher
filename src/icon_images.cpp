@@ -77,6 +77,77 @@ BOOL CALLBACK find_group(HMODULE module, LPCWSTR type, LPWSTR name, LONG_PTR par
     return FALSE;
 }
 
+HRSRC group_at_index(HMODULE module, int index)
+{
+    GroupSearch search{index};
+    EnumResourceNamesW(module, RT_GROUP_ICON, find_group, reinterpret_cast<LONG_PTR>(&search));
+    return search.resource;
+}
+
+struct ShellIconLocation final {
+    std::filesystem::path file;
+    int index = 0;
+    bool ordinary_executable = false;
+};
+
+HRESULT shortcut_icon_location(const std::filesystem::path& path, ShellIconLocation& location)
+{
+    ComPtr<IShellLinkW> shortcut;
+    ComPtr<IPersistFile> persistent;
+    HRESULT result = CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(shortcut.GetAddressOf()));
+    if (SUCCEEDED(result)) { result = shortcut.As(&persistent); }
+    if (SUCCEEDED(result)) { result = persistent->Load(path.c_str(), STGM_READ); }
+    if (FAILED(result)) { return result; }
+
+    std::wstring file(32768, L'\0');
+    result = shortcut->GetIconLocation(file.data(), static_cast<int>(file.size()), &location.index);
+    if (FAILED(result)) { return result; }
+    if (file.front() == L'\0') {
+        result = shortcut->GetPath(file.data(), static_cast<int>(file.size()), nullptr, SLGP_RAWPATH);
+        if (FAILED(result)) { return result; }
+        if (_wcsicmp(std::filesystem::path(file.c_str()).extension().c_str(), L".exe") != 0) { return E_FAIL; }
+        location.index = 0;
+        location.ordinary_executable = true;
+    }
+    location.file = file.c_str();
+    return S_OK;
+}
+
+HRESULT shell_icon_location(IShellItem* item, const ShellItemIcon& source, bool prefer_app_svg, ShellIconLocation& location)
+{
+    ComPtr<IExtractIconW> extractor;
+    HRESULT result = item->BindToHandler(nullptr, BHID_SFUIObject, IID_PPV_ARGS(extractor.GetAddressOf()));
+    if (FAILED(result)) { return result; }
+    std::wstring file(32768, L'\0');
+    UINT flags = 0;
+    result = extractor->GetIconLocation(0, file.data(), static_cast<UINT>(file.size()), &location.index, &flags);
+    if (FAILED(result)) { return result; }
+    if (result != S_OK || ((flags & GIL_SIMULATEDOC) && !source.resource)) { return E_FAIL; }
+
+    const auto& path = source.path;
+    const auto extension = path.extension();
+    const bool is_shortcut = _wcsicmp(extension.c_str(), L".lnk") == 0;
+    if (flags & GIL_NOTFILENAME) {
+        // Windows can return an opaque cache index for the executable itself.
+        // Its application icon is the first native group.
+        if (_wcsicmp(extension.c_str(), L".exe") == 0 && _wcsicmp(path.c_str(), file.c_str()) == 0) { location.index = 0; }
+        else if (is_shortcut) { return shortcut_icon_location(path, location); }
+        else { return E_FAIL; }
+    }
+
+    location.file = file.c_str();
+    location.ordinary_executable = prefer_app_svg && location.file.is_absolute() &&
+        _wcsicmp(location.file.extension().c_str(), L".exe") == 0;
+    if (location.ordinary_executable && is_shortcut) {
+        // A concrete EXE location alone does not distinguish a link's default
+        // application icon from a deliberately selected custom icon group.
+        ShellIconLocation shortcut;
+        location.ordinary_executable = SUCCEEDED(shortcut_icon_location(path, shortcut)) && shortcut.ordinary_executable &&
+            _wcsicmp(shortcut.file.c_str(), location.file.c_str()) == 0;
+    }
+    return location.file.empty() ? E_FAIL : S_OK;
+}
+
 SHSTOCKICONID stock_id(StockIcon stock)
 {
     switch (stock) {
@@ -119,18 +190,23 @@ void IconImages::load(const IconSource& requested_source, UINT size, ComPtr<IWIC
     output.Reset();
     if (!factory_ || size == 0 || size > 4096) { throw jmd::hresult_error(E_INVALIDARG, "Icon image arguments"); }
     auto source = requested_source;
+    if (std::holds_alternative<TargetResourceIcon>(source)) {
+        throw ConfigError("An icon resource selector requires a resolved Shell target.");
+    }
     // Substitutions are complete before decoding. Prepared Shell items may name
     // virtual folders, so only explicit filesystem sources need a base directory.
     std::visit([&](auto& value) {
         using T = std::decay_t<decltype(value)>;
-        if constexpr (!std::is_same_v<T, StockIcon> && !std::is_same_v<T, ShellItemIcon>) {
+        if constexpr (!std::is_same_v<T, StockIcon> && !std::is_same_v<T, ShellItemIcon> &&
+                !std::is_same_v<T, TargetResourceIcon>) {
             resolve_icon_path(value.path, directory);
             value.path = FileLookup({}, {}).require(value.path, FileFallback::exact_file);
         }
     }, source);
     WIN32_FILE_ATTRIBUTE_DATA attributes{};
     const auto* path = std::visit([](const auto& value) -> const std::filesystem::path* {
-        if constexpr (std::is_same_v<std::decay_t<decltype(value)>, StockIcon>) { return nullptr; }
+        using T = std::decay_t<decltype(value)>;
+        if constexpr (std::is_same_v<T, StockIcon> || std::is_same_v<T, TargetResourceIcon>) { return nullptr; }
         else { return &value.path; }
     }, source);
     if (path) { GetFileAttributesExW(path->c_str(), GetFileExInfoStandard, &attributes); }
@@ -155,18 +231,14 @@ void IconImages::load(const IconSource& requested_source, UINT size, ComPtr<IWIC
             : file_size > image_byte_limit ? HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE)
             : file_image(file->path.wstring(), size, original);
         if (SUCCEEDED(loaded) && svg) { loaded = convert(original.Get(), original); }
-        if (FAILED(loaded) && !svg) { loaded = shell_image(file->path.wstring(), size, original); }
+        if (FAILED(loaded) && !svg) { loaded = shell_image(ShellItemIcon{file->path}, size, original, false); }
     } else if (const auto* group = std::get_if<IconGroup>(&source)) {
         loaded = group_image(group->path, group->selector, size, original);
     } else if (const auto* resource = std::get_if<PeResourceIcon>(&source)) {
-        const auto bytes = read_pe_resource(*resource);
-        const bool svg = is_svg_image(bytes);
-        loaded = svg ? render_svg_data(factory_.Get(),
-            std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), size, original)
-            : encoded_image(bytes, size, original);
-        if (SUCCEEDED(loaded) && svg) { loaded = convert(original.Get(), original); }
+        loaded = pe_resource_image(*resource, size, original);
     } else if (const auto* item = std::get_if<ShellItemIcon>(&source)) {
-        loaded = shell_image(item->path.wstring(), size, original);
+        loaded = shell_image(*item, size, original, !item->resource);
+        if (FAILED(loaded) && item->resource) { throw jmd::hresult_error(loaded, "Load resource from the Shell icon source"); }
     }
     if (FAILED(loaded)) { throw jmd::hresult_error(loaded, "Load icon image"); }
     const HRESULT result = resize(original.Get(), size, output);
@@ -285,53 +357,19 @@ HRESULT IconImages::decode_image(IWICBitmapDecoder* decoder, UINT size, ComPtr<I
     return selected ? convert(selected.Get(), output) : E_FAIL;
 }
 
-HRESULT IconImages::resource_image(IShellItem* item, const std::wstring& path, UINT size, ComPtr<IWICBitmapSource>& output)
+HRESULT IconImages::pe_resource_image(const PeResourceIcon& source, UINT size, ComPtr<IWICBitmapSource>& output, bool svg_only)
 {
-    ComPtr<IExtractIconW> extractor;
-    HRESULT result = item->BindToHandler(nullptr, BHID_SFUIObject, IID_PPV_ARGS(extractor.GetAddressOf()));
-    if (FAILED(result)) { return result; }
-    std::wstring location(32768, L'\0');
-    int index = 0;
-    UINT flags = 0;
-    result = extractor->GetIconLocation(0, location.data(), static_cast<UINT>(location.size()), &index, &flags);
-    if (result != S_OK || (flags & GIL_SIMULATEDOC)) { return E_FAIL; }
-    location.resize(std::char_traits<wchar_t>::length(location.c_str()));
-    if (flags & GIL_NOTFILENAME) {
-        // Current Windows returns an opaque cache index even for ordinary EXEs.
-        // Their application icon is the first native group. Do not reinterpret
-        // opaque indices for shortcuts, documents, or virtual/custom locations.
-        const auto extension = std::filesystem::path(path).extension().wstring();
-        if (_wcsicmp(extension.c_str(), L".exe") == 0 && _wcsicmp(path.c_str(), location.c_str()) == 0) {
-            index = 0;
-        } else if (_wcsicmp(extension.c_str(), L".lnk") == 0) {
-            ComPtr<IShellLinkW> shortcut;
-            ComPtr<IPersistFile> persistent;
-            result = CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(shortcut.GetAddressOf()));
-            if (SUCCEEDED(result)) { result = shortcut.As(&persistent); }
-            if (SUCCEEDED(result)) { result = persistent->Load(path.c_str(), STGM_READ); }
-            location.assign(32768, L'\0');
-            if (SUCCEEDED(result)) { result = shortcut->GetIconLocation(location.data(), static_cast<int>(location.size()), &index); }
-            if (FAILED(result)) { return result; }
-            if (location.front() == L'\0') {
-                result = shortcut->GetPath(location.data(), static_cast<int>(location.size()), nullptr, SLGP_RAWPATH);
-                if (FAILED(result) || _wcsicmp(std::filesystem::path(location.c_str()).extension().c_str(), L".exe") != 0) {
-                    return E_FAIL;
-                }
-                index = 0;
-            }
-            location.resize(std::char_traits<wchar_t>::length(location.c_str()));
-        } else { return E_FAIL; }
-    }
-    if (_wcsicmp(std::filesystem::path(location).extension().c_str(), L".ico") == 0) {
-        return file_image(location, size, output);
-    }
-    if (index < -65535) { return E_FAIL; }
-    const IconGroupSelector selector = index < 0 ? IconGroupSelector{IconResourceId{static_cast<std::uint16_t>(-index)}}
-        : IconGroupSelector{IconIndex{index}};
-    return group_image(location, selector, size, output);
+    const auto bytes = read_pe_resource(source);
+    const bool svg = is_svg_image(bytes);
+    if (!svg) { return svg_only ? E_FAIL : encoded_image(bytes, size, output); }
+    ComPtr<IWICBitmapSource> rasterized;
+    const auto result = render_svg_data(factory_.Get(),
+        std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), size, rasterized);
+    return SUCCEEDED(result) ? convert(rasterized.Get(), output) : result;
 }
 
-HRESULT IconImages::group_image(const std::filesystem::path& path, const IconGroupSelector& selector, UINT size, ComPtr<IWICBitmapSource>& output)
+HRESULT IconImages::group_image(const std::filesystem::path& path, const IconGroupSelector& selector, UINT size,
+    ComPtr<IWICBitmapSource>& output, bool prefer_app_svg)
 {
     const FileLookup files({}, {});
     const auto selected_path = files.require(path, FileFallback::exact_file);
@@ -343,14 +381,22 @@ HRESULT IconImages::group_image(const std::filesystem::path& path, const IconGro
     }));
     if (!module) { return HRESULT_FROM_WIN32(load_error ? load_error : ERROR_GEN_FAILURE); }
     HRSRC group = nullptr;
+    bool first_group = false;
     if (const auto* id = std::get_if<IconResourceId>(&selector)) {
         group = FindResourceW(module.get(), MAKEINTRESOURCEW(id->value), RT_GROUP_ICON);
+        first_group = prefer_app_svg && group && group_at_index(module.get(), 0) == group;
     } else {
         const auto index = std::get<IconIndex>(selector).value;
         if (index < 0) { return E_INVALIDARG; }
-        GroupSearch search{index};
-        EnumResourceNamesW(module.get(), RT_GROUP_ICON, find_group, reinterpret_cast<LONG_PTR>(&search));
-        group = search.resource;
+        group = group_at_index(module.get(), index);
+        first_group = prefer_app_svg && index == 0;
+    }
+    if (first_group && FindResourceW(module.get(), L"APP_ICON", L"SVG")) {
+        try {
+            if (SUCCEEDED(pe_resource_image({selected_path, std::string("SVG"), std::string("APP_ICON"), std::nullopt},
+                    size, output, true))) { return S_OK; }
+        } catch (const ConfigError&) {
+        } catch (const std::system_error&) {}
     }
     if (!group) { return E_FAIL; }
     const DWORD length = SizeofResource(module.get(), group);
@@ -393,17 +439,34 @@ HRESULT IconImages::group_image(const std::filesystem::path& path, const IconGro
     return SUCCEEDED(result) ? convert(bitmap.Get(), output) : result;
 }
 
-HRESULT IconImages::shell_image(const std::wstring& path, UINT size, ComPtr<IWICBitmapSource>& output)
+HRESULT IconImages::shell_image(const ShellItemIcon& source, UINT size, ComPtr<IWICBitmapSource>& output, bool prefer_app_svg)
 {
     ComPtr<IShellItemImageFactory> item;
-    HRESULT result = SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(item.GetAddressOf()));
+    HRESULT result = SHCreateItemFromParsingName(source.path.c_str(), nullptr, IID_PPV_ARGS(item.GetAddressOf()));
     if (FAILED(result)) { return result; }
     ComPtr<IShellItem> shell_item;
-    if (SUCCEEDED(item.As(&shell_item))) {
+    ShellIconLocation location;
+    result = item.As(&shell_item);
+    if (SUCCEEDED(result)) { result = shell_icon_location(shell_item.Get(), source, prefer_app_svg, location); }
+    if (source.resource) {
+        if (FAILED(result)) { return result; }
+        if (!location.file.is_absolute()) { return HRESULT_FROM_WIN32(ERROR_BAD_PATHNAME); }
+        const auto& resource = *source.resource;
+        return pe_resource_image({location.file, resource.type, resource.name, resource.language}, size, output);
+    }
+    if (SUCCEEDED(result)) {
         // Shell locations may be virtual or refer to an unavailable icon
         // resource. Preserve the ordinary Shell image fallback in that case.
         try {
-            if (SUCCEEDED(resource_image(shell_item.Get(), path, size, output))) { return S_OK; }
+            if (_wcsicmp(location.file.extension().c_str(), L".ico") == 0) {
+                if (SUCCEEDED(file_image(location.file.wstring(), size, output))) { return S_OK; }
+            } else if (location.index >= -65535) {
+                const auto selector = location.index < 0
+                    ? IconGroupSelector{IconResourceId{static_cast<std::uint16_t>(-location.index)}}
+                    : IconGroupSelector{IconIndex{location.index}};
+                if (SUCCEEDED(group_image(location.file, selector, size, output,
+                        prefer_app_svg && location.ordinary_executable && location.file.is_absolute()))) { return S_OK; }
+            }
         } catch (const ConfigError&) {}
     }
     HBITMAP bitmap = nullptr;

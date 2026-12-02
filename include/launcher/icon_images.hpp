@@ -39,9 +39,10 @@ private:
     HRESULT file_image(const std::wstring& path, UINT size, Microsoft::WRL::ComPtr<IWICBitmapSource>& output);
     HRESULT encoded_image(std::span<const BYTE> bytes, UINT size, Microsoft::WRL::ComPtr<IWICBitmapSource>& output);
     HRESULT decode_image(IWICBitmapDecoder* decoder, UINT size, Microsoft::WRL::ComPtr<IWICBitmapSource>& output);
-    HRESULT shell_image(const std::wstring& path, UINT size, Microsoft::WRL::ComPtr<IWICBitmapSource>& output);
-    HRESULT resource_image(IShellItem* item, const std::wstring& path, UINT size, Microsoft::WRL::ComPtr<IWICBitmapSource>& output);
-    HRESULT group_image(const std::filesystem::path& path, const IconGroupSelector& selector, UINT size, Microsoft::WRL::ComPtr<IWICBitmapSource>& output);
+    HRESULT shell_image(const ShellItemIcon& source, UINT size, Microsoft::WRL::ComPtr<IWICBitmapSource>& output, bool prefer_app_svg);
+    HRESULT pe_resource_image(const PeResourceIcon& source, UINT size, Microsoft::WRL::ComPtr<IWICBitmapSource>& output, bool svg_only = false);
+    HRESULT group_image(const std::filesystem::path& path, const IconGroupSelector& selector, UINT size,
+        Microsoft::WRL::ComPtr<IWICBitmapSource>& output, bool prefer_app_svg = false);
     HRESULT stock_image(StockIcon stock, UINT size, Microsoft::WRL::ComPtr<IWICBitmapSource>& output);
 
     Microsoft::WRL::ComPtr<IWICImagingFactory> factory_;

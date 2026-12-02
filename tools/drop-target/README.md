@@ -124,6 +124,8 @@ The application is `build\windows-x64\Release\LauncherDrop.exe`. It uses the
 static C++ runtime and Windows system DLLs, with no Launcher graphics or SVG
 dependencies. CMake installation includes the helper beside `Launcher.exe`.
 
-`drop-icon.svg` is the editable source for the dedicated paddle icon. Regenerate
-the nine-size `drop.ico` with `tools/drop-target/package-icon.ps1` (ImageMagick).
+`drop-icon.svg` is the editable source for the paddle icon. The executable
+embeds it as the language-neutral `SVG` resource `APP_ICON` for Launcher's
+vector display. Regenerate the nine-size Windows `drop.ico` with
+`tools/drop-target/package-icon.ps1` (ImageMagick).
 The drop-zone artwork is drawn at the window's DPI using Windows GDI/GDI+.

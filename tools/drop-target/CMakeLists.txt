@@ -26,7 +26,7 @@ target_include_directories(LauncherDrop PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>" "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_options(LauncherDrop PRIVATE /MANIFEST:NO "$<$<CONFIG:Release>:/Brepro>")
 set_property(SOURCE "${drop_resource}" PROPERTY OBJECT_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/drop.rc;${LAUNCHER_GENERATED_RESOURCES}/drop.generated.manifest;${CMAKE_CURRENT_SOURCE_DIR}/drop.ico;${PROJECT_SOURCE_DIR}/resources/launcher.ico;${CMAKE_CURRENT_BINARY_DIR}/drop_version.h;${drop_flags}")
+    "${CMAKE_CURRENT_SOURCE_DIR}/drop.rc;${LAUNCHER_GENERATED_RESOURCES}/drop.generated.manifest;${CMAKE_CURRENT_SOURCE_DIR}/drop.ico;${CMAKE_CURRENT_SOURCE_DIR}/drop-icon.svg;${PROJECT_SOURCE_DIR}/resources/launcher.ico;${CMAKE_CURRENT_BINARY_DIR}/drop_version.h;${drop_flags}")
 
 if(BUILD_TESTING)
     add_executable(LauncherDropTests tests.cpp shortcut.cpp)

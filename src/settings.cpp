@@ -229,6 +229,12 @@ ResourceIdentifier read_identity_resource(const toml::table& table, std::string_
     return static_cast<std::uint16_t>(identity_integer(table, key, 65535));
 }
 
+TargetResourceIcon read_identity_resource_selector(const toml::table& table) {
+    const auto language = table.contains("language")
+        ? std::optional{static_cast<std::uint16_t>(identity_integer(table, "language", 65535))} : std::nullopt;
+    return {read_identity_resource(table, "type"), read_identity_resource(table, "name"), language};
+}
+
 IconSource read_identity_icon(const toml::table& table) {
     if (table.contains("stock")) {
         known_keys(table, {"stock"}, "runtime active version stock icon");
@@ -237,15 +243,19 @@ IconSource read_identity_icon(const toml::table& table) {
         return *stock;
     }
     if (table.contains("shell")) {
-        known_keys(table, {"shell"}, "runtime active version shell icon");
-        return ShellItemIcon{identity_path(table, "shell")};
+        known_keys(table, {"shell", "type", "name", "language"}, "runtime active version shell icon");
+        auto path = identity_path(table, "shell");
+        if (table.size() > 1) { return ShellItemIcon{std::move(path), read_identity_resource_selector(table)}; }
+        return ShellItemIcon{std::move(path)};
     }
     if (table.contains("resource")) {
         known_keys(table, {"resource", "type", "name", "language"}, "runtime active version resource icon");
-        const auto language = table.contains("language")
-            ? std::optional{static_cast<std::uint16_t>(identity_integer(table, "language", 65535))} : std::nullopt;
-        return PeResourceIcon{identity_path(table, "resource"), read_identity_resource(table, "type"),
-            read_identity_resource(table, "name"), language};
+        auto selector = read_identity_resource_selector(table);
+        return PeResourceIcon{identity_path(table, "resource"), std::move(selector.type), std::move(selector.name), selector.language};
+    }
+    if (table.contains("type")) {
+        known_keys(table, {"type", "name", "language"}, "runtime active version target resource icon");
+        return read_identity_resource_selector(table);
     }
     known_keys(table, {"file", "index", "id"}, "runtime active version file icon");
     auto path = identity_path(table, "file");
@@ -436,6 +446,13 @@ void insert_resource_identifier(toml::table& table, std::string_view key, const 
     std::visit([&](const auto& value) { table.insert(key, value); }, identifier);
 }
 
+void insert_resource_selector(toml::table& table, const ResourceIdentifier& type, const ResourceIdentifier& name,
+    std::optional<std::uint16_t> language) {
+    insert_resource_identifier(table, "type", type);
+    insert_resource_identifier(table, "name", name);
+    if (language) { table.insert("language", *language); }
+}
+
 toml::table identity_icon_table(const IconSource& source) {
     toml::table table;
     if (const auto* stock = std::get_if<StockIcon>(&source)) {
@@ -450,11 +467,13 @@ toml::table identity_icon_table(const IconSource& source) {
         else { table.insert("id", std::get<IconResourceId>(group->selector).value); }
     } else if (const auto* resource = std::get_if<PeResourceIcon>(&source)) {
         table.insert("resource", path_text(resource->path));
-        insert_resource_identifier(table, "type", resource->type);
-        insert_resource_identifier(table, "name", resource->name);
-        if (resource->language) { table.insert("language", *resource->language); }
+        insert_resource_selector(table, resource->type, resource->name, resource->language);
+    } else if (const auto* target_resource = std::get_if<TargetResourceIcon>(&source)) {
+        insert_resource_selector(table, target_resource->type, target_resource->name, target_resource->language);
     } else {
-        table.insert("shell", path_text(std::get<ShellItemIcon>(source).path));
+        const auto& shell = std::get<ShellItemIcon>(source);
+        table.insert("shell", path_text(shell.path));
+        if (shell.resource) { insert_resource_selector(table, shell.resource->type, shell.resource->name, shell.resource->language); }
     }
     return table;
 }

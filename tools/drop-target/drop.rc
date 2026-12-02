@@ -50,3 +50,6 @@ BEGIN
         VALUE "Translation", 0x0409, 1200
     END
 END
+
+LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
+APP_ICON SVG "drop-icon.svg"

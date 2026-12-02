@@ -514,10 +514,52 @@ TEST_CASE("PE icon tables distinguish resource selectors from icon groups", "[co
     REQUIRE(std::get<launcher::PeResourceIcon>(boundary.tabs[0].items[0].icon_source).language == 65535);
     const auto unicode = parse_single_item("icon = { file = 'x.dll', type = '图片', name = '图标' }");
     REQUIRE(std::get<std::string>(std::get<launcher::PeResourceIcon>(unicode.tabs[0].items[0].icon_source).name) == "图标");
+    const auto svg_default = parse_single_item("icon = { file = 'x.dll', type = 'SVG' }");
+    REQUIRE(std::get<std::string>(std::get<launcher::PeResourceIcon>(svg_default.tabs[0].items[0].icon_source).name) == "APP_ICON");
+}
+
+TEST_CASE("Target resource icon spellings share the same selector", "[config][icon-source][pe-resource]") {
+    const launcher::IconSource expected = launcher::TargetResourceIcon{std::string("SVG"), std::string("APP_ICON"), std::nullopt};
+    for (const auto icon : {"'{SVG}'", "{type='SVG'}", "{file='{target}',type='SVG',name='APP_ICON'}"}) {
+        CAPTURE(icon);
+        const auto config = parse_single_item(std::string("target='tool.exe', icon=") + icon);
+        const auto& item = config.tabs[0].items[0];
+        CHECK(item.icon_explicit);
+        CHECK(item.icon_source == expected);
+    }
+    const auto numeric = parse_single_item("shift_target='relative.exe', icon={type=10,id=96,language=0}");
+    const auto& shifted = numeric.tabs[0].items[0];
+    const launcher::IconSource numeric_selector = launcher::TargetResourceIcon{std::uint16_t{10}, std::uint16_t{96}, std::uint16_t{0}};
+    CHECK(shifted.icon_source == numeric_selector);
+    CHECK_FALSE(shifted.launch);
+    REQUIRE(shifted.shift_launch);
+    CHECK(shifted.shift_launch->target == "relative.exe");
+    const auto edit = parse_single_item("kind='edit', target='readme.toml', icon='{SVG}'");
+    CHECK(edit.tabs[0].items[0].icon_source == expected);
+    REQUIRE_THROWS_WITH(parse_single_item("icon='{SVG}'"), Catch::Matchers::ContainsSubstring("requires 'target' or 'shift_target'"));
+    REQUIRE_THROWS_WITH(parse_single_item("icon={type='CUSTOM',name='Logo'}"), Catch::Matchers::ContainsSubstring("requires 'target' or 'shift_target'"));
+}
+
+TEST_CASE("Icon placeholders are limited to whole authored icon fields", "[config][icon-source][pe-resource]") {
+    for (const auto icon : {"'{SvG}'", "{file='{targte}',type='SVG'}", "'{target}'", "{file='{SVG}',type='SVG'}"}) {
+        CAPTURE(icon);
+        REQUIRE_THROWS_WITH(parse_single_item(std::string("target='tool.exe', icon=") + icon),
+            Catch::Matchers::ContainsSubstring("unknown icon placeholder"));
+    }
+    REQUIRE_THROWS_WITH(parse_single_item("target='tool.exe', icon={file='{target}'}"),
+        Catch::Matchers::ContainsSubstring("requires a resource 'type'"));
+    const auto escaped = parse_single_item(R"(icon='.\{SVG}')");
+    CHECK(icon_path(escaped.tabs[0].items[0]) == R"(.\{SVG})");
+    const auto expanded = parse_single_item("icon='$I'", "[paths]\nI='{SVG}'\n");
+    CHECK(icon_path(expanded.tabs[0].items[0]) == "{SVG}");
+    const auto path = parse_single_item(R"(icon={file='Sub\{target}.dll',type='SVG'})");
+    CHECK(std::get<launcher::PeResourceIcon>(path.tabs[0].items[0].icon_source).path == L"Sub\\{target}.dll");
+    const auto shell = parse_single_item("target='shell:::{20D04FE0-3AEA-1069-A2D8-08002B30309D}', icon='{SVG}'");
+    CHECK(shell.tabs[0].items[0].launch->target == "shell:::{20D04FE0-3AEA-1069-A2D8-08002B30309D}");
 }
 
 TEST_CASE("PE icon tables reject incomplete conflicting and invalid resource selectors", "[config][icon-source][pe-resource]") {
-    for (const auto fields : {"type = 'SVG'", "type = 'SVG', name = 'X', id = 1", "type = 'SVG', name = 'X', index = 0",
+    for (const auto fields : {"type = 'CUSTOM'", "type = 'SVG', name = 'X', id = 1", "type = 'SVG', name = 'X', index = 0",
             "name = 'X'", "id = 1, language = 0", "type = '', name = 'X'", "type = true, id = 1",
             "type = -1, id = 1", "type = 65536, id = 1", "type = 10.0, id = 1", "type = '#10', id = 1",
             "type = 'SVG', name = ''", "type = 'SVG', name = 1", "type = 'SVG', name = '#1'",
@@ -536,7 +578,7 @@ TEST_CASE("Icon tables reject ambiguous or unsupported selectors", "[config][ico
             "{ index = 0 }", "{ file = '' }", "{ file = true }", "{ file = 'x.dll', index = 0, id = 3 }",
             "{ file = 'x.dll', index = -1 }", "{ file = 'x.dll', index = 2147483648 }",
             "{ file = 'x.dll', index = 1.0 }", "{ file = 'x.dll', id = -1 }", "{ file = 'x.dll', id = 65536 }",
-            "{ file = 'x.dll', id = true }", "{ file = 'x.dll', id = '3' }", "{ file = 'x.dll', type = 'SVG' }",
+            "{ file = 'x.dll', id = true }", "{ file = 'x.dll', id = '3' }", "{ file = 'x.dll', type = 'svg' }",
             "{ file = 'x.dll', typo = 1 }"}) {
         INFO(value);
         REQUIRE_THROWS_WITH(parse_single_item("icon = " + std::string(value)),

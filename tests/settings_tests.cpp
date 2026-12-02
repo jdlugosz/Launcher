@@ -958,6 +958,14 @@ TEST_CASE("Active version records round trip complete typed identities with lite
         item.launch.show = launcher::LaunchShow::minimized;
         expected_kind = "language = 0";
     }
+    SECTION("Resource from the configured target") {
+        item.icon = launcher::TargetResourceIcon{std::string("SVG"), std::string("工具:type|[]"), std::uint16_t{0}};
+        expected_kind = "type = 'SVG'";
+    }
+    SECTION("Shell icon with a resource to try first") {
+        item.icon = launcher::ShellItemIcon{icon_path, launcher::TargetResourceIcon{std::uint16_t{10}, std::uint16_t{1}, std::nullopt}};
+        expected_kind = "shell = ";
+    }
     const auto executable = fixture.directory() / L"工具 %WINDIR% $$literal/tool.exe";
     launcher::set_active_version(path, item, executable);
     auto versions = launcher::load_active_versions(path);
@@ -1158,6 +1166,10 @@ TEST_CASE("Active choices follow equal launch actions with distinct labels or ic
     SECTION("Resource languages distinguish equal launch actions") {
         first.icon_source = launcher::PeResourceIcon{L"C:\\Icons\\icons.dll", std::uint16_t(10), std::uint16_t(1), std::nullopt};
         second.icon_source = launcher::PeResourceIcon{L"C:\\Icons\\icons.dll", std::uint16_t(10), std::uint16_t(1), std::uint16_t{0}};
+    }
+    SECTION("Target resource selectors distinguish equal launch actions") {
+        first.icon_source = launcher::TargetResourceIcon{std::string("SVG"), std::string("APP_ICON"), std::nullopt};
+        second.icon_source = launcher::TargetResourceIcon{std::string("SVG"), std::string("OTHER_ICON"), std::nullopt};
     }
     launcher::Tab tab;
     tab.name = "Tools";
@@ -1477,6 +1489,7 @@ items=[
     {icon={file='Icons\catalog.dll',index=1}},
     {icon={file='Icons\catalog.dll',type=10,id=2}},
     {icon={stock='folder'}},
+    {target='Tools\Tool-*\tool.exe',icon='{SVG}'},
 ]
 )";
     write(config, source);
@@ -1489,6 +1502,7 @@ items=[
         REQUIRE(std::get<launcher::PeResourceIcon>(items[2].icon_source).path == expected / "Icons/catalog.dll");
         REQUIRE(std::get<launcher::StockIcon>(items[3].icon_source) == launcher::StockIcon::folder);
         REQUIRE(items[0].launch->target == R"(Relative\tool.exe)");
+        REQUIRE(std::holds_alternative<launcher::TargetResourceIcon>(items[4].icon_source));
         REQUIRE(loaded.icon_sources.size() == 2); // One log entry per resolved file.
         REQUIRE(loaded.icon_warnings.empty());
         fs::remove(expected / "Icons/brand.svg");

@@ -778,14 +778,19 @@ std::string icon_description(const launcher::IconSource& source)
         return "stock '" + std::string(launcher::stock_icon_names.at(static_cast<std::size_t>(*stock))) + "'";
     }
     return std::visit([](const auto& value) -> std::string {
-        if constexpr (std::is_same_v<std::decay_t<decltype(value)>, launcher::StockIcon>) { return {}; }
+        using Icon = std::decay_t<decltype(value)>;
+        if constexpr (std::is_same_v<Icon, launcher::StockIcon>) { return {}; }
         else {
-            auto description = "file '" + utf8(value.path.wstring()) + "'";
-            if constexpr (std::is_same_v<std::decay_t<decltype(value)>, launcher::IconGroup>) {
+            std::string description;
+            if constexpr (std::is_same_v<Icon, launcher::TargetResourceIcon>) {
+                description = "resolved target's Shell icon source";
+            } else { description = "file '" + utf8(value.path.wstring()) + "'"; }
+            if constexpr (std::is_same_v<Icon, launcher::IconGroup>) {
                 if (const auto* index = std::get_if<launcher::IconIndex>(&value.selector)) {
                     description += " index=" + std::to_string(index->value);
                 } else { description += " id=" + std::to_string(std::get<launcher::IconResourceId>(value.selector).value); }
-            } else if constexpr (std::is_same_v<std::decay_t<decltype(value)>, launcher::PeResourceIcon>) {
+            } else if constexpr (std::is_same_v<Icon, launcher::PeResourceIcon> ||
+                    std::is_same_v<Icon, launcher::TargetResourceIcon>) {
                 const auto identifier = [](const launcher::ResourceIdentifier& key) {
                     if (const auto* id = std::get_if<std::uint16_t>(&key)) { return std::to_string(*id); }
                     return "'" + std::get<std::string>(key) + "'";

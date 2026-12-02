@@ -154,8 +154,11 @@ Documents directory without expanding `PATH`.
 ## Choose an icon
 
 An explicit icon overrides the icon inferred from a target. A shortcut's
-inferred icon honors its customization. If artwork is unavailable, Launcher
-uses a generic application icon. Relative icon filenames follow the common
+inferred icon honors its customization. When the Shell selects an executable's
+ordinary application icon, Launcher first looks for an embedded `SVG` resource
+named `APP_ICON` in that executable. If the SVG is unavailable, Launcher uses
+the Shell's icon selection. If no artwork is available, Launcher uses a generic
+application icon. Relative icon filenames follow the common
 [file search order](file-locations.md#read-search-order), keeping their
 whole relative path at each root.
 
@@ -169,8 +172,8 @@ whole relative path at each root.
 
 Stock names include `application`, `folder`, `document`, `computer`, `world`,
 `find`, `shield`, `recycle`, `settings`, `information`, `drive`, `network`,
-`audio`, `image`, and `video`. Use `stock` in a table. A string by itself
-names a file.
+`audio`, `image`, and `video`. Use `stock` in a table. An icon string names a
+file or uses the `{SVG}` shorthand described below.
 
 `index` is zero-based among logical icon groups. `id` is a numeric icon group
 resource ID from 0 through 65535. Pick one selector. Launcher takes an exact
@@ -192,12 +195,21 @@ files from installed programs for use as Launcher icons.
 
 ### Windows image resources
 
-For a complete image in a native Windows executable or DLL, add `type` and
-either `name` or `id`.
+For a complete image in a native Windows executable or DLL, use a resource
+`type` and either `name` or `id`. Type `SVG` defaults to the name `APP_ICON`.
 
 ```toml
 icon = { file = 'Artwork.dll', type = 'SVG', name = 'LOGO' }
 ```
+
+To select an embedded SVG from a launch target, use `icon = '{SVG}'` or
+`icon = { type = 'SVG' }`. Both select `APP_ICON` with Windows language
+selection. In a resource selector table, omit `file` or write
+`file = '{target}'` to start with the resolved launch target. For a versioned
+item, this is the selected executable. Launcher asks the Shell for that
+target's icon source and looks up the resource in the source file. An explicit
+filename selects a resource in that file directly. The braces are special only
+for the whole values `{SVG}` in `icon` and `{target}` in `icon.file`.
 
 For a numeric resource with an explicit language, use a selector like this.
 

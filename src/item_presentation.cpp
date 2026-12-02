@@ -149,6 +149,7 @@ ItemPresentation prepare_item_presentation(const ItemPresentationRequest& reques
     const auto& icon_action = request.item.launch ? request.item.launch : request.item.shift_launch;
     const bool automatic = !request.item.icon_explicit && icon_action &&
         (icon_action->handler == "shell" || icon_action->handler == "adobeCC");
+    const auto* target_resource = std::get_if<TargetResourceIcon>(&request.source);
     const auto stock_fallback = [&](const std::exception& error) {
         result.diagnostics.push_back(std::string("Presentation icon unavailable; stock fallback: ") + error.what());
         try {
@@ -159,14 +160,15 @@ ItemPresentation prepare_item_presentation(const ItemPresentationRequest& reques
         }
     };
     try {
-        if (automatic) {
+        if (automatic || target_resource) {
             // Alternate-only artwork is prepared on this worker without
             // supplying a normal-click action or its menu capabilities.
-            const auto alternate = !request.item.launch
+            const auto alternate = !request.item.launch && icon_action
                 ? prepare_launch_action(*icon_action, request.configuration_directory) : PreparedLaunch{};
             const auto& launch = request.item.launch ? result.launch : alternate;
             if (launch.action) {
-                images.load(ShellItemIcon{launch.action->target}, request.pixel_size, image);
+                images.load(ShellItemIcon{launch.action->target, target_resource ? std::optional{*target_resource} : std::nullopt},
+                    request.pixel_size, image);
             } else {
                 images.load(StockIcon::application, request.pixel_size, image);
             }

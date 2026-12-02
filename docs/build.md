@@ -61,14 +61,16 @@ for the tool installation.
 
 ## Build from the command line
 
-Open **Developer PowerShell for Visual Studio** with the x64 host and target
-selected, then return to the Launcher repository root. In the commands below,
-use the path to your bootstrapped vcpkg checkout. In a regular PowerShell
-terminal, set `VCPKG_ROOT` first, then run `. .\tools\enter-x64-dev.ps1` from
-the repository root to initialize the developer environment.
+Open a dedicated **Developer PowerShell for Visual Studio** with the x64 host
+and target selected, then return to the Launcher repository root. In the
+commands below, use the path to your bootstrapped vcpkg checkout. In a regular
+PowerShell terminal, set `VCPKG_ROOT` first, then run `. .\tools\enter-x64-dev.ps1`
+from the repository root to initialize the developer environment and temporary
+directory.
 
 ```powershell
 $env:VCPKG_ROOT = 'C:\src\vcpkg'
+& .\tools\set-build-temp.ps1
 Get-Command cl.exe, cmake.exe, ninja.exe, pwsh.exe
 cmake --preset windows-x64
 cmake --build --preset release
@@ -78,6 +80,11 @@ ctest --preset release
 For a full rebuild, use `cmake --build --preset release --clean-first` in place
 of the build command above, then run the full CTest suite. The numbered
 packaging target later creates its own fresh build tree.
+
+Build tools and their child processes use the checkout's `build\tmp` for
+`TEMP`, `TMP`, and `TMPDIR`. CTest and installer staging inherit the same
+directory. `build.cmd` sets this for the build run, and the x64 PowerShell
+setup sets it for the dedicated build shell. The directory is created on demand.
 
 Run each command after the previous one succeeds. `VCPKG_ROOT` set this way
 applies to the current terminal. Set it again in a new terminal or configure it

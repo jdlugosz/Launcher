@@ -69,6 +69,11 @@ if ($arguments[0] -eq '-S') {
     $revisionArgument = @($arguments | Where-Object { $_ -like '-DLAUNCHER_PACKAGE_REVISION=*' })[0]
     $revision = [int]($revisionArgument -replace '^.*=', '')
     $fixtureRoot = $arguments[1]
+    $expectedTemp = Join-Path $fixtureRoot 'build\tmp'
+    if ($env:TEMP -ne $expectedTemp -or $env:TMP -ne $expectedTemp -or $env:TMPDIR -ne $expectedTemp -or
+        !(Test-Path -LiteralPath $expectedTemp -PathType Container)) {
+        throw 'Package tools must inherit a temporary directory inside the source build folder.'
+    }
     $receipt = Join-Path $fixtureRoot ".git\launcher-packages\1.1.0\prerelease-$revision.json"
     if (!(Test-Path -LiteralPath $receipt -PathType Leaf)) { throw 'The revision was not reserved before configuration.' }
     [void][IO.Directory]::CreateDirectory($build)
@@ -94,7 +99,9 @@ if ($arguments[0] -eq '-S') {
 $global:LASTEXITCODE = 0
 '@ | Set-Content -LiteralPath $mock
 $driver = Join-Path $repository 'tools\package-distribution.ps1'
+$callerTemp = $env:TEMP, $env:TMP, $env:TMPDIR -join "`n"
 & $driver -Kind Prerelease -SourceDirectory $fixture -CallingBuildDirectory $callingBuild -CMake $mock
+Check (($env:TEMP, $env:TMP, $env:TMPDIR -join "`n") -ceq $callerTemp) 'Packaging must restore the caller temporary directory after success.'
 $durable = Join-Path $fixture '.git\launcher-packages\1.1.0'
 $first = Get-Content -LiteralPath (Join-Path $durable 'prerelease-1.json') -Raw | ConvertFrom-Json
 Check ($first.Status -eq 'Complete' -and $first.Version -eq '1.1.0.1') 'The driver must complete its reserved four-part version.'
@@ -104,6 +111,7 @@ Set-Content -LiteralPath (Join-Path $fixture 'fail-next') -Value 'fail'
 $failed = $false
 try { & $driver -Kind Prerelease -SourceDirectory $fixture -CallingBuildDirectory $callingBuild -CMake $mock } catch { $failed = $_.Exception.Message -like '*Intentional configure failure*' }
 Check $failed 'An underlying packaging error must propagate.'
+Check (($env:TEMP, $env:TMP, $env:TMPDIR -join "`n") -ceq $callerTemp) 'Packaging must restore the caller temporary directory after failure.'
 $failure = Get-Content -LiteralPath (Join-Path $durable 'prerelease-2.json') -Raw | ConvertFrom-Json
 Check ($failure.Status -eq 'Failed') 'Failed packaging must keep its receipt and consume its number.'
 Remove-Item -LiteralPath (Join-Path $fixture 'fail-next')

@@ -24,6 +24,15 @@ if /i "%BUILD_MODE%"=="headers" (
     exit /b 2
 )
 
+set "TEMP=%~dp0build\tmp"
+set "TMP=%TEMP%"
+set "TMPDIR=%TEMP%"
+if not exist "%TEMP%\." md "%TEMP%" 2>nul
+if not exist "%TEMP%\." (
+    echo Could not create the build temporary directory: "%TEMP%"
+    exit /b 1
+)
+
 rem --stop checks the full executable path and waits for graceful shutdown.
 for %%D in (windows-x64 windows-x64-headers) do for %%C in (Debug Release RelWithDebInfo) do (
     if exist "%~dp0build\%%D\%%C\Launcher.exe" (

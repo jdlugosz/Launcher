@@ -75,7 +75,8 @@ The explicit distribution targets are `LauncherPackagePrerelease`,
 These names distinguish distribution type from the optimized `Release` compiler
 configuration used by all three. They call `tools/package-distribution.ps1`, which
 reserves the identity before building in a separate tree under `build/packages`.
-It runs the shipping checks and prints the completed ZIP path and SHA-256.
+The driver uses the checkout's `build/tmp` for temporary files during the build,
+staging, and installer checks. It prints the completed ZIP path and SHA-256.
 The invoking Ninja build tree is not reconfigured recursively. The source's
 three-part version stays in CMake and vcpkg. Numbered prerelease and Beta packages
 share the reservation sequence for the fourth File version component.

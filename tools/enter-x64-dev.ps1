@@ -2,11 +2,12 @@
 param([switch] $Quiet)
 
 # Dot-source this file from an interactive terminal. Keep script variables and
-# error preferences local while initializing the current process environment.
+# error preferences local while initializing the build shell's environment.
 & {
     param([bool] $QuietMode)
     $ErrorActionPreference = 'Stop'
     Set-StrictMode -Version 2.0
+    & (Join-Path $PSScriptRoot 'set-build-temp.ps1')
     $launcherVsWhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
     if (!(Test-Path -LiteralPath $launcherVsWhere)) { throw 'Visual Studio Installer / vswhere.exe is missing.' }
     $launcherVsInstall = & $launcherVsWhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath

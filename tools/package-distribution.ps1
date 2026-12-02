@@ -18,8 +18,14 @@ $actualKind = $DistributionKind
 if ($Kind -eq 'Beta') { $actualKind = 'Beta' }
 
 function Invoke-PackageTool([string] $Program, [string[]] $Arguments) {
-    & $Program @Arguments
-    if ($LASTEXITCODE -ne 0) { throw "Package command failed ($LASTEXITCODE): $Program $($Arguments -join ' ')" }
+    $previousTemp = $env:TEMP, $env:TMP, $env:TMPDIR
+    try {
+        & (Join-Path $PSScriptRoot 'set-build-temp.ps1') -SourceDirectory $source
+        & $Program @Arguments
+        if ($LASTEXITCODE -ne 0) { throw "Package command failed ($LASTEXITCODE): $Program $($Arguments -join ' ')" }
+    } finally {
+        $env:TEMP, $env:TMP, $env:TMPDIR = $previousTemp
+    }
 }
 
 $source = [IO.Path]::GetFullPath($SourceDirectory).TrimEnd('\', '/')

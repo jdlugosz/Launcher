@@ -1503,13 +1503,48 @@ private:
         bool saw_reset = false;
         bool saw_preset_position = false;
         bool stored_preset = false;
+        bool saw_status_error = false;
+        bool saw_status_recovery = false;
         unsigned preset_loads = 0;
         std::vector<launcher::AdjustmentPreset> presets{
             {"Empty", std::nullopt}, {"Normal", launcher::RuntimeAdjustments{1.5, 1.25, 1, 0.15, 7U, 1.6}}};
         bool failed = false;
         HWND test_dialog = nullptr;
+        const auto status_border = [](HWND label) -> COLORREF {
+            // Paint off-screen so the status test works even when another
+            // window covers the dialog.
+            const HDC window_dc = GetDC(label);
+            if (!window_dc) { return CLR_INVALID; }
+            const HDC paint = CreateCompatibleDC(window_dc);
+            const HBITMAP sample = CreateCompatibleBitmap(window_dc, 1, 1);
+            ReleaseDC(label, window_dc);
+            COLORREF color = CLR_INVALID;
+            if (paint && sample) {
+                const auto previous = SelectObject(paint, sample);
+                SetPixelV(paint, 0, 0, RGB(23, 26, 29));
+                SendMessageW(label, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(paint), PRF_CLIENT);
+                color = GetPixel(paint, 0, 0);
+                if (color == RGB(23, 26, 29)) { color = CLR_INVALID; }
+                SelectObject(paint, previous);
+            }
+            if (sample) { DeleteObject(sample); }
+            if (paint) { DeleteDC(paint); }
+            return color;
+        };
         launcher::AdjustmentCallbacks callbacks;
         callbacks.preview = [&](const launcher::RuntimeAdjustments& candidate, std::wstring& error) {
+            if (test_dialog && candidate.icon_scale == 1.25 && !saw_status_recovery) {
+                const HWND label = GetDlgItem(test_dialog, IDC_ADJUSTMENT_STATUS);
+                std::array<wchar_t, 100> text{};
+                const auto length = GetWindowTextW(label, text.data(), static_cast<int>(text.size()));
+                const std::wstring_view status(text.data(), static_cast<std::size_t>(length));
+                if (status.starts_with(L"Icon/panel scale must be")) {
+                    const auto color = status_border(label);
+                    saw_status_error = color != CLR_INVALID && color != GetSysColor(COLOR_3DFACE);
+                } else if (saw_status_error && status.starts_with(L"Previewing.")) {
+                    saw_status_recovery = status_border(label) == GetSysColor(COLOR_3DFACE);
+                }
+            }
             if (!rebuild_view(candidate, active_tab_, error)) { failed = true; return false; }
             if (FAILED(verify_prism_frame()) || FAILED(verify_tab_metrics())) {
                 failed = true;
@@ -1538,6 +1573,8 @@ private:
             const auto expected = L"drawn: " + std::to_wstring(sheet_thickness_pixels()) + L" px at " +
                 std::to_wstring(std::lround(static_cast<double>(dpi_) * 100.0 / 96.0)) + L"%";
             if (description.find(expected) == std::wstring::npos) { failed = true; }
+            const bool icon_clamped = pixels(drawn_icon_size_dip_ * fit_scale_, dpi_) < pixels(effective_.icon_size_dip, dpi_);
+            if (description.contains(L"% to fit on this monitor.") != icon_clamped) { failed = true; }
             if (test_dialog) {
                 const HWND label = GetDlgItem(test_dialog, IDC_EFFECTIVE_SIZES);
                 RECT available{};
@@ -1586,6 +1623,7 @@ private:
                     SendMessageW(window, WM_NOTIFY, IDC_THICKNESS_SPIN, reinterpret_cast<LPARAM>(&step));
                     step.iDelta = -1;
                     SendMessageW(window, WM_NOTIFY, IDC_THICKNESS_SPIN, reinterpret_cast<LPARAM>(&step));
+                    SetDlgItemTextW(window, IDC_ICON_SCALE, L"600");
                     SetDlgItemTextW(window, IDC_ICON_SCALE, L"125");
                     SendMessageW(window, WM_COMMAND, IDC_APPLY_ADJUSTMENTS, 0);
                     SetDlgItemTextW(window, IDC_THICKNESS, L"0");
@@ -1617,6 +1655,10 @@ private:
             runtime_.edge_position == original.edge_position && runtime_.text_scale == original.text_scale;
         std::wstring error;
         const bool restored_original = rebuild_view(original, active_tab_, error);
+        if (!saw_status_error || !saw_status_recovery) {
+            log_.write("Smoke adjustments dialog failed: the validation border did not draw and clear on recovery.");
+            return E_FAIL;
+        }
         if (result != IDCANCEL || failed || commits != 1 || !saw_fraction || !saw_tenth_step || !saw_zero || !saw_reset ||
                 !restored_apply || !restored_original || !saw_preset_position || !stored_preset || preset_loads != 4) {
             log_.write("Smoke thickness/presets dialog failed: preview, Reset, Apply, Cancel, Store, Recall, or position rollback.");
@@ -6421,8 +6463,14 @@ private:
         text << std::fixed << std::setprecision(1)
             << L"Text: " << effective_.text_size_dip * 0.75F << L" pt, " << resolved_font_family_
             << L"\r\nIcons: " << effective_.icon_size_dip << L" DIP"
-            << L" (desktop: " << desktop_icons_.size_dip << L" DIP)"
-            << L"\r\nIcon/edge spacing: " << effective_.icon_spacing_px << L" px"
+            << L" (desktop: " << desktop_icons_.size_dip << L" DIP)";
+        const float drawn_icon_dip = drawn_icon_size_dip_ * fit_scale_;
+        if (pixels(drawn_icon_dip, dpi_) < pixels(effective_.icon_size_dip, dpi_)) {
+            const double fitted_percent = 100.0 * runtime_.icon_scale * drawn_icon_dip / effective_.icon_size_dip;
+            text << L"\r\nIcon scale clamped at " << std::setprecision(fitted_percent < 1.0 ? 2 : 0)
+                << fitted_percent << L"% to fit on this monitor.";
+        }
+        text << L"\r\nIcon/edge spacing: " << effective_.icon_spacing_px << L" px"
             << L"\r\nThickness: " << std::defaultfloat << std::setprecision(6) << effective_.thickness_dip
             << L" DIP; drawn: " << sheet_thickness_pixels() << L" px at "
             << std::lround(static_cast<double>(dpi_) * 100.0 / 96.0) << L"%";

@@ -42,6 +42,7 @@ constexpr std::array<Field, 4> fields{{
 }};
 
 enum class PresetAction { none, store, recall };
+enum class StatusKind { information, error };
 
 struct DialogContext {
     RuntimeAdjustments committed;
@@ -51,6 +52,7 @@ struct DialogContext {
     bool initializing = true;
     bool restored = false;
     PresetAction preset_action = PresetAction::none;
+    StatusKind status_kind = StatusKind::information;
     std::vector<AdjustmentPreset> presets;
 };
 
@@ -64,14 +66,65 @@ std::wstring number_text(double value)
     return text.str();
 }
 
-void status(HWND dialog, const std::wstring& message)
+void status(HWND dialog, const std::wstring& message, StatusKind kind = StatusKind::information)
 {
-    SetDlgItemTextW(dialog, IDC_ADJUSTMENT_STATUS, message.c_str());
+    auto* context = reinterpret_cast<DialogContext*>(GetWindowLongPtrW(dialog, DWLP_USER));
+    if (context) { context->status_kind = kind; }
+    if (const HWND label = GetDlgItem(dialog, IDC_ADJUSTMENT_STATUS)) {
+        SetWindowTextW(label, message.c_str());
+        InvalidateRect(label, nullptr, FALSE);
+    }
+}
+
+void draw_status(const DRAWITEMSTRUCT& item, StatusKind kind)
+{
+    const int length = GetWindowTextLengthW(item.hwndItem);
+    std::wstring message(static_cast<std::size_t>(length), L'\0');
+    const int copied = GetWindowTextW(item.hwndItem, message.data(), length + 1);
+    const HDC dc = item.hDC;
+    const auto saved = SaveDC(dc);
+    if (!saved) { return; }
+    FillRect(dc, &item.rcItem, GetSysColorBrush(COLOR_3DFACE));
+
+    const auto dpi = static_cast<int>(GetDpiForWindow(item.hwndItem));
+    const int padding = MulDiv(6, dpi, 96);
+    RECT text = item.rcItem;
+    InflateRect(&text, -padding, -padding);
+    if (kind == StatusKind::error) {
+        HIGHCONTRASTW contrast{sizeof(contrast)};
+        SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0);
+        const HBRUSH red = (contrast.dwFlags & HCF_HIGHCONTRASTON) ? nullptr : CreateSolidBrush(RGB(185, 28, 28));
+        const HBRUSH accent = red ? red : GetSysColorBrush(COLOR_BTNTEXT);
+        FrameRect(dc, &item.rcItem, accent);
+        const int size = MulDiv(16, dpi, 96);
+        const int weight = std::max(1, MulDiv(2, dpi, 96));
+        const int stem_height = MulDiv(8, dpi, 96);
+        const int left = text.left + (size - weight) / 2;
+        const int top = (item.rcItem.top + item.rcItem.bottom - stem_height - 2 * weight) / 2;
+        const RECT stem{left, top, left + weight, top + stem_height};
+        const RECT dot{left, stem.bottom + weight, left + weight, stem.bottom + 2 * weight};
+        FillRect(dc, &stem, accent);
+        FillRect(dc, &dot, accent);
+        if (red) { DeleteObject(red); }
+        text.left += size + padding;
+    }
+
+    if (const auto font = SendMessageW(item.hwndItem, WM_GETFONT, 0, 0)) {
+        SelectObject(dc, reinterpret_cast<HFONT>(font));
+    }
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
+    constexpr UINT format = DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS;
+    RECT measured = text;
+    DrawTextW(dc, message.c_str(), copied, &measured, format | DT_CALCRECT);
+    text.top += std::max(0L, (text.bottom - measured.bottom) / 2);
+    DrawTextW(dc, message.c_str(), copied, &text, format);
+    RestoreDC(dc, saved);
 }
 
 void report_error(HWND dialog, const std::wstring& message)
 {
-    status(dialog, message);
+    status(dialog, message, StatusKind::error);
     if (IsWindow(dialog)) {
         MessageBoxW(dialog, message.c_str(), L"Launcher adjustments", MB_OK | MB_ICONERROR);
     }
@@ -124,7 +177,7 @@ bool read_values(HWND dialog, DialogContext& context, RuntimeAdjustments& values
                 std::to_wstring(static_cast<int>(fields[index].minimum)) + L"–" +
                 std::to_wstring(static_cast<int>(fields[index].maximum)) +
                 (fields[index].percentage ? L"%." : fields[index].edit == IDC_THICKNESS
-                    ? L" DIPs (decimals allowed)." : L" px (whole pixels)."));
+                    ? L" DIPs (decimals allowed)." : L" px (whole pixels)."), StatusKind::error);
             return false;
         }
     }
@@ -165,7 +218,7 @@ bool preview(HWND dialog, DialogContext& context)
     }
     std::wstring error;
     if (!context.callbacks.preview(values, error)) {
-        status(dialog, error.empty() ? L"These sizes cannot be previewed." : error);
+        status(dialog, error.empty() ? L"These sizes cannot be previewed." : error, StatusKind::error);
         return false;
     }
     context.preview = values;
@@ -208,7 +261,7 @@ void choose_preset(HWND dialog, DialogContext& context)
             return;
         }
         if (!context.callbacks.preview(*preset.values, error)) {
-            status(dialog, error.empty() ? L"This preset cannot be previewed." : error);
+            status(dialog, error.empty() ? L"This preset cannot be previewed." : error, StatusKind::error);
             return;
         }
         context.preview = *preset.values;
@@ -250,7 +303,7 @@ bool commit(HWND dialog, DialogContext& context)
     }
     std::wstring error;
     if (!context.callbacks.commit(context.preview, error)) {
-        status(dialog, L"The adjustments have not been saved.");
+        status(dialog, L"The adjustments have not been saved.", StatusKind::error);
         if (IsWindow(dialog) && IsWindow(context.owner)) {
             MessageBoxW(dialog, error.empty() ? L"Could not save the adjustments." : error.c_str(),
                 L"Launcher adjustments", MB_OK | MB_ICONERROR);
@@ -266,7 +319,7 @@ bool restore(HWND dialog, DialogContext& context)
 {
     std::wstring error;
     if (!context.callbacks.preview(context.committed, error)) {
-        status(dialog, error.empty() ? L"Could not restore the saved sizes. Try Cancel again." : error);
+        status(dialog, error.empty() ? L"Could not restore the saved sizes. Try Cancel again." : error, StatusKind::error);
         return false;
     }
     context.preview = context.committed;
@@ -346,6 +399,12 @@ INT_PTR CALLBACK dialog_proc(HWND dialog, UINT message, WPARAM word, LPARAM para
             return FALSE;
         }
         switch (message) {
+        case WM_DRAWITEM:
+            if (word == IDC_ADJUSTMENT_STATUS && parameter) {
+                draw_status(*reinterpret_cast<const DRAWITEMSTRUCT*>(parameter), context->status_kind);
+                return TRUE;
+            }
+            break;
         case WM_COMMAND: {
             const int command = LOWORD(word);
             if (command == IDC_STORE_PRESET || command == IDC_RECALL_PRESET) {

@@ -7,9 +7,11 @@ import std;
 #endif
 
 #include "launcher/config.hpp"
-#include "launcher/icon_images.hpp"
-#include "launcher/pe_resources.hpp"
-#include "launcher/svg_images.hpp"
+#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+import launcher.icons;
+#else
+#include "launcher/icons.hpp"
+#endif
 
 #include <algorithm>
 #include <filesystem>
@@ -39,14 +41,15 @@ int wmain(int count, wchar_t** arguments)
         if (FAILED(CoCreateInstance(CLSID_WICImagingFactory2, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.GetAddressOf())))) {
             throw std::runtime_error("Cannot initialize WIC");
         }
-        launcher::IconImages images;
+        namespace icons = launcher::icons;
+        icons::IconImages images;
         images.initialize(factory.Get());
         unsigned index = 0;
         for (const auto& tab : configuration.tabs) {
             for (const auto& item : tab.items) {
-                auto resource = std::get<launcher::PeResourceIcon>(item.icon_source);
-                launcher::resolve_icon_path(resource.path, configuration_path.parent_path());
-                const auto bytes = launcher::read_pe_resource(resource);
+                auto resource = std::get<icons::PeResourceIcon>(item.icon_source);
+                icons::resolve_icon_path(resource.path, configuration_path.parent_path());
+                const auto bytes = icons::read_pe_resource(resource);
                 std::ofstream output(directory / (std::to_string(index) + ".bin"), std::ios::binary);
                 output.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
                 if (!output.good()) { throw std::runtime_error("Cannot save extracted bytes"); }
@@ -61,7 +64,7 @@ int wmain(int count, wchar_t** arguments)
                 for (std::size_t alpha = 3; alpha < pixels.size(); alpha += 4) { visible |= pixels[alpha] != 0; }
                 if (!visible) { throw std::runtime_error("Resource decoded to entirely transparent pixels"); }
                 std::cout << index++ << ": " << item.label << ", " << bytes.size() << " bytes, "
-                    << (launcher::is_svg_image(bytes) ? "SVG/LunaSVG" : "WIC") << ", 48x48 visible pixels\n";
+                    << (icons::is_svg_image(bytes) ? "SVG/LunaSVG" : "WIC") << ", 48x48 visible pixels\n";
             }
         }
         if (index == 0) { throw std::runtime_error("No resource examples were exercised"); }

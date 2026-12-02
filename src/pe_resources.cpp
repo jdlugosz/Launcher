@@ -8,7 +8,7 @@ import std;
 
 #include "launcher/pe_resources.hpp"
 #include "launcher/resource_module.hpp"
-#include "launcher/file_lookup.hpp"
+#include "file_access.hpp"
 
 #include <system_error>
 
@@ -22,9 +22,7 @@ void resolve_icon_path(std::filesystem::path& path, const std::filesystem::path&
 
 std::vector<BYTE> read_pe_resource(const PeResourceIcon& source)
 {
-    const FileLookup files({}, {});
-    const auto path = files.require(source.path, FileFallback::exact_file);
-    auto module = files.open_exact(path, [](const auto& filename) { return ResourceModule(filename); });
+    ResourceModule module(file_access::require_exact_file(source.path));
     const auto bytes = module.FetchBin(source.type, source.name, source.language);
     if (bytes.size() > 32 * 1024 * 1024) { throw std::system_error(ERROR_FILE_TOO_LARGE, std::system_category(), "PE icon resource"); }
     return {bytes.begin(), bytes.end()};

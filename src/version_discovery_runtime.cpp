@@ -22,11 +22,7 @@ import std;
 #include <utility>
 #include <vector>
 
-#ifdef __INTELLISENSE__
-#include <jmd/files.hpp>
-#else
-import jmd.files;
-#endif
+#include "jmd_files.hpp"
 
 namespace launcher {
 namespace {

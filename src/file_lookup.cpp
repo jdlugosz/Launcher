@@ -7,7 +7,7 @@
 #include <windows.h>
 #include <shlobj.h>
 
-#ifndef __INTELLISENSE__
+#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
 #include "launcher/std_header_macros.hh"
 import std;
 #include "launcher/seenthemall.hh"
@@ -16,6 +16,7 @@ import std;
 #include "launcher/file_lookup.hpp"
 #include "launcher/color_resources.hpp"
 #include "launcher/config_error.hpp"
+#include "file_access.hpp"
 
 #include <algorithm>
 #include <array>
@@ -26,38 +27,15 @@ import std;
 #include <system_error>
 #include <utility>
 
-#ifdef __INTELLISENSE__
-#include <jmd/files.hpp>
-#else
-import jmd.files;
-#endif
-
 namespace launcher {
 namespace {
 namespace fs = std::filesystem;
-
-std::string path_text(const fs::path& path) {
-    const auto text = path.u8string();
-    return {reinterpret_cast<const char*>(text.data()), text.size()};
-}
-
-[[noreturn]] void file_error(std::string_view action, const fs::path& path, DWORD code) {
-    const std::error_code error(static_cast<int>(code), std::system_category());
-    throw ConfigError(std::format("{} '{}': {} ({})", action, path_text(path), error.message(), code));
-}
-
-fs::path full_path(const fs::path& path) {
-    if (path.empty()) { return {}; }
-    // filesystem::absolute calls a NUL-terminated Windows API and can otherwise
-    // turn an invalid name into a different, valid pathname.
-    if (path.native().find(L'\0') != std::wstring::npos) {
-        throw ConfigError("File path must not contain NUL");
-    }
-    std::error_code error;
-    const auto full = fs::absolute(path, error);
-    if (error) { throw ConfigError(std::format("Cannot resolve '{}': {}", path_text(path), error.message())); }
-    return full;
-}
+using file_access::file_error;
+using file_access::full_path;
+using file_access::open_candidate;
+using file_access::path_text;
+using file_access::read_open_file;
+using file_access::validate_name;
 
 using jmd::same_directory;
 
@@ -79,37 +57,6 @@ InstallationScope scope_for_directory(const fs::path& directory) {
     if (same_directory(directory, machine)) { return InstallationScope::all_users; }
     if (same_directory(directory, local)) { return InstallationScope::current_user; }
     return InstallationScope::portable;
-}
-
-[[noreturn]] void config_file_error(const fs::filesystem_error& error, const fs::path& requested)
-{
-    const auto message = error.path1() == requested ?
-        std::format("Cannot access '{}': {} ({})", path_text(requested), error.code().message(), error.code().value()) :
-        std::format("Cannot access '{}' while looking for '{}': {} ({})",
-            path_text(error.path1()), path_text(requested), error.code().message(), error.code().value());
-    ConfigError diagnostic(message);
-    diagnostic.source_file = requested;
-    throw diagnostic;
-}
-
-jmd::OpenedFile open_candidate(fs::path path) try {
-    auto handle = jmd::open_read_file(path);
-    return {std::move(path), std::move(handle)};
-} catch (const fs::filesystem_error& error) {
-    config_file_error(error, path);
-}
-
-std::string read_open_file(const jmd::OpenedFile& file, std::size_t maximum_bytes = std::numeric_limits<std::size_t>::max()) try {
-    return jmd::read_text(file, maximum_bytes);
-} catch (const fs::filesystem_error& error) {
-    config_file_error(error, file.path);
-}
-
-void validate_name(const fs::path& name) {
-    if (name.empty()) { throw ConfigError("File name must not be empty"); }
-    if (!name.is_absolute() && (name.has_root_name() || name.has_root_directory())) {
-        throw ConfigError("File path must be fully absolute or relative: '" + path_text(name) + "'");
-    }
 }
 
 jmd::OpenedFile find_open_file(const FileLookup& files, const fs::path& name, FileFallback fallback)
@@ -149,16 +96,16 @@ std::optional<fs::path> FileLookup::find(const fs::path& name, FileFallback fall
 }
 
 fs::path FileLookup::require(const fs::path& name, FileFallback fallback) const {
+    if (fallback == FileFallback::exact_file) { return file_access::require_exact_file(name); }
     if (const auto path = find(name, fallback)) { return *path; }
     throw ConfigError(missing_message(name, fallback));
 }
 
 std::string FileLookup::missing_message(const fs::path& name, FileFallback fallback) const {
-    std::string message = "Cannot find file '" + path_text(fallback == FileFallback::exact_file ? exact_path(name) : name) + "'";
-    if (!name.is_absolute() && fallback != FileFallback::exact_file) {
-        message += "; searched:";
-        for (const auto& directory : directories_) { message += "\n  " + path_text(directory / name); }
-    }
+    if (fallback == FileFallback::exact_file) { return file_access::missing_message(exact_path(name)); }
+    if (name.is_absolute()) { return file_access::missing_message(name); }
+    std::string message = "Cannot find file '" + path_text(name) + "'; searched:";
+    for (const auto& directory : directories_) { message += "\n  " + path_text(directory / name); }
     return message + ": " + std::system_category().message(ERROR_FILE_NOT_FOUND) + " (2)";
 }
 
@@ -212,9 +159,7 @@ void FileLookup::write_text(const fs::path& name, std::string_view text) const {
 }
 
 std::string FileLookup::read_file(const fs::path& filename, std::size_t maximum_bytes) {
-    auto file = open_candidate(full_path(filename));
-    if (!file) { file_error("Cannot open file", file.path, ERROR_FILE_NOT_FOUND); }
-    return read_open_file(file, maximum_bytes);
+    return file_access::read_exact_file(filename, maximum_bytes);
 }
 
 } // namespace launcher

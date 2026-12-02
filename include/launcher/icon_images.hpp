@@ -10,6 +10,22 @@
 
 namespace launcher {
 
+struct IconGroupFrame final {
+    UINT width;
+    UINT height;
+    UINT bits_per_pixel;
+};
+
+struct IconGroupInfo final {
+    IconIndex index;
+    std::variant<IconResourceId, std::wstring> resource;
+    std::vector<IconGroupFrame> frames;
+};
+
+// Enumerates native icon groups in the same order used by IconIndex. Named
+// groups are addressed by index. Listed frames have corresponding RT_ICON entries.
+std::vector<IconGroupInfo> enumerate_icon_groups(const std::filesystem::path& path);
+
 // Device-independent, fully decoded images at their final physical-pixel size.
 // Direct2D bitmaps belong to the window's render target and are cached there.
 // Entries are limited to 128 images / 32 MiB and invalidated by source-file
@@ -18,7 +34,7 @@ namespace launcher {
 class IconImages final {
 public:
     void initialize(IWICImagingFactory* factory);
-    // Explicit files are pinned through FileLookup before decoding. Filesystem
+    // Explicit files are opened at their exact path before decoding. Filesystem
     // errors throw ConfigError; invalid image data throws std::system_error.
     void load(const IconSource& source, UINT size, Microsoft::WRL::ComPtr<IWICBitmapSource>& output, const std::filesystem::path& directory = {});
     void clear();

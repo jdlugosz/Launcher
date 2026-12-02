@@ -1,0 +1,7 @@
+#include <windows.h>
+#include <shlobj.h>
+
+#include "jmd_files.hpp"
+
+// Implementation of the pinned JMDlib.Cpp files component in header builds.
+@jmd_files_body@

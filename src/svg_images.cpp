@@ -7,7 +7,7 @@ import std;
 #endif
 
 #include "launcher/svg_images.hpp"
-#include "launcher/file_lookup.hpp"
+#include "file_access.hpp"
 
 #include <lunasvg.h>
 #include <shlwapi.h>
@@ -54,7 +54,7 @@ HRESULT render_svg_image(IWICImagingFactory* factory, const std::wstring& path, 
     if (!factory || size == 0 || size > 4096) { return E_INVALIDARG; }
     // The selected source is exact here; decoding never repeats root lookup.
     // Owned bytes retain Unicode path support without borrowing a file handle.
-    const auto xml = FileLookup::read_file(std::filesystem::path(path), 32 * 1024 * 1024);
+    const auto xml = file_access::read_exact_file(path, 32 * 1024 * 1024);
     if (xml.empty()) { return E_FAIL; }
     return render_svg_data(factory, xml, size, output);
 }

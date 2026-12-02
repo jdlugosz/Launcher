@@ -1,0 +1,19 @@
+#pragma once
+
+#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+import jmd.files;
+#else
+#include <windows.h>
+
+#include <cstddef>
+#include <filesystem>
+#include <limits>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+
+#include <jmd/files.hpp>
+#endif

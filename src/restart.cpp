@@ -116,7 +116,7 @@ std::uint32_t read_coordinate(std::wstring_view text) noexcept {
     std::array<char, 10> digits{};
     if (text.empty() || text.size() > digits.size() ||
         std::ranges::any_of(text, [](wchar_t value) { return value < L'0' || value > L'9'; })) { return 0; }
-    std::copy(text.begin(), text.end(), digits.begin());
+    std::ranges::transform(text, digits.begin(), [](wchar_t digit) { return static_cast<char>(digit); });
     std::uint32_t coordinate = 0;
     const auto parsed = std::from_chars(digits.data(), digits.data() + text.size(), coordinate);
     return parsed.ec == std::errc{} ? coordinate : 0;

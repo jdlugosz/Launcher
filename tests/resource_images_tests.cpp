@@ -76,6 +76,7 @@ std::vector<BYTE> pixels(IWICBitmapSource* image, UINT expected = 48)
 
 TEST_CASE("ResourceModule exposes exact binary and text payloads while owning the mapping", "[resource-module][pe-resource]")
 {
+    REQUIRE(launcher::enumerate_icon_groups(fs::path(LAUNCHER_RESOURCE_FIXTURE)).empty());
     launcher::ResourceModule module{fs::path(LAUNCHER_RESOURCE_FIXTURE)};
     const auto bytes = module.FetchBin(std::string("SVG"), std::string("ARTWORK"), std::uint16_t{0});
     const auto expected = asset(L"artwork.svg");

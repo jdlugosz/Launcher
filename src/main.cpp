@@ -26,13 +26,16 @@ import std;
 #ifndef LAUNCHER_VERSION_TEST_HOOKS
 #define LAUNCHER_VERSION_TEST_HOOKS 0
 #endif
-#include "launcher/icon_images.hpp"
+#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+import launcher.icons;
+#else
+#include "launcher/icons.hpp"
+#endif
 #include "launcher/menu_icons.hpp"
 #include "launcher/item_presentation.hpp"
 #include "launcher/item_version_catalog.hpp"
 #include "launcher/pending_overlay.hpp"
 #include "launcher/popup_menu.hpp"
-#include "launcher/svg_images.hpp"
 #include "launcher/png.hpp"
 #include "launcher/dock.hpp"
 #include "launcher/launch.hpp"
@@ -78,11 +81,7 @@ import std;
 #include <variant>
 #include <vector>
 
-#ifdef __INTELLISENSE__
-#include <jmd/files.hpp>
-#else
-import jmd.files;
-#endif
+#include "jmd_files.hpp"
 
 namespace {
 
@@ -4103,7 +4102,7 @@ private:
                 "<path d='M3 8V7a3 3 0 013-3h20a3 3 0 013 3v1z' fill='#667687'/>"
                 "<path d='M8 13h16v10H8z' fill='#edf0f4'/></svg>";
             ComPtr<IWICBitmapSource> image;
-            const HRESULT result = launcher::render_svg_data(wic_factory_.Get(), artwork, size, image);
+            const HRESULT result = launcher::icons::render_svg_data(wic_factory_.Get(), artwork, size, image);
             if (SUCCEEDED(result)) { fallback_item_image_ = std::move(image); fallback_item_size_ = size; }
             else { log_.result("Embedded pending icon failed", result); }
         }
@@ -8145,7 +8144,7 @@ private:
     std::vector<TabVisual> tabs_;
     std::vector<std::size_t> tab_draw_order_;
     std::vector<IconVisual> icons_;
-    launcher::IconImages icon_images_;
+    launcher::icons::IconImages icon_images_;
     launcher::MenuIcons menu_icons_;
     std::map<ItemBinding, ItemPresentationRecord> item_presentations_;
     std::size_t active_presentations_ = 0;

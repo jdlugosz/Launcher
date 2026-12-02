@@ -9,13 +9,14 @@ import std;
 #include "launcher/icon_images.hpp"
 #include "launcher/svg_images.hpp"
 #include "launcher/pe_resources.hpp"
-#include "launcher/file_lookup.hpp"
 #include "launcher/config_error.hpp"
+#include "file_access.hpp"
 #include <shlwapi.h>
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <filesystem>
 #include <limits>
 #include <memory>
@@ -24,13 +25,8 @@ import std;
 #include <string_view>
 #include <system_error>
 #include <type_traits>
+#include <utility>
 #include <vector>
-
-#ifdef __INTELLISENSE__
-#include <jmd/files.hpp>
-#else
-import jmd.files;
-#endif
 
 namespace launcher {
 namespace {
@@ -64,24 +60,64 @@ struct IconCloser final {
 using Module = std::unique_ptr<std::remove_pointer_t<HMODULE>, ModuleCloser>;
 using Icon = std::unique_ptr<std::remove_pointer_t<HICON>, IconCloser>;
 
-struct GroupSearch final {
-    int remaining;
-    HRSRC resource = nullptr;
+template<class Visitor>
+struct GroupEnumeration final {
+    Visitor& visit;
+    int index = 0;
+    std::exception_ptr failure{};
 };
 
-BOOL CALLBACK find_group(HMODULE module, LPCWSTR type, LPWSTR name, LONG_PTR parameter)
+template<class Visitor>
+BOOL CALLBACK visit_group(HMODULE, LPCWSTR, LPWSTR name, LONG_PTR parameter) noexcept
 {
-    auto& search = *reinterpret_cast<GroupSearch*>(parameter);
-    if (search.remaining-- != 0) { return TRUE; }
-    search.resource = FindResourceW(module, name, type);
-    return FALSE;
+    auto& state = *reinterpret_cast<GroupEnumeration<Visitor>*>(parameter);
+    try {
+        return state.visit(state.index++, name) ? TRUE : FALSE;
+    } catch (...) {
+        state.failure = std::current_exception();
+        return FALSE;
+    }
+}
+
+template<class Visitor>
+DWORD visit_icon_groups(HMODULE module, Visitor visit)
+{
+    GroupEnumeration<Visitor> state{visit};
+    const auto result = EnumResourceNamesW(module, RT_GROUP_ICON, visit_group<Visitor>, reinterpret_cast<LONG_PTR>(&state));
+    const auto error = result ? ERROR_SUCCESS : GetLastError();
+    if (state.failure) { std::rethrow_exception(state.failure); }
+    return error;
 }
 
 HRSRC group_at_index(HMODULE module, int index)
 {
-    GroupSearch search{index};
-    EnumResourceNamesW(module, RT_GROUP_ICON, find_group, reinterpret_cast<LONG_PTR>(&search));
-    return search.resource;
+    HRSRC result = nullptr;
+    visit_icon_groups(module, [&](int current, LPCWSTR name) {
+        if (current != index) { return true; }
+        result = FindResourceW(module, name, RT_GROUP_ICON);
+        return false;
+    });
+    return result;
+}
+
+template<class Visitor>
+void visit_group_frames(HMODULE module, HRSRC group, Visitor visit)
+{
+    if (!group) { return; }
+    const DWORD length = SizeofResource(module, group);
+    const auto* data = static_cast<const BYTE*>(LockResource(LoadResource(module, group)));
+    if (!data || length < 6) { return; }
+    const std::span bytes(data, length);
+    const unsigned count = word(bytes, 4);
+    if (word(bytes, 0) != 0 || word(bytes, 2) != 1 || count == 0 || count > (length - 6) / 14) { return; }
+    for (unsigned entry = 0; entry < count; ++entry) {
+        const std::size_t offset = 6 + static_cast<std::size_t>(entry) * 14;
+        const UINT width = bytes[offset] == 0 ? 256 : bytes[offset];
+        const UINT height = bytes[offset + 1] == 0 ? 256 : bytes[offset + 1];
+        const UINT depth = word(bytes, offset + 6);
+        const auto resource = FindResourceW(module, MAKEINTRESOURCEW(word(bytes, offset + 12)), RT_ICON);
+        if (resource) { visit(IconGroupFrame{width, height, depth}, resource); }
+    }
 }
 
 struct ShellIconLocation final {
@@ -172,6 +208,33 @@ SHSTOCKICONID stock_id(StockIcon stock)
 
 } // namespace
 
+std::vector<IconGroupInfo> enumerate_icon_groups(const std::filesystem::path& path)
+{
+    const auto selected_path = file_access::require_exact_file(path);
+    const Module module(LoadLibraryExW(selected_path.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE));
+    if (!module) {
+        const auto error = GetLastError();
+        throw std::system_error(static_cast<int>(error ? error : ERROR_GEN_FAILURE), std::system_category(), "Map icon groups");
+    }
+    std::vector<IconGroupInfo> result;
+    const auto error = visit_icon_groups(module.get(), [&](int index, LPCWSTR name) {
+        IconGroupInfo entry{IconIndex{index}, {}, {}};
+        if (IS_INTRESOURCE(name)) {
+            entry.resource = IconResourceId{static_cast<std::uint16_t>(reinterpret_cast<ULONG_PTR>(name))};
+        } else {
+            entry.resource = std::wstring(name);
+        }
+        const auto group = FindResourceW(module.get(), name, RT_GROUP_ICON);
+        visit_group_frames(module.get(), group, [&](IconGroupFrame frame, HRSRC) { entry.frames.push_back(frame); });
+        result.push_back(std::move(entry));
+        return true;
+    });
+    if (error != ERROR_SUCCESS && error != ERROR_RESOURCE_TYPE_NOT_FOUND && error != ERROR_RESOURCE_DATA_NOT_FOUND) {
+        throw std::system_error(static_cast<int>(error), std::system_category(), "Enumerate icon groups");
+    }
+    return result;
+}
+
 void IconImages::initialize(IWICImagingFactory* factory)
 {
     clear();
@@ -200,7 +263,7 @@ void IconImages::load(const IconSource& requested_source, UINT size, ComPtr<IWIC
         if constexpr (!std::is_same_v<T, StockIcon> && !std::is_same_v<T, ShellItemIcon> &&
                 !std::is_same_v<T, TargetResourceIcon>) {
             resolve_icon_path(value.path, directory);
-            value.path = FileLookup({}, {}).require(value.path, FileFallback::exact_file);
+            value.path = file_access::require_exact_file(value.path);
         }
     }, source);
     WIN32_FILE_ATTRIBUTE_DATA attributes{};
@@ -313,7 +376,7 @@ HRESULT IconImages::resize(IWICBitmapSource* source, UINT size, ComPtr<IWICBitma
 
 HRESULT IconImages::file_image(const std::wstring& path, UINT size, ComPtr<IWICBitmapSource>& output)
 {
-    const auto bytes = FileLookup::read_file(std::filesystem::path(path), image_byte_limit);
+    const auto bytes = file_access::read_exact_file(path, image_byte_limit);
     return encoded_image(std::span(reinterpret_cast<const BYTE*>(bytes.data()), bytes.size()), size, output);
 }
 
@@ -371,15 +434,12 @@ HRESULT IconImages::pe_resource_image(const PeResourceIcon& source, UINT size, C
 HRESULT IconImages::group_image(const std::filesystem::path& path, const IconGroupSelector& selector, UINT size,
     ComPtr<IWICBitmapSource>& output, bool prefer_app_svg)
 {
-    const FileLookup files({}, {});
-    const auto selected_path = files.require(path, FileFallback::exact_file);
-    DWORD load_error = ERROR_SUCCESS;
-    Module module(files.open_exact(selected_path, [&](const auto& filename) {
-        const auto loaded = LoadLibraryExW(filename.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
-        if (!loaded) { load_error = GetLastError(); }
-        return loaded;
-    }));
-    if (!module) { return HRESULT_FROM_WIN32(load_error ? load_error : ERROR_GEN_FAILURE); }
+    const auto selected_path = file_access::require_exact_file(path);
+    const Module module(LoadLibraryExW(selected_path.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE));
+    if (!module) {
+        const auto error = GetLastError();
+        return HRESULT_FROM_WIN32(error ? error : ERROR_GEN_FAILURE);
+    }
     HRSRC group = nullptr;
     bool first_group = false;
     if (const auto* id = std::get_if<IconResourceId>(&selector)) {
@@ -398,33 +458,21 @@ HRESULT IconImages::group_image(const std::filesystem::path& path, const IconGro
         } catch (const ConfigError&) {
         } catch (const std::system_error&) {}
     }
-    if (!group) { return E_FAIL; }
-    const DWORD length = SizeofResource(module.get(), group);
-    const auto* data = static_cast<const BYTE*>(LockResource(LoadResource(module.get(), group)));
-    if (!data || length < 6) { return E_FAIL; }
-    const std::span bytes(data, length);
-    const unsigned count = word(bytes, 4);
-    if (word(bytes, 0) != 0 || word(bytes, 2) != 1 || count == 0 || count > (length - 6) / 14) { return E_FAIL; }
     UINT best_size = 0;
     UINT best_depth = 0;
     UINT best_width = 0;
     UINT best_height = 0;
     HRSRC selected = nullptr;
-    for (unsigned entry = 0; entry < count; ++entry) {
-        const std::size_t offset = 6 + static_cast<std::size_t>(entry) * 14;
-        const UINT width = bytes[offset] == 0 ? 256 : bytes[offset];
-        const UINT height = bytes[offset + 1] == 0 ? 256 : bytes[offset + 1];
-        const UINT depth = word(bytes, offset + 6);
-        const UINT candidate_size = std::max(width, height);
-        const auto resource = FindResourceW(module.get(), MAKEINTRESOURCEW(word(bytes, offset + 12)), RT_ICON);
-        if (resource && better_frame(candidate_size, depth, best_size, best_depth, size)) {
+    visit_group_frames(module.get(), group, [&](const IconGroupFrame& frame, HRSRC resource) {
+        const UINT candidate_size = std::max(frame.width, frame.height);
+        if (better_frame(candidate_size, frame.bits_per_pixel, best_size, best_depth, size)) {
             selected = resource;
             best_size = candidate_size;
-            best_depth = depth;
-            best_width = width;
-            best_height = height;
+            best_depth = frame.bits_per_pixel;
+            best_width = frame.width;
+            best_height = frame.height;
         }
-    }
+    });
     if (!selected) { return E_FAIL; }
     const DWORD image_length = SizeofResource(module.get(), selected);
     auto* image_data = static_cast<BYTE*>(LockResource(LoadResource(module.get(), selected)));

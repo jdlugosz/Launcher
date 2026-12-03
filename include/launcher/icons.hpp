@@ -28,5 +28,6 @@ using ::launcher::render_svg_image;
 using ::launcher::resolve_icon_path;
 using ::launcher::stock_icon_named;
 using ::launcher::stock_icon_names;
+using ::launcher::stock_icon_file_reference;
 
 } // namespace launcher::icons

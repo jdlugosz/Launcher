@@ -328,6 +328,10 @@ TEST_CASE("The ordinary Shell executable icon prefers a renderable SVG APP_ICON"
     ComPtr<IWICBitmapSource> bitmap;
     REQUIRE_NOTHROW(fixture.cache.load(launcher::ShellItemIcon{path}, 48, bitmap));
     CHECK(pixel(bitmap.Get(), 24, 24) == app_svg_pixel);
+    const auto shell_reference = fixture.cache.shell_file_reference(launcher::ShellItemIcon{path}, 48);
+    REQUIRE(shell_reference);
+    const launcher::PeResourceIcon svg_reference{path, std::string("SVG"), std::string("APP_ICON"), std::nullopt};
+    CHECK(*shell_reference == launcher::IconSource{svg_reference});
     REQUIRE_NOTHROW(fixture.cache.load(launcher::FileIcon{path}, 48, bitmap));
     CHECK(pixel(bitmap.Get(), 24, 24) == std::array<BYTE, 4>{255, 0, 0, 255});
 
@@ -480,10 +484,17 @@ TEST_CASE("Shortcut icons retain their configured artwork", "[icons][native]")
     REQUIRE(SUCCEEDED(link.As(&persistent)));
     REQUIRE(SUCCEEDED(persistent->Save(shortcut.c_str(), TRUE)));
     verify_sizes(fixture, launcher::ShellItemIcon{shortcut});
+    const auto file_reference = fixture.cache.shell_file_reference(launcher::ShellItemIcon{shortcut}, 32);
+    REQUIRE(file_reference);
+    CHECK(*file_reference == launcher::IconSource{launcher::FileIcon{icon}});
     REQUIRE(SUCCEEDED(link->SetIconLocation(executable.c_str(), -101)));
     REQUIRE(SUCCEEDED(persistent->Save(shortcut.c_str(), TRUE)));
     fixture.cache.clear();
     verify_sizes(fixture, launcher::ShellItemIcon{shortcut});
+    const auto group_reference = fixture.cache.shell_file_reference(launcher::ShellItemIcon{shortcut}, 32);
+    REQUIRE(group_reference);
+    const launcher::IconGroup expected{executable, launcher::IconResourceId{101}};
+    CHECK(*group_reference == launcher::IconSource{expected});
 }
 
 TEST_CASE("An explicit Shell resource uses the shortcut's icon module and exact selector", "[icons][svg][native]")
@@ -515,6 +526,7 @@ TEST_CASE("An explicit Shell resource uses the shortcut's icon module and exact 
     missing.name = std::string("MISSING");
     CHECK_THROWS_AS(fixture.cache.load(launcher::ShellItemIcon{shortcut, missing}, 16, bitmap), std::system_error);
     CHECK_FALSE(bitmap);
+    CHECK_FALSE(fixture.cache.shell_file_reference(launcher::ShellItemIcon{shortcut, missing}, 16));
 }
 
 TEST_CASE("Icon cache reuses sizes and releases entries independently of callers", "[icons][native]")

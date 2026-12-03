@@ -1,15 +1,14 @@
 #pragma once
 
+#include "../companion-appearance.hpp"
+
 #include <windows.h>
 #include <dwmapi.h>
 #include <gdiplus.h>
 
 namespace launcher::drop {
 
-inline COLORREF accent_tint(COLORREF accent, unsigned strength) {
-    const auto channel = [strength](unsigned value) { return static_cast<BYTE>((value * strength + 255 * (255 - strength) + 127) / 255); };
-    return RGB(channel(GetRValue(accent)), channel(GetGValue(accent)), channel(GetBValue(accent)));
-}
+using companion::accent_tint;
 
 inline void rounded_frame_path(Gdiplus::GraphicsPath& outline, const RECT& bounds, UINT dpi) {
     const float scale = static_cast<float>(dpi) / 96.0f;

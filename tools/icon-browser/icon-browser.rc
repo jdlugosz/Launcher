@@ -1,0 +1,50 @@
+#include <windows.h>
+#include "icon-browser-resource.h"
+#include "icon-browser-version.h"
+
+LANGUAGE 9, 1
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION LAUNCHER_ICON_BROWSER_FILE_VERSION_RESOURCE
+PRODUCTVERSION LAUNCHER_ICON_BROWSER_PRODUCT_VERSION_RESOURCE
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "FileDescription", "Launcher Icon Browser"
+            VALUE "FileVersion", LAUNCHER_ICON_BROWSER_VERSION
+            VALUE "InternalName", "LauncherIconBrowser"
+            VALUE "LegalCopyright", LAUNCHER_ICON_BROWSER_COPYRIGHT
+            VALUE "OriginalFilename", "LauncherIconBrowser.exe"
+            VALUE "ProductName", L"Długosz Launcher"
+            VALUE "ProductVersion", LAUNCHER_ICON_BROWSER_PRODUCT_VERSION_STRING
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END
+
+APP_ICON SVG "icon-browser.svg"
+APPEND_BOLT SVG "append-bolt.svg"
+
+IDD_EDIT_SOURCE DIALOGEX 0, 0, 304, 108
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Edit Icon Source"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "&Name", -1, 8, 8, 288, 10
+    EDITTEXT IDC_SOURCE_NAME, 8, 20, 288, 14, ES_AUTOHSCROLL | WS_TABSTOP
+    LTEXT "&File, folder, or Shell address", -1, 8, 40, 288, 10
+    EDITTEXT IDC_SOURCE_LOCATION, 8, 52, 288, 14, ES_AUTOHSCROLL | WS_TABSTOP
+    LTEXT "", IDC_SOURCE_ERROR, 8, 70, 288, 10, SS_NOPREFIX
+    DEFPUSHBUTTON "&Save", IDOK, 190, 86, 50, 14, WS_TABSTOP
+    PUSHBUTTON "Cancel", IDCANCEL, 246, 86, 50, 14, WS_TABSTOP
+END
+
+LANGUAGE 0, 0
+IDI_ICON_BROWSER ICON "icon-browser.ico"
+1 RT_MANIFEST "icon-browser.generated.manifest"

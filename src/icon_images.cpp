@@ -235,6 +235,19 @@ std::vector<IconGroupInfo> enumerate_icon_groups(const std::filesystem::path& pa
     return result;
 }
 
+std::optional<IconSource> stock_icon_file_reference(StockIcon stock)
+{
+    SHSTOCKICONINFO information{};
+    information.cbSize = sizeof(information);
+    if (FAILED(SHGetStockIconInfo(stock_id(stock), SHGSI_ICONLOCATION, &information))) { return std::nullopt; }
+    const std::filesystem::path path(information.szPath);
+    if (!path.is_absolute()) { return std::nullopt; }
+    if (_wcsicmp(path.extension().c_str(), L".ico") == 0) { return FileIcon{path}; }
+    if (information.iIcon >= 0) { return IconGroup{path, IconIndex{information.iIcon}}; }
+    if (information.iIcon < -65535) { return std::nullopt; }
+    return IconGroup{path, IconResourceId{static_cast<std::uint16_t>(-information.iIcon)}};
+}
+
 void IconImages::initialize(IWICImagingFactory* factory)
 {
     clear();
@@ -432,7 +445,7 @@ HRESULT IconImages::pe_resource_image(const PeResourceIcon& source, UINT size, C
 }
 
 HRESULT IconImages::group_image(const std::filesystem::path& path, const IconGroupSelector& selector, UINT size,
-    ComPtr<IWICBitmapSource>& output, bool prefer_app_svg)
+    ComPtr<IWICBitmapSource>& output, bool prefer_app_svg, std::optional<IconSource>* reference)
 {
     const auto selected_path = file_access::require_exact_file(path);
     const Module module(LoadLibraryExW(selected_path.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE));
@@ -453,8 +466,11 @@ HRESULT IconImages::group_image(const std::filesystem::path& path, const IconGro
     }
     if (first_group && FindResourceW(module.get(), L"APP_ICON", L"SVG")) {
         try {
-            if (SUCCEEDED(pe_resource_image({selected_path, std::string("SVG"), std::string("APP_ICON"), std::nullopt},
-                    size, output, true))) { return S_OK; }
+            PeResourceIcon artwork{selected_path, std::string("SVG"), std::string("APP_ICON"), std::nullopt};
+            if (SUCCEEDED(pe_resource_image(artwork, size, output, true))) {
+                if (reference) { *reference = std::move(artwork); }
+                return S_OK;
+            }
         } catch (const ConfigError&) {
         } catch (const std::system_error&) {}
     }
@@ -483,11 +499,26 @@ HRESULT IconImages::group_image(const std::filesystem::path& path, const IconGro
         static_cast<int>(best_width), static_cast<int>(best_height), LR_DEFAULTCOLOR));
     if (!icon) { return E_FAIL; }
     ComPtr<IWICBitmap> bitmap;
-    const HRESULT result = factory_->CreateBitmapFromHICON(icon.get(), bitmap.GetAddressOf());
-    return SUCCEEDED(result) ? convert(bitmap.Get(), output) : result;
+    HRESULT result = factory_->CreateBitmapFromHICON(icon.get(), bitmap.GetAddressOf());
+    if (SUCCEEDED(result)) { result = convert(bitmap.Get(), output); }
+    if (SUCCEEDED(result) && reference) { *reference = IconGroup{selected_path, selector}; }
+    return result;
 }
 
-HRESULT IconImages::shell_image(const ShellItemIcon& source, UINT size, ComPtr<IWICBitmapSource>& output, bool prefer_app_svg)
+std::optional<IconSource> IconImages::shell_file_reference(const ShellItemIcon& source, UINT size)
+{
+    if (!factory_ || size == 0 || size > 4096) { return std::nullopt; }
+    ComPtr<IWICBitmapSource> decoded;
+    std::optional<IconSource> reference;
+    try {
+        if (FAILED(shell_image(source, size, decoded, !source.resource, &reference))) { return std::nullopt; }
+    } catch (const ConfigError&) { return std::nullopt; }
+    catch (const std::system_error&) { return std::nullopt; }
+    return reference;
+}
+
+HRESULT IconImages::shell_image(const ShellItemIcon& source, UINT size, ComPtr<IWICBitmapSource>& output,
+    bool prefer_app_svg, std::optional<IconSource>* reference)
 {
     ComPtr<IShellItemImageFactory> item;
     HRESULT result = SHCreateItemFromParsingName(source.path.c_str(), nullptr, IID_PPV_ARGS(item.GetAddressOf()));
@@ -496,27 +527,35 @@ HRESULT IconImages::shell_image(const ShellItemIcon& source, UINT size, ComPtr<I
     ShellIconLocation location;
     result = item.As(&shell_item);
     if (SUCCEEDED(result)) { result = shell_icon_location(shell_item.Get(), source, prefer_app_svg, location); }
+    if (reference && (FAILED(result) || !location.file.is_absolute())) { return E_FAIL; }
     if (source.resource) {
         if (FAILED(result)) { return result; }
         if (!location.file.is_absolute()) { return HRESULT_FROM_WIN32(ERROR_BAD_PATHNAME); }
         const auto& resource = *source.resource;
-        return pe_resource_image({location.file, resource.type, resource.name, resource.language}, size, output);
+        PeResourceIcon artwork{location.file, resource.type, resource.name, resource.language};
+        result = pe_resource_image(artwork, size, output);
+        if (SUCCEEDED(result) && reference) { *reference = std::move(artwork); }
+        return result;
     }
     if (SUCCEEDED(result)) {
         // Shell locations may be virtual or refer to an unavailable icon
         // resource. Preserve the ordinary Shell image fallback in that case.
         try {
             if (_wcsicmp(location.file.extension().c_str(), L".ico") == 0) {
-                if (SUCCEEDED(file_image(location.file.wstring(), size, output))) { return S_OK; }
+                if (SUCCEEDED(file_image(location.file.wstring(), size, output))) {
+                    if (reference) { *reference = FileIcon{location.file}; }
+                    return S_OK;
+                }
             } else if (location.index >= -65535) {
                 const auto selector = location.index < 0
                     ? IconGroupSelector{IconResourceId{static_cast<std::uint16_t>(-location.index)}}
                     : IconGroupSelector{IconIndex{location.index}};
                 if (SUCCEEDED(group_image(location.file, selector, size, output,
-                        prefer_app_svg && location.ordinary_executable && location.file.is_absolute()))) { return S_OK; }
+                        prefer_app_svg && location.ordinary_executable && location.file.is_absolute(), reference))) { return S_OK; }
             }
         } catch (const ConfigError&) {}
     }
+    if (reference) { return E_FAIL; }
     HBITMAP bitmap = nullptr;
     result = item->GetImage(SIZE{static_cast<LONG>(size), static_cast<LONG>(size)},
         static_cast<SIIGBF>(SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK), &bitmap);

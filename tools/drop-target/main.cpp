@@ -307,43 +307,9 @@ private:
     }
 
     LRESULT paint_action_button(const NMCUSTOMDRAW& draw, bool copy) {
-        HIGHCONTRASTW contrast{sizeof(contrast)};
-        SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0);
-        if (contrast.dwFlags & HCF_HIGHCONTRASTON) { return CDRF_DODEFAULT; }
-        if (draw.dwDrawStage != CDDS_PREPAINT) { return CDRF_DODEFAULT; }
-        const int saved = SaveDC(draw.hdc);
-        const bool pressed = (draw.uItemState & CDIS_SELECTED) != 0;
-        const bool hot = (draw.uItemState & CDIS_HOT) != 0;
-        const COLORREF color = copy ? RGB(50, 125, 90) : RGB(170, 105, 65);
-        const auto fill = CreateSolidBrush(launcher::drop::accent_tint(color, pressed ? 65 : hot ? 40 : 24));
-        const auto edge = CreatePen(PS_SOLID, 1, launcher::drop::accent_tint(color, hot ? 160 : 95));
-        SelectObject(draw.hdc, fill);
-        SelectObject(draw.hdc, edge);
-        RoundRect(draw.hdc, draw.rc.left, draw.rc.top, draw.rc.right, draw.rc.bottom, scaled(5), scaled(5));
-        RECT text = draw.rc;
-        if (pressed) { OffsetRect(&text, scaled(1), scaled(1)); }
-        if (copy) {
-            const int icon_size = scaled(action_icon_size);
-            ImageList_Draw(copy_images_, 0, draw.hdc, text.left + scaled(action_padding),
-                (text.top + text.bottom - icon_size) / 2, ILD_TRANSPARENT);
-            text.left += scaled(action_padding) + icon_size + scaled(action_icon_gap);
-            text.right -= scaled(action_padding);
-        }
-        SetBkMode(draw.hdc, TRANSPARENT);
-        SetTextColor(draw.hdc, GetSysColor((draw.uItemState & CDIS_DISABLED) ? COLOR_GRAYTEXT : COLOR_BTNTEXT));
-        SelectObject(draw.hdc, font_);
-        UINT format = DT_CENTER | DT_VCENTER | DT_SINGLELINE;
-        if (SendMessageW(draw.hdr.hwndFrom, WM_QUERYUISTATE, 0, 0) & UISF_HIDEACCEL) { format |= DT_HIDEPREFIX; }
-        DrawTextW(draw.hdc, copy ? L"&Copy All" : L"C&lear", -1, &text, format);
-        if ((draw.uItemState & CDIS_FOCUS) && !(SendMessageW(draw.hdr.hwndFrom, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS)) {
-            RECT focus = draw.rc;
-            InflateRect(&focus, -scaled(4), -scaled(4));
-            DrawFocusRect(draw.hdc, &focus);
-        }
-        if (saved) { RestoreDC(draw.hdc, saved); }
-        DeleteObject(fill);
-        DeleteObject(edge);
-        return CDRF_SKIPDEFAULT;
+        using namespace launcher::companion;
+        return launcher::companion::paint_action_button(draw, static_cast<int>(GetDpiForWindow(window_)), font_,
+            copy ? L"&Copy All" : L"C&lear", copy ? copy_accent : clear_accent, copy ? copy_images_ : nullptr);
     }
 
     LRESULT paint_backup_button(const NMCUSTOMDRAW& draw) {

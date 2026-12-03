@@ -4,6 +4,7 @@
 #include "launcher/icon_source.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <span>
 #include <vector>
@@ -26,6 +27,9 @@ struct IconGroupInfo final {
 // groups are addressed by index. Listed frames have corresponding RT_ICON entries.
 std::vector<IconGroupInfo> enumerate_icon_groups(const std::filesystem::path& path);
 
+// The backing file selector reported by the Shell for a named stock icon.
+[[nodiscard]] std::optional<IconSource> stock_icon_file_reference(StockIcon stock);
+
 // Device-independent, fully decoded images at their final physical-pixel size.
 // Direct2D bitmaps belong to the window's render target and are cached there.
 // Entries are limited to 128 images / 32 MiB and invalidated by source-file
@@ -37,6 +41,9 @@ public:
     // Explicit files are opened at their exact path before decoding. Filesystem
     // errors throw ConfigError; invalid image data throws std::system_error.
     void load(const IconSource& source, UINT size, Microsoft::WRL::ComPtr<IWICBitmapSource>& output, const std::filesystem::path& directory = {});
+    // Returns the explicit file selector used by the Shell renderer, if that
+    // artwork can be decoded at this size. Generated Shell images have no selector.
+    [[nodiscard]] std::optional<IconSource> shell_file_reference(const ShellItemIcon& source, UINT size);
     void clear();
 
 private:
@@ -55,10 +62,11 @@ private:
     HRESULT file_image(const std::wstring& path, UINT size, Microsoft::WRL::ComPtr<IWICBitmapSource>& output);
     HRESULT encoded_image(std::span<const BYTE> bytes, UINT size, Microsoft::WRL::ComPtr<IWICBitmapSource>& output);
     HRESULT decode_image(IWICBitmapDecoder* decoder, UINT size, Microsoft::WRL::ComPtr<IWICBitmapSource>& output);
-    HRESULT shell_image(const ShellItemIcon& source, UINT size, Microsoft::WRL::ComPtr<IWICBitmapSource>& output, bool prefer_app_svg);
+    HRESULT shell_image(const ShellItemIcon& source, UINT size, Microsoft::WRL::ComPtr<IWICBitmapSource>& output,
+        bool prefer_app_svg, std::optional<IconSource>* reference = nullptr);
     HRESULT pe_resource_image(const PeResourceIcon& source, UINT size, Microsoft::WRL::ComPtr<IWICBitmapSource>& output, bool svg_only = false);
     HRESULT group_image(const std::filesystem::path& path, const IconGroupSelector& selector, UINT size,
-        Microsoft::WRL::ComPtr<IWICBitmapSource>& output, bool prefer_app_svg = false);
+        Microsoft::WRL::ComPtr<IWICBitmapSource>& output, bool prefer_app_svg = false, std::optional<IconSource>* reference = nullptr);
     HRESULT stock_image(StockIcon stock, UINT size, Microsoft::WRL::ComPtr<IWICBitmapSource>& output);
 
     Microsoft::WRL::ComPtr<IWICImagingFactory> factory_;

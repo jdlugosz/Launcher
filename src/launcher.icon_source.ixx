@@ -1,3 +1,6 @@
+// Launcher (icons) - src/launcher.icon_source.ixx
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 module;
 
 #include "launcher/resource_identifier.hpp"

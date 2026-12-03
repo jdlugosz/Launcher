@@ -1,3 +1,6 @@
+// Launcher - resources/launcher_version.h.in
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #ifndef LAUNCHER_VERSION_INCLUDED
 #define LAUNCHER_VERSION_INCLUDED
 

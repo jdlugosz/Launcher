@@ -1,3 +1,6 @@
+# Launcher (development tools) - tools/start-desktop-launcher.ps1
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string] $ExecutablePath,

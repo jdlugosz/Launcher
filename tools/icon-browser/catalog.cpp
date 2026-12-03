@@ -1,3 +1,6 @@
+// Launcher (Icon Browser) - tools/icon-browser/catalog.cpp
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #include "launcher/windows_pch.hpp"
 
 #if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
@@ -210,6 +213,7 @@ std::vector<IconRecord> Catalog::icons_in(const Source& source) const
     switch (source.kind) {
     case SourceKind::stock_collection:
         append_svg_resource(result, state_->package / L"Launcher.exe", "LAUNCHER_GUIDE", L"$SELF");
+        append_svg_resource(result, state_->package / L"Launcher.exe", "GUIDE_PAGE", L"$SELF");
         append_svg_resource(result, state_->package / L"Launcher.exe", "FOLDER_SETTINGS", L"$SELF");
         append_svg_resource(result, state_->package / L"LauncherDrop.exe", "APP_ICON", L"$EXE\\LauncherDrop.exe");
         append_svg_resource(result, state_->package / L"LauncherSvgExtractor.exe", "APP_ICON", L"$EXE\\LauncherSvgExtractor.exe");

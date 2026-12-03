@@ -1,3 +1,6 @@
+# Launcher - .gitignore
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 /build/
 /vcpkg_installed/
 /CMakeUserPresets.json

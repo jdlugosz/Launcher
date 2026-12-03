@@ -1,3 +1,6 @@
+// Launcher (Setup) - tools/installer/LauncherSetup.cpp
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #define WIN32_LEAN_AND_MEAN
 #define CRYPT_VERIFY_MESSAGE_PARA_HAS_EXTRA_FIELDS
 #include <windows.h>

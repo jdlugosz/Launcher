@@ -1,3 +1,6 @@
+<!-- Launcher (documentation) - docs/design-notes.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # Agreed design direction
 
 These notes retain earlier milestone decisions and later design directions.

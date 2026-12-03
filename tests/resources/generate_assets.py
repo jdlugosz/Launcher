@@ -1,3 +1,6 @@
+# Launcher (testing) - tests/resources/generate_assets.py
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 """Regenerate tiny original test assets using only the Python standard library."""
 from pathlib import Path
 import struct

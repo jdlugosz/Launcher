@@ -1,3 +1,6 @@
+<!-- Launcher (documentation) - docs/preview-images.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # Generate PNG illustrations
 
 ## Generate the overlay gallery

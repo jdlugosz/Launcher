@@ -1,3 +1,6 @@
+<!-- Launcher (documentation) - docs/windows-relaunch.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # Windows restart arguments and window text replies
 
 `include/win32/window_text_reply.hpp` and `src/window_text_reply.cpp` provide a

@@ -1,3 +1,6 @@
+# Launcher (development tools) - tools/build-html-guides.ps1
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$OutputDirectory, [string]$SourceDirectory)
 

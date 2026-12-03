@@ -1,3 +1,6 @@
+# Launcher (testing) - tests/clean-test-runtime.cmake
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 cmake_minimum_required(VERSION 3.25)
 if(NOT DEFINED TEST_ROOT OR NOT IS_ABSOLUTE "${TEST_ROOT}" OR NOT DEFINED CLEANUP_SCRIPT)
     message(FATAL_ERROR "TEST_ROOT and CLEANUP_SCRIPT are required.")

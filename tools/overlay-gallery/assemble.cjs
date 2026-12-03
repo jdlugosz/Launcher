@@ -1,3 +1,6 @@
+// Launcher (overlay gallery) - tools/overlay-gallery/assemble.cjs
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 // Assemble self-contained documentation from production-rendered PNG samples.
 // No image library, network connection or browser package is required.
 const fs = require('node:fs');

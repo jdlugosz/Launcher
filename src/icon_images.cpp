@@ -1,3 +1,6 @@
+// Launcher (icons) - src/icon_images.cpp
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 module;
 
 #include "launcher/windows_pch.hpp"

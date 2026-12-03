@@ -1,3 +1,6 @@
+// Launcher - include/launcher/desktop_icons.hpp
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #pragma once
 
 #ifndef WIN32_LEAN_AND_MEAN

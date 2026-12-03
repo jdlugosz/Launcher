@@ -1,3 +1,6 @@
+<!-- Launcher (documentation) - docs/manual/version-discovery/chapters/02-configuration.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # 2. Configuration becomes a search
 
 ## Native wildcards in an ordinary target

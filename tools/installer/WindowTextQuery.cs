@@ -1,3 +1,6 @@
+// Launcher (support tools) - tools/installer/WindowTextQuery.cs
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 using System;
 using System.ComponentModel;
 using System.IO;

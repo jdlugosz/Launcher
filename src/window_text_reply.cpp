@@ -1,3 +1,6 @@
+// Launcher - src/window_text_reply.cpp
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #include "win32/window_text_reply.hpp"
 
 #include <atomic>

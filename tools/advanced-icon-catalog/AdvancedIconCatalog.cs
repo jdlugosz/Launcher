@@ -1,3 +1,6 @@
+// Launcher (SVG Extractor) - tools/advanced-icon-catalog/AdvancedIconCatalog.cs
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 // Standalone .NET Framework 4.6.2+ console tool. No scanned assembly is loaded.
 using System;
 using System.Collections.Generic;

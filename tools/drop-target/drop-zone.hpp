@@ -1,3 +1,6 @@
+// Launcher (Drop) - tools/drop-target/drop-zone.hpp
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #pragma once
 
 #include "../companion-appearance.hpp"

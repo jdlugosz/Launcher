@@ -1,3 +1,6 @@
+// Launcher - resources/launcher_resource.h
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #pragma once
 
 #define IDI_LAUNCHER 101

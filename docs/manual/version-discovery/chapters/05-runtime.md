@@ -1,3 +1,6 @@
+<!-- Launcher (documentation) - docs/manual/version-discovery/chapters/05-runtime.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # 5. Runtime ownership and publication
 
 The scanner is synchronous. Given a search and a source of filesystem information, it traverses the requested paths and returns one detailed observation. Keeping that operation synchronous makes traversal, resource ownership, and testing straightforward. The application supplies concurrency around it, where it can also decide which work deserves a thread and when a completed observation may affect the screen.

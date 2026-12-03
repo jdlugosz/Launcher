@@ -1,3 +1,6 @@
+<!-- Launcher (documentation) - docs/manual/version-discovery/chapters/03-scanning.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # 3. Scanning paths and establishing trustworthy results
 
 The scanner answers a narrow question: which regular files are reachable through this configured pattern, and what version information can be read from them? Scheduling, catalog retention and icon actions belong to its consumers. That separation makes filesystem behavior independently testable.

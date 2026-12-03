@@ -1,4 +1,7 @@
 @echo off
+@rem Launcher (examples) - examples/demo_many_colors.cmd
+@rem "<github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt."
+
 setlocal DisableDelayedExpansion
 set "launcher=%~dp0..\Launcher.exe"
 if exist "%launcher%" goto run

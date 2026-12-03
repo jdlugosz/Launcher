@@ -1,3 +1,6 @@
+<!-- Launcher (documentation) - docs/release-signing.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # Configure Launcher release signing
 
 Start with the [release procedure](release-procedure.md) to choose a package.

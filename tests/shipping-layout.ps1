@@ -1,3 +1,6 @@
+# Launcher (testing) - tests/shipping-layout.ps1
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string] $StageDirectory,

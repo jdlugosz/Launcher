@@ -1,3 +1,6 @@
+<!-- Launcher (documentation) - docs/installer.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # Launcher setup
 
 Extract every file from the download ZIP. Its top level contains a versioned

@@ -1,3 +1,6 @@
+// Launcher - include/launcher/version_scenarios.hpp
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #pragma once
 
 #if !defined(LAUNCHER_VERSION_TEST_HOOKS) || !LAUNCHER_VERSION_TEST_HOOKS

@@ -1,3 +1,6 @@
+# Launcher (Setup) - tools/installer/CMakeLists.txt
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 # Keep CRT-dependent runtime checks enabled for the rest of Launcher.
 string(REGEX REPLACE "(^| )[-/]RTC[1csu]+( |$)" " " CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
 

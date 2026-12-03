@@ -1,3 +1,6 @@
+<!-- Launcher (testing) - tests/version-scenarios.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # Isolated version-discovery scenarios
 
 The optional `LAUNCHER_VERSION_TEST_HOOKS=ON` build supplies

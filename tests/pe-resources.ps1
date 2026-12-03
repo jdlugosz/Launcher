@@ -1,4 +1,7 @@
-﻿[CmdletBinding()]
+﻿# Launcher (testing) - tests/pe-resources.ps1
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
+[CmdletBinding()]
 param(
     [string] $BuildDirectory = (Join-Path $PSScriptRoot '..\build\windows-x64'),
     [string] $ResourceHackerPath = 'C:\Program Files (x86)\Resource Hacker\ResourceHacker.exe',

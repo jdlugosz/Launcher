@@ -1,3 +1,6 @@
+# Launcher (development tools) - tools/accept-build.ps1
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 [CmdletBinding()]
 param(
     [string] $InstallDirectory = (Join-Path $env:ProgramFiles ('D' + [char]0x0142 + 'ugosz\Launcher')),
@@ -22,6 +25,8 @@ if (Get-LauncherEntry $examples) { Assert-LauncherDirectory $examples }
 $sourceExe = Find-LauncherSourceExecutable $source
 if (!(Test-Path -LiteralPath $sourceExe -PathType Leaf)) { throw "Missing development executable: $sourceExe" }
 Assert-LauncherNormalBuild $sourceExe
+$browserSource = Find-LauncherAcceptanceIconBrowser $source
+$installedBrowser = Join-Path $install 'LauncherIconBrowser.exe'
 if ($ConfigurationPath -and $ConfigurationPath.Contains('"')) { throw 'ConfigurationPath cannot contain a double quote.' }
 foreach ($name in @('Launcher.default.toml', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt', 'examples\basic_colors.toml', 'examples\extra_colors.toml', 'examples\colors-light.toml', 'examples\colors-dark.toml')) {
     if (!(Test-Path -LiteralPath (Join-Path $source $name) -PathType Leaf)) { throw "Missing bundled file: $name" }
@@ -30,6 +35,11 @@ $active = Join-Path $install 'Launcher.exe'
 $legacy = Join-Path $install 'Launcher-WIP.exe'
 function Get-AcceptanceDiscovery {
     $found = Get-LauncherDiscovery -PackageDirectory $source -LocalDestination $install -MachineDestination $source
+    if ($browserSource -and ($found.Processes | Where-Object {
+        $_.Path -ieq $installedBrowser -or (!$_.Path -and $_.Name -ieq 'LauncherIconBrowser.exe')
+    })) {
+        throw "Close Launcher Icon Browser in '$install' before accepting a new build."
+    }
     $found.Processes = @($found.Processes | Where-Object {
         $_.Path -in $affectedPaths -or (!$_.Path -and $_.Name -in $affectedNames)
     })
@@ -91,7 +101,8 @@ try {
         }
     }
     $prior = Install-LauncherAcceptedBuild -Directory $install -SourceDirectory $source `
-        -VersionedExecutable $published.Path -Sha256 $hash -VerifyActive $verifyRelease -BeforeActivation {
+        -VersionedExecutable $published.Path -Sha256 $hash -IconBrowserExecutable $browserSource `
+        -VerifyActive $verifyRelease -BeforeActivation {
             Assert-LauncherInstallationStopped -Discovery (Get-AcceptanceDiscovery) @restartContext
         }
     $accepted = $true

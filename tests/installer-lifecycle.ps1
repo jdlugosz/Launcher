@@ -1,3 +1,6 @@
+# Launcher (testing) - tests/installer-lifecycle.ps1
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #requires -Version 5.1
 [CmdletBinding()]
 param([string]$LifecycleScript, [string]$PackageDirectory, [string]$Launcher, [string]$OutputDirectory = [IO.Path]::GetTempPath())

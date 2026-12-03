@@ -1,3 +1,6 @@
+# Launcher (examples) - examples/pe-resources.toml
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 # Development examples for visual sign-off. Build the tests first so the
 # project-owned PNG fixture is available. Adobe and the archived Zoom path
 # below refer to John's chosen examples; edit those paths on another computer.

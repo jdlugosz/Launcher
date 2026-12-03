@@ -1,3 +1,6 @@
+# Launcher (development tools) - tools/zip-entry-points.ps1
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #requires -Version 5.1
 # Generated download entry points live beside the payload stage, never inside
 # an installation. Keep their content deterministic for ZIP validation.

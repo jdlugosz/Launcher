@@ -1,4 +1,7 @@
 @echo off
+@rem Launcher (support tools) - tools/installer/Uninstall.cmd
+@rem "<github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt."
+
 rem Detect the caller mode before disabling expansion; paths may contain literal !.
 if "!"=="" (
   setlocal DisableDelayedExpansion

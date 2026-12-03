@@ -1,3 +1,6 @@
+# Launcher (testing) - tests/html-guides.ps1
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 [CmdletBinding()]
 param([string]$OutputDirectory = [IO.Path]::GetTempPath(), [string]$SourceDirectory)
 

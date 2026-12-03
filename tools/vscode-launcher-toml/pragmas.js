@@ -1,3 +1,6 @@
+// Launcher (TOML extension) - tools/vscode-launcher-toml/pragmas.js
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 'use strict';
 
 // Decorations supply the background that TextMate token colors cannot.

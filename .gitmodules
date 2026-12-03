@@ -1,3 +1,6 @@
+# Launcher - .gitmodules
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 [submodule "vendor/JMDlib.Cpp"]
 	path = vendor/JMDlib.Cpp
 	url = ../JMDlib.Cpp.git

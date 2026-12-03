@@ -1,3 +1,6 @@
+// Launcher (Setup) - tools/installer/LauncherSetup.rc.in
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #include <windows.h>
 
 1 ICON "launcher-setup.ico"

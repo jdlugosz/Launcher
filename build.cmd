@@ -1,4 +1,7 @@
 @echo off
+@rem Launcher - build.cmd
+@rem "<github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt."
+
 setlocal
 
 set "BUILD_PRESET=release"

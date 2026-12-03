@@ -1,4 +1,7 @@
 @echo off
+@rem Launcher (Setup) - tools/installer/Install.cmd
+@rem "<github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt."
+
 setlocal
 if "%~1"=="" if exist "%~dp0Launcher Setup.exe" goto native_setup
 rem Windows PowerShell must use its own modules when called from PowerShell 7.

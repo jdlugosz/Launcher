@@ -1,3 +1,6 @@
+<!-- Launcher (documentation) - docs/manual/version-discovery/chapters/10-testing.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # 10. Testing time, failure and lifetime
 
 ## Tests need control of the boundary

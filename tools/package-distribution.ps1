@@ -1,3 +1,6 @@
+# Launcher (development tools) - tools/package-distribution.ps1
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidateSet('Prerelease', 'Beta', 'Release')][string] $Kind,
@@ -95,7 +98,8 @@ try {
         'VCPKG_INSTALLED_DIR', 'VCPKG_EXECUTABLE', 'VCPKG_MANIFEST_FEATURES', 'LAUNCHER_USE_STD_MODULE',
         'LAUNCHER_UPDATER_INFO_URL', 'LAUNCHER_UPDATER_SETUP_URL', 'LAUNCHER_UPDATER_SIGNER_SHA256',
         'LAUNCHER_ARCHIVE_SIGNING_CERTIFICATE', 'LAUNCHER_ARCHIVE_ADDITIONAL_SIGNING_CERTIFICATE',
-        'LAUNCHER_DROP_VERSION', 'LAUNCHER_EXTRACTOR_VERSION', 'LAUNCHER_SIGN_EXE_SCRIPT', 'LAUNCHER_SIGNED_EXE_DIRECTORY',
+        'LAUNCHER_DROP_VERSION', 'LAUNCHER_EXTRACTOR_VERSION', 'LAUNCHER_ICON_BROWSER_VERSION',
+        'LAUNCHER_SIGN_EXE_SCRIPT', 'LAUNCHER_SIGNED_EXE_DIRECTORY',
         'LAUNCHER_SIGN_PACKING_LIST_SCRIPT', 'LAUNCHER_PACKING_LIST_SIGNING_CERTIFICATE')) {
         if ($cache.ContainsKey($name) -and $cache[$name]) { $arguments += "-D$name=$($cache[$name])" }
     }
@@ -104,12 +108,19 @@ try {
     $buildArguments = @('--build', $build, '--config', 'Release', '--target')
     # Build once so CTest exercises the same stamped binaries that go in the ZIP.
     if ($actualKind -eq 'Beta') { $buildArguments += 'all' }
+    if ($actualKind -eq 'Prerelease') { $buildArguments += 'LauncherIconBrowser' }
     Invoke-PackageTool $CMake ($buildArguments + 'LauncherShippingCheck')
     if ($actualKind -eq 'Beta') {
         Invoke-PackageTool $CTest @('--test-dir', $build, '-C', 'Release', '--output-on-failure', '--no-tests=error')
     }
     $archive = Join-Path $build "shipping\Release\Launcher-R$display-windows-x64.zip"
     if (!(Test-Path -LiteralPath $archive -PathType Leaf)) { throw "Checked package archive is missing: $archive" }
+    if ($actualKind -eq 'Prerelease') {
+        $browser = Join-Path $build 'Release\LauncherIconBrowser.exe'
+        $dogfoodBrowser = [IO.Path]::ChangeExtension($archive, '.IconBrowser.exe')
+        [IO.File]::Copy($browser, $dogfoodBrowser)
+        Write-Output "Dogfood Icon Browser: $dogfoodBrowser"
+    }
     $receipt.Status = 'Complete'
     $receipt.Archive = $archive
     $receipt.Sha256 = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash

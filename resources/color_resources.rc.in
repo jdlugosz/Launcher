@@ -1,3 +1,6 @@
+// Launcher - resources/color_resources.rc.in
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #include "@CMAKE_CURRENT_SOURCE_DIR@/resources/launcher_resource.h"
 
 // Resource identifiers are unquoted: RC otherwise stores the quote characters.

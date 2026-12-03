@@ -1,3 +1,6 @@
+// Launcher - resources/launcher.rc
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #include <windows.h>
 #include <commctrl.h>
 #include "adjustments_resource.h"
@@ -9,6 +12,7 @@ IDI_UPDATE_RECOVERY ICON "launcher-recovery.ico"
 IDW_NO_ACTION_DING WAVE "no-action-ding.wav"
 IDR_UPDATER_BOOTSTRAP RCDATA "UpdaterBootstrap.ps1"
 LAUNCHER_GUIDE SVG "launcher-guide.svg"
+GUIDE_PAGE SVG "guide-page.svg"
 FOLDER_SETTINGS SVG "folder-settings.svg"
 
 #include "pending_overlay.rc"

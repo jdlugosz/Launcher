@@ -1,3 +1,6 @@
+<!-- Launcher - resources/launcher-guide.svg
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
   <path fill="#23385f" d="M8 33c21-6 41-4 56 6 15-10 35-12 56-6v69a5 5 0 0 1-6 5c-20-3-34 0-50 9-16-9-30-12-50-9a5 5 0 0 1-6-5Z"/>
   <path fill="#4c70b4" d="M12 34c20-5 38-2 52 8 14-10 32-13 52-8v67c-20-3-36 0-52 9-16-9-32-12-52-9Z"/>

@@ -1,3 +1,6 @@
+# Launcher - CMakeLists.txt
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 cmake_minimum_required(VERSION 3.25)
 
 option(LAUNCHER_USE_STD_MODULE "Use the MSVC C++ standard-library module" ON)
@@ -261,7 +264,7 @@ foreach(configuration IN LISTS LAUNCHER_RESOURCE_CONFIGURATIONS)
     set(resource "${LAUNCHER_GENERATED_RESOURCES}/${configuration}/launcher.generated.rc")
     file(WRITE "${resource}" "#include \"launcher_build.h\"\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher.rc\"\n")
     set_source_files_properties("${resource}" PROPERTIES OBJECT_DEPENDS
-        "${LAUNCHER_GENERATED_RESOURCES}/${configuration}/launcher_build.h;${LAUNCHER_GENERATED_RESOURCES}/launcher.generated.manifest;${LAUNCHER_GENERATED_RESOURCES}/launcher_version.h;${LAUNCHER_GENERATED_RESOURCES}/UpdaterBootstrap.ps1;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher.rc;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher.ico;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher-recovery.ico;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher-guide.svg;${CMAKE_CURRENT_SOURCE_DIR}/resources/folder-settings.svg;${CMAKE_CURRENT_SOURCE_DIR}/resources/no-action-ding.wav;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher_resource.h;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending_overlay.rc;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending_overlay_resource.h;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending-blinds-4.svg;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending-blinds-5.svg;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending-blinds-6.svg")
+        "${LAUNCHER_GENERATED_RESOURCES}/${configuration}/launcher_build.h;${LAUNCHER_GENERATED_RESOURCES}/launcher.generated.manifest;${LAUNCHER_GENERATED_RESOURCES}/launcher_version.h;${LAUNCHER_GENERATED_RESOURCES}/UpdaterBootstrap.ps1;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher.rc;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher.ico;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher-recovery.ico;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher-guide.svg;${CMAKE_CURRENT_SOURCE_DIR}/resources/guide-page.svg;${CMAKE_CURRENT_SOURCE_DIR}/resources/folder-settings.svg;${CMAKE_CURRENT_SOURCE_DIR}/resources/no-action-ding.wav;${CMAKE_CURRENT_SOURCE_DIR}/resources/launcher_resource.h;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending_overlay.rc;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending_overlay_resource.h;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending-blinds-4.svg;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending-blinds-5.svg;${CMAKE_CURRENT_SOURCE_DIR}/resources/pending-blinds-6.svg")
 endforeach()
 set(LAUNCHER_RC "${LAUNCHER_GENERATED_RESOURCES}/$<CONFIG>/launcher.generated.rc")
 # CMake can inspect target sources without a configuration while resolving

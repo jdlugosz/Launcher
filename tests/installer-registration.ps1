@@ -1,3 +1,6 @@
+# Launcher (testing) - tests/installer-registration.ps1
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #requires -Version 5.1
 [CmdletBinding()]
 param([string]$InstallerDirectory, [string]$PackageDirectory,

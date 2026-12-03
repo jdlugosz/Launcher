@@ -1,3 +1,6 @@
+# Launcher (development tools) - tools/generate-seenthemall.ps1
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string] $StlInclude,
@@ -112,6 +115,9 @@ $encoding = [Text.UTF8Encoding]::new($false)
 # when the actual adapter is unchanged so that scan does not rebuild consumers.
 function Write-GeneratedHeader([string] $Name, [string] $Content) {
     $path = Join-Path $OutputDirectory $Name
+    $sourceId = "// Launcher (MSVC adapter) - include/launcher/$Name"
+    $copyright = '// <github.com/jdlugosz/Launcher> - {0} 2026 John D{1}ugosz. See LICENSE.txt.' -f [char]0x00A9, [char]0x0142
+    $Content = "$sourceId`n$copyright`n`n$Content"
     if (!(Test-Path -LiteralPath $path) -or [IO.File]::ReadAllText($path) -cne $Content) {
         [IO.File]::WriteAllText($path, $Content, $encoding)
     }

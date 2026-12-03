@@ -1,3 +1,6 @@
+// Launcher (Drop) - tools/drop-target/shortcut.cpp
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #include <windows.h>
 #include <shlobj.h>
 #include <wrl/client.h>

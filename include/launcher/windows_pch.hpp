@@ -1,3 +1,6 @@
+// Launcher - include/launcher/windows_pch.hpp
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #pragma once
 
 // This is an explicit SDK include as well as the optional native precompiled

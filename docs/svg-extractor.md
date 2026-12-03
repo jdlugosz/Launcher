@@ -1,3 +1,6 @@
+<!-- Launcher (documentation) - docs/svg-extractor.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # Launcher SVG Extractor
 
 Find SVG artwork inside a program, library, or installation folder, and copy

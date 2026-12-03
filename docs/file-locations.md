@@ -1,3 +1,6 @@
+<!-- Launcher (documentation) - docs/file-locations.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # Configuration and file locations
 
 This is the shared file-location policy for current Launcher development and

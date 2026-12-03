@@ -1,3 +1,6 @@
+// Launcher - include/launcher/filesystem_error_notice.hpp
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #pragma once
 
 #include "launcher/target_version_scan.hpp"

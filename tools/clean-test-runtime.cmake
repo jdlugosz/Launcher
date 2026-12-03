@@ -1,3 +1,6 @@
+# Launcher (development tools) - tools/clean-test-runtime.cmake
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 cmake_minimum_required(VERSION 3.25)
 
 if(NOT DEFINED SOURCE_DIR OR NOT IS_ABSOLUTE "${SOURCE_DIR}" OR

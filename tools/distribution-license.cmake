@@ -1,3 +1,6 @@
+# Launcher (development tools) - tools/distribution-license.cmake
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 cmake_minimum_required(VERSION 3.25)
 
 function(launcher_distribution_license source version distribution_kind)

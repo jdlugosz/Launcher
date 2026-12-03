@@ -1,5 +1,5 @@
 # Launcher (support tools) - tools/installer/Processes.ps1
-# <github.com/jdlugosz/Launcher> - see LICENSE.txt
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
 #
 # Provides native Windows process discovery and handles that pin a specific
 # process instance so callers can verify its identity, request a graceful close,

@@ -1,3 +1,6 @@
+<!-- Launcher (documentation) - docs/appearance.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # Launcher appearance and adjustments
 
 ## Tabs and labels

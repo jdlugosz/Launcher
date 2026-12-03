@@ -1,3 +1,6 @@
+# Launcher (Drop) - tools/drop-target/CMakeLists.txt
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 set(drop_resource "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/drop.generated.rc")
 set(drop_flags "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/drop_build_flags.h")
 configure_file(drop_version.h.in "${CMAKE_CURRENT_BINARY_DIR}/drop_version.h" @ONLY)

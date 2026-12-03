@@ -1,3 +1,6 @@
+# Launcher (examples) - examples/demo_many_colors.toml
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 # All bundled color names, one page per color, along the top of the screen.
 # Run this from Launcher's Examples tab. Change colors to "dark" to compare,
 # or remove colors to see the always-loaded basic and extra definitions.

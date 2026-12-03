@@ -1,3 +1,6 @@
+<!-- Launcher (documentation) - docs/build.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # Build and test Launcher
 
 Use a Windows x64 desktop to build Launcher from source, test changes, and try

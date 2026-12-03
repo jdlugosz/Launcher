@@ -1,3 +1,6 @@
+# Launcher (development tools) - tools/build-packing-list.cmake
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 cmake_minimum_required(VERSION 3.25)
 
 set(manifest "Launcher Setup payload v1\n")

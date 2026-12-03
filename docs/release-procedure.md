@@ -1,3 +1,6 @@
+<!-- Launcher (documentation) - docs/release-procedure.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # Launcher release procedure
 
 Start with [Build and test Launcher](build.md) to configure the x64 build and

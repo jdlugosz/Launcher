@@ -1,5 +1,5 @@
 # Launcher (support tools) - tools/installer/ArchiveRecovery.ps1.in
-# <github.com/jdlugosz/Launcher> - see LICENSE.txt
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
 #
 # Supports archive rollback for packages with a publisher-signed archive
 # identity. Verifies the current and prior packages and supplies the metadata

@@ -1,3 +1,6 @@
+// Launcher (Icon Browser) - tools/icon-browser/runtime.hpp
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #pragma once
 
 #include "catalog.hpp"

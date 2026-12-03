@@ -1,3 +1,6 @@
+// Launcher (testing) - tests/resources/fixture.rc
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #pragma code_page(65001)
 #include <windows.h>
 

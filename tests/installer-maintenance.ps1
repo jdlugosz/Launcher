@@ -1,3 +1,6 @@
+# Launcher (testing) - tests/installer-maintenance.ps1
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #requires -Version 5.1
 [CmdletBinding()]
 param([Parameter(Mandatory)][Alias('PackageDirectory')][string]$SourceDirectory,

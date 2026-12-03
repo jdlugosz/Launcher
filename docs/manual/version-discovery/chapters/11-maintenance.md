@@ -1,3 +1,6 @@
+<!-- Launcher (documentation) - docs/manual/version-discovery/chapters/11-maintenance.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # 11. Maintaining the implementation
 
 ## Trace a symptom to its boundary

@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- Launcher (Drop) - tools/drop-target/drop.manifest
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <assemblyIdentity version="@LAUNCHER_DROP_VERSION@" processorArchitecture="amd64" name="LauncherDrop" type="win32" />
   <description>Generate Launcher configuration entries from dropped Shell items</description>

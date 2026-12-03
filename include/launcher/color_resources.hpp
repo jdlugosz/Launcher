@@ -1,3 +1,6 @@
+// Launcher - include/launcher/color_resources.hpp
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #pragma once
 
 #include <string_view>

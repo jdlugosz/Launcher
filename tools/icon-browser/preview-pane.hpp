@@ -1,3 +1,6 @@
+// Launcher (Icon Browser) - tools/icon-browser/preview-pane.hpp
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #pragma once
 
 #include "bitmap.hpp"

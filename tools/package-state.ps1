@@ -1,3 +1,6 @@
+# Launcher (development tools) - tools/package-state.ps1
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 # Durable reservations live in Git's common directory so cleaning build/ never
 # reuses a distributed prerelease or Beta number, including across linked worktrees.
 Set-StrictMode -Version 2.0

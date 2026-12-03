@@ -1,3 +1,6 @@
+// Launcher (testing) - tests/svg-gallery.cjs
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 // Exercise the generated page and its Keep button without opening a browser.
 const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
 class Element {

@@ -1,3 +1,6 @@
+// Launcher - include/win32/window_text_reply.hpp
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #pragma once
 
 #include <windows.h>

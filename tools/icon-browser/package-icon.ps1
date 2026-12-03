@@ -1,3 +1,6 @@
+# Launcher (Icon Browser) - tools/icon-browser/package-icon.ps1
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 [CmdletBinding()]
 param([string] $ImageMagickPath = 'magick')
 

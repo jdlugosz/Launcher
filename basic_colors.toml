@@ -1,3 +1,6 @@
+# Launcher - basic_colors.toml
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 # Basic stock palettes, loaded before extra_colors and settings-selected sets.
 # These are also embedded in Launcher. Copy this file to AppData to customize it,
 # or copy it as colors-custom.toml and select colors = "custom" in Launcher.toml.

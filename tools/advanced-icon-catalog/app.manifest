@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- Launcher (SVG Extractor) - tools/advanced-icon-catalog/app.manifest
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <assemblyIdentity version="1.0.0.0" processorArchitecture="*" name="LauncherTools.AdvancedIconCatalog" type="win32" />
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">

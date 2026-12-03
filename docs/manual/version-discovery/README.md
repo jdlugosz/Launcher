@@ -1,3 +1,6 @@
+<!-- Launcher (documentation) - docs/manual/version-discovery/README.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # Background version discovery: a maintainer's guide
 
 This implementation reference explains Launcher’s background version discovery

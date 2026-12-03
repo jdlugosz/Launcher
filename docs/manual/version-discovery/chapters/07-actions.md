@@ -1,3 +1,6 @@
+<!-- Launcher (documentation) - docs/manual/version-discovery/chapters/07-actions.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # 7. Actions that retain the file the user selected
 
 Background discovery makes an old assumption unsafe: the program's current default can change between mouse-down and execution. Launcher therefore treats a gesture, a deferred cold launch, and an open menu as owned actions with fixed interpretation. New information may prepare the next view; it must not silently redirect an action already being chosen.

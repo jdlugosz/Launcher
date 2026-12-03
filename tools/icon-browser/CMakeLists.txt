@@ -1,3 +1,6 @@
+# Launcher (Icon Browser) - tools/icon-browser/CMakeLists.txt
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 configure_file(icon-browser-version.h.in icon-browser-version.h @ONLY)
 configure_file(icon-browser.manifest icon-browser.generated.manifest @ONLY)
 add_executable(LauncherIconBrowser WIN32 main.cpp catalog.cpp preview-pane.cpp runtime.cpp sources.cpp icon-browser.rc)

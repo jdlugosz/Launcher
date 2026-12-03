@@ -1,4 +1,7 @@
-﻿[CmdletBinding()]
+﻿# Launcher (testing) - tests/target-versions-smoke.ps1
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
+[CmdletBinding()]
 param(
     [Parameter(Mandatory)][string] $Launcher,
     [Parameter(Mandatory)][string] $OutputDirectory,

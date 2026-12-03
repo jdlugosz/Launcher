@@ -1,3 +1,6 @@
+# Launcher (development tools) - tools/encode-archive-signer.ps1
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #requires -Version 5.1
 param([Parameter(Mandatory)][string]$Path)
 

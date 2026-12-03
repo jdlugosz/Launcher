@@ -1,3 +1,6 @@
+# Launcher (development tools) - tools/installed-launcher.ps1
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 # Shared file operations for release installation and development acceptance.
 
 . (Join-Path $PSScriptRoot 'installer\Deployment.ps1')
@@ -85,6 +88,26 @@ function Assert-LauncherBundledExtractor([string]$Executable) {
     $identity = Get-LauncherExecutableIdentity $Executable { param($Path) [Diagnostics.FileVersionInfo]::GetVersionInfo($Path) }
     if ($identity.State -ne 'Verified' -or $identity.Component -ne 'LauncherSvgExtractor') {
         throw "The bundled SVG Extractor needs manual review: $Executable. $($identity.Reason)"
+    }
+}
+
+function Assert-LauncherIconBrowser([string]$Executable) {
+    $null = Get-LauncherExecutableVersionLabel $Executable
+    $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($Executable)
+    $product = 'D' + [char]0x0142 + 'ugosz Launcher'
+    if ($version.InternalName -cne 'LauncherIconBrowser' -or
+        $version.OriginalFilename -cne 'LauncherIconBrowser.exe' -or $version.ProductName -cne $product) {
+        throw "The Icon Browser executable needs manual review: $Executable"
+    }
+}
+
+function Find-LauncherAcceptanceIconBrowser([string]$SourceDirectory) {
+    $sidecar = $SourceDirectory.TrimEnd('\', '/') + '.IconBrowser.exe'
+    foreach ($path in @((Join-Path $SourceDirectory 'LauncherIconBrowser.exe'), $sidecar)) {
+        if (Test-Path -LiteralPath $path -PathType Leaf) {
+            Assert-LauncherIconBrowser $path
+            return $path
+        }
     }
 }
 
@@ -269,6 +292,7 @@ function Install-LauncherAcceptedBuild {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Directory, [Parameter(Mandatory)][string]$SourceDirectory,
         [Parameter(Mandatory)][string]$VersionedExecutable, [Parameter(Mandatory)][string]$Sha256,
+        [string]$IconBrowserExecutable,
         [scriptblock]$VerifyActive = {},
         [scriptblock]$BeforeActivation = {})
 
@@ -288,6 +312,10 @@ function Install-LauncherAcceptedBuild {
         $supportNames = @('Launcher.default.toml', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt',
             'examples\basic_colors.toml', 'examples\extra_colors.toml', 'examples\colors-light.toml',
             'examples\colors-dark.toml') + @(Get-LauncherOptionalCompanionFiles $SourceDirectory)
+        if ($IconBrowserExecutable) {
+            Assert-LauncherIconBrowser $IconBrowserExecutable
+            $supportNames += 'LauncherIconBrowser.exe'
+        }
         foreach ($name in $supportNames) {
             $destination = Join-Path $install $name
             $existing = Get-LauncherEntry $destination
@@ -296,11 +324,13 @@ function Install-LauncherAcceptedBuild {
                 throw "Installed supporting file must be a regular file: $destination"
             }
             if ($existing -and $name -eq 'LauncherSvgExtractor.exe') { Assert-LauncherBundledExtractor $destination }
+            if ($existing -and $name -eq 'LauncherIconBrowser.exe') { Assert-LauncherIconBrowser $destination }
             $entry = [pscustomobject]@{ Destination = $destination; Stage = Join-Path $transaction ([IO.Path]::GetFileName($name));
                 Backup = Join-Path $transaction ([IO.Path]::GetFileName($name) + '.previous');
                 Hash = $null; BackedUp = $false; Published = $false }
             $payload.Add($entry)
-            $entry.Hash = Copy-LauncherImmutable (Join-Path $SourceDirectory $name) $entry.Stage
+            $sourcePath = if ($name -eq 'LauncherIconBrowser.exe') { $IconBrowserExecutable } else { Join-Path $SourceDirectory $name }
+            $entry.Hash = Copy-LauncherImmutable $sourcePath $entry.Stage
         }
         New-LauncherReleaseLink $alias $VersionedExecutable -RequireHardLink
         if ((Get-FileHash -LiteralPath $alias -Algorithm SHA256).Hash -ne $Sha256) { throw 'Staged development alias failed verification.' }

@@ -1,3 +1,6 @@
+<!-- Launcher (documentation) - docs/pe-resource-testing.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # PE resource artwork verification
 
 The native resource reader and image cache are linked into the production

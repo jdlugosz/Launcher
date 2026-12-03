@@ -1,3 +1,6 @@
+# Launcher (testing) - tests/svg-extractor.ps1
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 [CmdletBinding()]
 param([string] $FixtureDirectory, [string] $OutputDirectory, [string] $ExecutablePath)
 $ErrorActionPreference = 'Stop'

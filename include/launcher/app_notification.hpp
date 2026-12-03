@@ -1,3 +1,6 @@
+// Launcher - include/launcher/app_notification.hpp
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #pragma once
 
 #include "launcher/windows_pch.hpp"

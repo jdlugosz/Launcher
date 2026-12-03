@@ -1,3 +1,6 @@
+# Launcher (development tools) - tools/install-release.ps1
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string] $SourceDirectory,

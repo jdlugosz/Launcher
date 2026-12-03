@@ -1,3 +1,6 @@
+// Launcher (MSVC adapter experiment) - experiments/seenthemall/probe.cpp
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #include <launcher/windows_pch.hpp>
 #include <launcher/std_header_macros.hh>
 import std;

@@ -1,3 +1,6 @@
+// Launcher - include/launcher/menu_icons.hpp
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #pragma once
 
 #include "launcher/windows_pch.hpp"

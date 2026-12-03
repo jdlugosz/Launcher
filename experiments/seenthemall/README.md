@@ -1,3 +1,6 @@
+<!-- Launcher (MSVC adapter experiment) - experiments/seenthemall/README.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # MSVC standard-module guard experiment
 
 This standalone probe reproduces the adapter now used by Launcher's default

@@ -1,3 +1,6 @@
+# Launcher (development tools) - tools/generate-no-action-ding.ps1
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 # Original short bell tone, embedded in Launcher; no Windows sound-scheme dependency.
 [CmdletBinding()]
 param([string] $OutputPath = (Join-Path $PSScriptRoot '..\resources\no-action-ding.wav'))

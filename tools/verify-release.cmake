@@ -1,3 +1,6 @@
+# Launcher (development tools) - tools/verify-release.cmake
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 cmake_minimum_required(VERSION 3.25)
 
 include("${CMAKE_CURRENT_LIST_DIR}/distribution-license.cmake")

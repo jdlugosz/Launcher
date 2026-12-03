@@ -1,5 +1,5 @@
 # Launcher (support tools) - tools/installer/Registration.ps1
-# <github.com/jdlugosz/Launcher> - see LICENSE.txt
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
 #
 # Creates and updates the Windows Programs and Features registration and can
 # restore its previous values if a file transaction fails. Current-user

@@ -1,3 +1,6 @@
+<!-- Launcher - README.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # Launcher
 
 Launcher is a native Windows 10 and 11 app for x64 PCs. It keeps your

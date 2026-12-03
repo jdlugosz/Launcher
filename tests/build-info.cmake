@@ -1,3 +1,6 @@
+# Launcher (testing) - tests/build-info.cmake
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 cmake_minimum_required(VERSION 3.25)
 
 string(RANDOM LENGTH 12 run)

@@ -1,3 +1,6 @@
+<!-- Launcher (documentation) - docs/issues/generated-gradient-band.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # Issue: sharp diagonal band in generated page gradients
 
 Reported 2026-10-17 while visually reviewing `examples/pe-resources.toml`.

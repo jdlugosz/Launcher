@@ -1,3 +1,6 @@
+// Launcher (Drop) - tools/drop-target/drop_version.h.in
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #pragma once
 
 #define LAUNCHER_DROP_VERSION L"@LAUNCHER_DROP_VERSION@"

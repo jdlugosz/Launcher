@@ -1,3 +1,6 @@
+<!-- Launcher (Drop) - tools/drop-target/README.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # Launcher Drop
 
 `LauncherDrop.exe` turns dropped programs, documents, folders, shortcuts, and

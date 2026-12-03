@@ -1,3 +1,6 @@
+# Launcher (testing) - tests/fixtures/version-scenario.example.toml
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 # Replace every path with an existing, dedicated owned fixture directory.
 # Put the marker and fixture.toml there, and keep all files/evidence inside it.
 schema_version = 1

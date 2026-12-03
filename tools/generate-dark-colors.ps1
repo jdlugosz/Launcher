@@ -1,3 +1,6 @@
+# Launcher (development tools) - tools/generate-dark-colors.ps1
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 [CmdletBinding()]
 param(
     [string] $SourcePath,

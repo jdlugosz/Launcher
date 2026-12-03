@@ -1,3 +1,6 @@
+# Launcher (testing) - tests/install-layout.ps1
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 [CmdletBinding()]
 param([Parameter(Mandatory)][string] $SourceDirectory, [Parameter(Mandatory)][string] $OutputDirectory)
 
@@ -661,6 +664,49 @@ if (Test-Path -LiteralPath $extractorSource -PathType Leaf) {
     finally { $global:LauncherFixtureProcesses = @() }
     Check $failed 'SVG Extractor preflight did not run before the first main-executable stop attempt.'
 } else { Write-Output 'Optional developer companion checks skipped: this source-only build predates the bundled extractor.' }
+
+$browserSource = Join-Path $SourceDirectory 'LauncherIconBrowser.exe'
+if (Test-Path -LiteralPath $browserSource -PathType Leaf) {
+    $browserCase = NewCase 'acceptance-icon-browser'
+    $browserInstall = Join-Path $browserCase.Install 'LauncherIconBrowser.exe'
+    $browserStage = NewRelease '1.9.0.1' 'BrowserPrerelease' 'Launcher distribution: Prerelease'
+    [IO.File]::Copy($browserSource, "$browserStage.IconBrowser.exe")
+    $null = AcceptBuild $browserCase "$browserStage\"
+    $originalBrowserHash = Hash $browserSource
+    Check ((Hash $browserInstall) -eq $originalBrowserHash) 'Acceptance did not install the matching Icon Browser beside Launcher.'
+
+    $browserUpdate = NewRelease '1.9.0.2' 'BrowserPrereleaseUpdate' 'Launcher distribution: Prerelease'
+    $browserSidecar = "$browserUpdate.IconBrowser.exe"
+    [IO.File]::Copy($browserSource, $browserSidecar)
+    [IO.File]::AppendAllText($browserSidecar, 'updated Icon Browser fixture')
+    $global:LauncherFixtureProcesses = @([pscustomobject]@{
+        Name = 'LauncherIconBrowser.exe'; ExecutablePath = $browserInstall; ProcessId = 91201
+    })
+    function Get-IconBrowserFixtureCandidates { $global:LauncherFixtureProcesses }
+    Set-Alias Get-LauncherProcessCandidates Get-IconBrowserFixtureCandidates
+    $failure = ''
+    try { $null = AcceptBuild $browserCase $browserUpdate }
+    catch { $failure = $_.Exception.Message }
+    finally {
+        Remove-Item Alias:Get-LauncherProcessCandidates
+        $global:LauncherFixtureProcesses = @()
+    }
+    Check ($failure -like 'Close Launcher Icon Browser*') "Acceptance did not check for a running installed Icon Browser. $failure"
+    Check ((Hash $browserInstall) -eq $originalBrowserHash) 'The running Icon Browser was replaced.'
+
+    $candidate = Publish-LauncherDevelopmentVersion (Join-Path $browserUpdate 'Launcher.exe') $browserCase.Install
+    $failed = $false
+    try {
+        $null = Install-LauncherAcceptedBuild -Directory $browserCase.Install -SourceDirectory $browserUpdate `
+            -VersionedExecutable $candidate.Path -Sha256 $candidate.Hash -IconBrowserExecutable $browserSidecar `
+            -VerifyActive { throw 'forced Icon Browser rollback' }
+    } catch { $failed = $_.Exception.Message -like 'forced Icon Browser rollback*' }
+    Check $failed 'Icon Browser acceptance ignored post-activation failure.'
+    Check ((Hash $browserInstall) -eq $originalBrowserHash) 'Failed acceptance did not restore the prior Icon Browser.'
+    $null = AcceptBuild $browserCase $browserUpdate
+    Check ((Hash $browserInstall) -eq (Hash $browserSidecar)) 'Reacceptance did not update the Icon Browser.'
+} else { Write-Output 'Optional developer Icon Browser checks skipped: build LauncherIconBrowser to run them.' }
+
 # Use the real acceptance and lifecycle scripts with isolated process and
 # Explorer doubles. The installation itself and its executable hashes are real.
 $restartCase = NewCase 'acceptance-multiple-instances'

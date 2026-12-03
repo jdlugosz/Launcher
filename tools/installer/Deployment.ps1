@@ -1,5 +1,5 @@
 # Launcher (support tools) - tools/installer/Deployment.ps1
-# <github.com/jdlugosz/Launcher> - see LICENSE.txt
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
 #
 # Stages, verifies, and installs the Launcher program files under an installation
 # lock. It publishes the active executable and installation manifest, and
@@ -200,8 +200,17 @@ function Remove-LauncherObsoleteStockDemos {
     # Exact SHA-256 values of the stock files shipped before demos moved into
     # AppData. Filename alone never authorizes deleting an edited working copy.
     $stock = @{
-        'demo_many_colors.toml' = @('6236F40880B9467DC54A039EC683B8002C0104EA0223B7B2354F48C4FAE6C8C1', '79EF8C265CFB2424AA778D25AED0DC8A01A101D7608F8076DA30A92D12F83A38')
-        'demo_many_colors.cmd' = @('B0F8E11B127017F48978AAF529595BE83083CA7131C7FE867F162DB17EE974CE', 'BD4C107F0F26317525C0FEE82176EF3965B9BA09A77FE4AFCEE37D09F8C750E3', 'DD04B433A0B8D66AE137F5DF67FA0BC645F77554052E41DFCA6D0D539B57FB9E')
+        'demo_many_colors.toml' = @(
+            '6236F40880B9467DC54A039EC683B8002C0104EA0223B7B2354F48C4FAE6C8C1',
+            '79EF8C265CFB2424AA778D25AED0DC8A01A101D7608F8076DA30A92D12F83A38',
+            'F596719A26D46B4D8E10B7E67127CF3F49D09EBF254623F29B7EB9C34F7AE57B'
+        )
+        'demo_many_colors.cmd' = @(
+            'B0F8E11B127017F48978AAF529595BE83083CA7131C7FE867F162DB17EE974CE',
+            'BD4C107F0F26317525C0FEE82176EF3965B9BA09A77FE4AFCEE37D09F8C750E3',
+            'DD04B433A0B8D66AE137F5DF67FA0BC645F77554052E41DFCA6D0D539B57FB9E',
+            '474F1AB1BA3C5065C55C545B652D5B1C826F265749413F16F4C5EEB03CC8CDB3'
+        )
     }
     foreach ($name in $stock.Keys) {
         $path = Join-Path $InstallDirectory ('examples\' + $name)

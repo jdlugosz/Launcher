@@ -1,3 +1,6 @@
+// Launcher - src/file_access_open.hpp
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #pragma once
 
 #include "jmd_files.hpp"

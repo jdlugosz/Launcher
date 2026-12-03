@@ -1,3 +1,6 @@
+# Launcher - colors-light.toml
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 # Select this set with colors = "light" at the top of Launcher.toml.
 # The first matching source wins: beside config (outside AppData), AppData, resource.
 # Stops are literal sRGB colors; prism page shading uses this oblique ramp.

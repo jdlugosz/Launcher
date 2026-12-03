@@ -1,3 +1,6 @@
+<!-- Launcher (documentation) - docs/manual/version-discovery/chapters/09-shutdown.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # 9. Shutdown, restart, and providers that never return
 
 Shared ownership solves the lifetime of a job's inputs and result. It does not by itself make process shutdown safe. A blocked worker can still be executing C++ or a provider after its window, service, and logging owners have gone away. Ordinary CRT and static teardown must not run concurrently with that worker merely because no application object still wants its answer.

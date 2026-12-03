@@ -1,3 +1,6 @@
+# Launcher - colors-dark.toml
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 # Select this set with colors = "dark" in Launcher.toml.
 # Copy this file to AppData as colors-custom.toml; select colors = "custom" to edit it.
 # Generated from colors-light.toml by tools/generate-dark-colors.ps1.

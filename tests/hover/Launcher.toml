@@ -1,3 +1,6 @@
+# Launcher (testing) - tests/hover/Launcher.toml
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 colors = "hover"
 
 [dock]

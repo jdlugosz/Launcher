@@ -1,3 +1,6 @@
+<!-- Launcher (TOML extension) - tools/vscode-launcher-toml/README.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # Launcher TOML for VS Code
 
 Extends Even Better TOML's syntax highlighting with percent pragma comments.

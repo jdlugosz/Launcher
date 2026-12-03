@@ -1,3 +1,6 @@
+<!-- Launcher (support tools) - tools/installer/README.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # Launcher Setup maintainer notes
 
 For portable use, installation, upgrades, repair, and removal, see the

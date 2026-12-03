@@ -1,3 +1,6 @@
+// Launcher - src/about_review_status.cpp
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #include "launcher/windows_pch.hpp"
 
 #include "about_review_status.hpp"

@@ -1,3 +1,6 @@
+// Launcher - src/app_notification.cpp
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #include "launcher/windows_pch.hpp"
 
 #if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)

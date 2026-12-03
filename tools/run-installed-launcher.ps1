@@ -1,3 +1,6 @@
+# Launcher (development tools) - tools/run-installed-launcher.ps1
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 [CmdletBinding()]
 param([string] $ConfigurationPath)
 

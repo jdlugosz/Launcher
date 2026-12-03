@@ -1,3 +1,6 @@
+# Launcher (examples) - examples/Adobe-CC.toml
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 # Standalone Adobe CC test configuration. Your AppData configuration is preserved.
 # Copy only the [[tabs]] section into your live Launcher.toml to add this page.
 # Main clicks choose newest including Beta; Installed versions offers all.

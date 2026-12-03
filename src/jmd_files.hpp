@@ -1,3 +1,6 @@
+// Launcher - src/jmd_files.hpp
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #pragma once
 
 #if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)

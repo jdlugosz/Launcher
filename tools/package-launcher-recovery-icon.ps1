@@ -1,3 +1,6 @@
+# Launcher (development tools) - tools/package-launcher-recovery-icon.ps1
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 [CmdletBinding()]
 param(
     [string] $ImageMagickPath = 'C:\Program Files\ImageMagick-7.1.2-Q16-HDRI\magick.exe',

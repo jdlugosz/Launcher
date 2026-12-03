@@ -1,5 +1,5 @@
 # Launcher (support tools) - tools/installer/ArchiveRestoreJournal.ps1
-# <github.com/jdlugosz/Launcher> - see LICENSE.txt
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
 #
 # Records the file changes for an archive rollback so Setup or Maintenance can
 # recover the installation if the rollback is interrupted.

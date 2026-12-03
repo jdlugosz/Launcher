@@ -1,3 +1,6 @@
+# Launcher (MSVC adapter experiment) - experiments/seenthemall/CMakeLists.txt
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 cmake_minimum_required(VERSION 4.3)
 # This opt-in experiment uses the installed CMake 4.3 experimental gate.
 # A different CMake minor version requires its documented gate value.

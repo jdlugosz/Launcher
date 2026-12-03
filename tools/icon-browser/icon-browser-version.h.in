@@ -1,3 +1,6 @@
+// Launcher (Icon Browser) - tools/icon-browser/icon-browser-version.h.in
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #pragma once
 
 #define LAUNCHER_ICON_BROWSER_VERSION L"@LAUNCHER_ICON_BROWSER_VERSION@"

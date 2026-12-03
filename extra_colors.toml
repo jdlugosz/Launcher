@@ -1,3 +1,6 @@
+# Launcher - extra_colors.toml
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 # Extra stock palettes, loaded after basic_colors and before settings-selected sets.
 # These are also embedded in Launcher. Copy this file as colors-custom.toml to
 # AppData, then select colors = "custom" in Launcher.toml to customize a copy.

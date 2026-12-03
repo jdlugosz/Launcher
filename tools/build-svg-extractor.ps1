@@ -1,3 +1,6 @@
+# Launcher (development tools) - tools/build-svg-extractor.ps1
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 [CmdletBinding()]
 param(
     [switch] $Package,

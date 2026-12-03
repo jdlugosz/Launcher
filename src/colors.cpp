@@ -1,3 +1,6 @@
+// Launcher - src/colors.cpp
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
 #include "launcher/std_header_macros.hh"
 import std;

@@ -1,3 +1,6 @@
+# Launcher (support tools) - tools/installer/Presentation.ps1
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #requires -Version 5.1
 # Loaded before WinForms creates any windows. The PowerShell host's process-wide
 # manifest is outside this script's control, so set awareness on this UI thread.

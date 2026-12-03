@@ -1,3 +1,6 @@
+# Launcher (examples) - examples/preview.toml
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 # Portable PNG illustration sample: built-in Windows stock icons, descenders in every title.
 schema_version = 1
 colors = "light"

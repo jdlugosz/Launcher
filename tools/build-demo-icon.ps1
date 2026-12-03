@@ -1,3 +1,6 @@
+# Launcher (development tools) - tools/build-demo-icon.ps1
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #requires -Version 5.1
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$PalettePath, [Parameter(Mandatory)][string]$OutputPath)

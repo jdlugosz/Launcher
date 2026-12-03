@@ -1,3 +1,6 @@
+// Launcher - include/launcher/resource_identifier.hpp
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #pragma once
 
 #include <cstdint>

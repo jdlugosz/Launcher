@@ -1,3 +1,6 @@
+// Launcher (testing) - tools/vscode-launcher-toml/pragmas.test.js
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 'use strict';
 
 const assert = require('node:assert/strict');

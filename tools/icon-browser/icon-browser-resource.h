@@ -1,3 +1,6 @@
+// Launcher (Icon Browser) - tools/icon-browser/icon-browser-resource.h
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #pragma once
 
 #define IDI_ICON_BROWSER 101

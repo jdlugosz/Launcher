@@ -1,3 +1,6 @@
+<!-- Launcher (documentation) - docs/version-discovery-design.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # General target versions: discovery, interaction, and verification
 
 **Design revision:** 2026-10-19, reviewed design with implementation checkpoints.

@@ -1,5 +1,5 @@
 # Launcher (support tools) - tools/installer/Maintenance.ps1
-# <github.com/jdlugosz/Launcher> - see LICENSE.txt
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
 #
 # Provides the installed maintenance commands. It lists retained Launcher
 # builds, handles rollback and interrupted archive recovery, and coordinates

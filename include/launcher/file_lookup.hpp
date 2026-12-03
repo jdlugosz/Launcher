@@ -1,3 +1,6 @@
+// Launcher - include/launcher/file_lookup.hpp
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #pragma once
 
 #include <filesystem>

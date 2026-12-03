@@ -1,3 +1,6 @@
+<!-- Launcher (documentation) - docs/manual/version-discovery/chapters/06-presentation.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # 6. A coherent icon presentation
 
 A discovered path is not yet a finished icon. Preparing its label can read executable metadata; finding an application can consult the registry; loading artwork can enter a Shell provider or decode an image. Those operations may be slow independently of directory discovery. Launcher gives them a separate worker stage, then adopts the resulting action and appearance as one coherent presentation.

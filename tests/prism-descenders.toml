@@ -1,3 +1,6 @@
+# Launcher (testing) - tests/prism-descenders.toml
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 # Descenders in every label; active selection checks each row and ellipsis.
 schema_version = 1
 colors = "light"

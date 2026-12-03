@@ -1,3 +1,6 @@
+// Launcher - src/main.cpp
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #include "launcher/windows_pch.hpp"
 #include <lmcons.h>
 #include <mmsystem.h>

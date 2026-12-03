@@ -1,3 +1,6 @@
+<!-- Launcher (documentation) - docs/manual/version-discovery/chapters/04-service.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # 4. Scheduling checks and preserving the last good catalog
 
 `VersionDiscoveryService` coordinates searches. Its public methods run on the owner/UI thread; private job publication crosses threads. Windows handles, drawing resources and notification transport belong to other layers, keeping scheduling tests deterministic and native worker ownership explicit.

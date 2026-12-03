@@ -1,3 +1,6 @@
+# Launcher (testing) - tests/hover/colors-hover.toml
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 [colors.orange]
 partial = true
 tab.hover = "#FFE0B7"

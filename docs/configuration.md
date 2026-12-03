@@ -1,3 +1,6 @@
+<!-- Launcher (documentation) - docs/configuration.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # Launcher configuration
 
 ## Edit the current profile

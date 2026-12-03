@@ -1,3 +1,6 @@
+# Launcher (support tools) - tools/installer/Worker.ps1
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #requires -Version 5.1
 [CmdletBinding()]
 param([string]$RequestPath, [string]$ResultPath, [switch]$DisableLauncherArchiveSupport,

@@ -1,3 +1,6 @@
+<!-- Launcher (documentation) - docs/advanced-icon-catalog.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # Advanced scanner reference: SVG and XML-based artwork
 
 For finding artwork to use in Launcher, use **Launcher SVG Extractor**, included

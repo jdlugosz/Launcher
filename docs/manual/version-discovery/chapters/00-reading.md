@@ -1,3 +1,6 @@
+<!-- Launcher (documentation) - docs/manual/version-discovery/chapters/00-reading.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # About this guide
 
 This is a maintainer's guide to Launcher's background version discovery. It explains the delivered C++ implementation, including the reasons for its boundaries and the conditions under which those boundaries matter. It is intended for a reader who knows C++ and ordinary Windows programming but has not followed the feature's development.

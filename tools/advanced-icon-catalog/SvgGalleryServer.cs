@@ -1,3 +1,6 @@
+// Launcher (SVG Extractor) - tools/advanced-icon-catalog/SvgGalleryServer.cs
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 using System;
 using System.Collections.Generic;
 using System.Globalization;

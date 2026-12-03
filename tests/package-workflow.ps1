@@ -1,3 +1,6 @@
+# Launcher (testing) - tests/package-workflow.ps1
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 [CmdletBinding()]
 param(
     [string] $OutputDirectory = (Join-Path ([IO.Path]::GetTempPath()) ('Launcher-package-tests-' + [Guid]::NewGuid().ToString('N'))),
@@ -88,8 +91,15 @@ if ($arguments[0] -eq '-S') {
 } elseif ($arguments[0] -eq '--build') {
     if ($arguments[-1] -ne 'LauncherShippingCheck') { throw 'Packaging must check the final archive and installer.' }
     $build = $arguments[1]
-    if ((Get-Content -LiteralPath (Join-Path $build 'configured.txt')) -contains '-DLAUNCHER_DISTRIBUTION_KIND=Beta' -and $arguments[-2] -cne 'all') {
+    $configuration = Get-Content -LiteralPath (Join-Path $build 'configured.txt')
+    if ($configuration -contains '-DLAUNCHER_DISTRIBUTION_KIND=Beta' -and $arguments[-2] -cne 'all') {
         throw 'Beta must build its full test suite together with the shipping archive.'
+    }
+    if ($configuration -contains '-DLAUNCHER_DISTRIBUTION_KIND=Prerelease') {
+        if ($arguments -cnotcontains 'LauncherIconBrowser') { throw 'Prerelease must build the dogfood Icon Browser.' }
+        $release = Join-Path $build 'Release'
+        [void][IO.Directory]::CreateDirectory($release)
+        Set-Content -LiteralPath (Join-Path $release 'LauncherIconBrowser.exe') -Value 'dogfood Icon Browser'
     }
     $display = (Get-Content -LiteralPath (Join-Path $build 'display.txt') -Raw).Trim()
     $output = Join-Path $build 'shipping\Release'
@@ -106,6 +116,8 @@ $durable = Join-Path $fixture '.git\launcher-packages\1.1.0'
 $first = Get-Content -LiteralPath (Join-Path $durable 'prerelease-1.json') -Raw | ConvertFrom-Json
 Check ($first.Status -eq 'Complete' -and $first.Version -eq '1.1.0.1') 'The driver must complete its reserved four-part version.'
 Check ($first.Sha256 -ceq (Get-FileHash -LiteralPath $first.Archive -Algorithm SHA256).Hash) 'The durable receipt must identify the exact archive bytes.'
+$browserSidecar = [IO.Path]::ChangeExtension($first.Archive, '.IconBrowser.exe')
+Check ((Get-Content -LiteralPath $browserSidecar -Raw).Trim() -ceq 'dogfood Icon Browser') 'The prerelease must publish the matching browser beside the package.'
 $firstHash = $first.Sha256
 Set-Content -LiteralPath (Join-Path $fixture 'fail-next') -Value 'fail'
 $failed = $false

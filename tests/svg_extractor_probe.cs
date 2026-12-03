@@ -1,3 +1,6 @@
+// Launcher (testing) - tests/svg_extractor_probe.cs
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 using System;
 using System.Drawing;
 using System.Diagnostics;

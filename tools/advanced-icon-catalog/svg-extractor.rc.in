@@ -1,3 +1,6 @@
+// Launcher (SVG Extractor) - tools/advanced-icon-catalog/svg-extractor.rc.in
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #pragma code_page(65001)
 
 LANGUAGE 9, 1

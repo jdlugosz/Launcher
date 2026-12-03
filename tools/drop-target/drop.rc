@@ -1,3 +1,6 @@
+// Launcher (Drop) - tools/drop-target/drop.rc
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #include <windows.h>
 #include "drop_version.h"
 

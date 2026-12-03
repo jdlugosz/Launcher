@@ -1,3 +1,6 @@
+# Launcher (support tools) - tools/installer/PortableProfile.ps1
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #requires -Version 5.1
 # Profile inspection and transfer belong to the initiating user, never the
 # elevated program-file worker. Only the documented, bounded scope is imported.

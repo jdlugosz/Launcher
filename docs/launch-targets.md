@@ -1,3 +1,6 @@
+<!-- Launcher (documentation) - docs/launch-targets.md
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 # Launcher targets and icons
 
 ## Add a launch item

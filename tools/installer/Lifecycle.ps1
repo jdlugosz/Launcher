@@ -1,5 +1,5 @@
 # Launcher (support tools) - tools/installer/Lifecycle.ps1
-# <github.com/jdlugosz/Launcher> - see LICENSE.txt
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
 #
 # Saves restart arguments, closes and restores Launcher instances, and manages
 # scoped Start menu and Startup shortcuts. It also snapshots the personal

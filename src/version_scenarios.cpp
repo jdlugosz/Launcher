@@ -1,3 +1,6 @@
+// Launcher - src/version_scenarios.cpp
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #include "launcher/windows_pch.hpp"
 #include <sddl.h>
 

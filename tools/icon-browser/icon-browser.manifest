@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- Launcher (Icon Browser) - tools/icon-browser/icon-browser.manifest
+     <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
+
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <assemblyIdentity version="@LAUNCHER_ICON_BROWSER_VERSION@" processorArchitecture="amd64" name="LauncherIconBrowser" type="win32" />
   <dependency>

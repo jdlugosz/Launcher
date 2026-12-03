@@ -1,3 +1,6 @@
+# Launcher (development tools) - tools/generate-build-info.cmake
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 cmake_minimum_required(VERSION 3.25)
 
 set(commit "Unavailable (Git metadata absent)")

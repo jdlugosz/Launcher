@@ -1,3 +1,6 @@
+// Launcher (icons) - include/launcher/icons.hpp
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #pragma once
 
 #include "launcher/icon_images.hpp"

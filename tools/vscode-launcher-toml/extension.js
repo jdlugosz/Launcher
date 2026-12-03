@@ -1,3 +1,6 @@
+// Launcher (TOML extension) - tools/vscode-launcher-toml/extension.js
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 'use strict';
 
 const vscode = require('vscode');

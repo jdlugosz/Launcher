@@ -1,3 +1,6 @@
+# Launcher - Launcher.toml
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 # A ready-to-use starter: Launcher tools and guides, Windows tools, and examples.
 # Copyable item examples follow the %STOP line at the end of the active settings.
 # Pragmas start with % in column one and are processed before TOML, even in strings.
@@ -61,7 +64,7 @@ items = [
     { label = "Launcher Drop: gather filenames", target = '$EXE\LauncherDrop.exe' },
     { label = "SVG Extractor: find artwork", target = '$EXE\LauncherSvgExtractor.exe' },
     { label = "Launcher guide\n✯ Start Here ✯", icon = { file = '$SELF', type = 'SVG', name = 'LAUNCHER_GUIDE' }, target = '$EXE\docs\Launcher.html' },
-    { label = "Setup and maintenance guide", icon = { file = '%SystemRoot%\System32\imageres.dll', index = 14 }, target = '$EXE\docs\Installer.html' },
+    { label = "Setup and maintenance guide", icon = { file = '$SELF', type = 'SVG', name = 'GUIDE_PAGE' }, target = '$EXE\docs\Installer.html' },
     { label = "Configuration folder", icon = { file = '$SELF', type = 'SVG', name = 'FOLDER_SETTINGS' }, target = "." },
     { label = "Program folder", icon = { file = '%SystemRoot%\System32\shell32.dll', id = 20 }, target = '$EXE' },
 ]
@@ -88,8 +91,8 @@ items = [
     { label = "Try the many-colors demo", icon = '$EXE\resources\many-colors.svg', target = '$SELF', arguments = '"$EXE\examples\demo_many_colors.toml"' },
     { label = "Example files and color definitions", icon = { stock = "folder" }, target = '$EXE\examples' },
     { kind = "edit", label = "Read the color demo configuration", icon = { file = '%SystemRoot%\System32\imageres.dll', index = 62 }, target = '$EXE\examples\demo_many_colors.toml' },
-    { label = "Launcher Drop guide", icon = { file = '%SystemRoot%\System32\imageres.dll', index = 14 }, target = '$EXE\docs\LauncherDrop.html' },
-    { label = "SVG Extractor guide", icon = { file = '%SystemRoot%\System32\imageres.dll', index = 14 }, target = '$EXE\docs\SvgExtractor.html' },
+    { label = "Launcher Drop guide", icon = { file = '$SELF', type = 'SVG', name = 'GUIDE_PAGE' }, target = '$EXE\docs\LauncherDrop.html' },
+    { label = "SVG Extractor guide", icon = { file = '$SELF', type = 'SVG', name = 'GUIDE_PAGE' }, target = '$EXE\docs\SvgExtractor.html' },
     { kind = "edit", label = "Basic color definitions", icon = { file = '%SystemRoot%\System32\imageres.dll', index = 62 }, target = '$EXE\examples\basic_colors.toml' },
 ]
 

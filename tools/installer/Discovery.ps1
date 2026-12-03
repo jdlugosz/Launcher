@@ -1,5 +1,5 @@
 # Launcher (support tools) - tools/installer/Discovery.ps1
-# <github.com/jdlugosz/Launcher> - see LICENSE.txt
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
 #
 # Inspects Launcher executables, registered installations, running processes,
 # and Startup shortcuts for setup and maintenance. The resulting inventory

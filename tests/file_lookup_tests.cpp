@@ -1,3 +1,6 @@
+// Launcher (testing) - tests/file_lookup_tests.cpp
+// <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #include <windows.h>
 #include <shlobj.h>
 

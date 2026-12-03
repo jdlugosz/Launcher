@@ -1,3 +1,6 @@
+# Launcher (testing) - tests/installer-deployment.ps1
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
 #requires -Version 5.1
 [CmdletBinding()]
 param(
@@ -993,6 +996,9 @@ $retiredHash = Hash $retiredEdited
 $retiredWarnings = @(Remove-LauncherObsoleteStockDemos -InstallDirectory $retired)
 Check (![IO.File]::Exists($retiredWrapper)) 'A known stock CMD remained after obsolete-demo cleanup.'
 Check ((Hash $retiredEdited) -ceq $retiredHash -and $retiredWarnings.Count -eq 1) 'Obsolete-demo cleanup deleted an edited demo or failed to report its preservation.'
+WriteText $retiredEdited ([IO.File]::ReadAllText((Join-Path $PackageDirectory 'examples\demo_many_colors.toml')))
+$retiredWarnings = @(Remove-LauncherObsoleteStockDemos -InstallDirectory $retired)
+Check (![IO.File]::Exists($retiredEdited) -and !$retiredWarnings.Count) 'A known stock TOML remained after obsolete-demo cleanup.'
 
 # Use identical supporting files and distinct genuine PE identities. The
 # registration store stays in memory and the process reader never closes apps.

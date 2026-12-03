@@ -82,9 +82,11 @@ of the build command above, then run the full CTest suite. The numbered
 packaging target later creates its own fresh build tree.
 
 Build tools and their child processes use the checkout's `build\tmp` for
-`TEMP`, `TMP`, and `TMPDIR`. CTest and installer staging inherit the same
-directory. `build.cmd` sets this for the build run, and the x64 PowerShell
-setup sets it for the dedicated build shell. The directory is created on demand.
+`TEMP`, `TMP`, and `TMPDIR`. CTest sets the same directory for its tests, even
+when invoked directly. `build.cmd` sets it for the build run, and the x64
+PowerShell setup sets it for the dedicated build shell. When running a test
+executable directly from another shell, call `tools\set-build-temp.ps1` first.
+The directory is created on demand.
 
 Run each command after the previous one succeeds. `VCPKG_ROOT` set this way
 applies to the current terminal. Set it again in a new terminal or configure it

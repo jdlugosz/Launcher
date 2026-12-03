@@ -23,8 +23,7 @@ namespace fs = std::filesystem;
 
 struct Fixture {
     fs::path parent, root, program, user, custom;
-    explicit Fixture(const fs::path& fixture_parent = fs::temp_directory_path())
-        : parent(fs::weakly_canonical(fixture_parent)) {
+    Fixture() : parent(fs::weakly_canonical(fs::temp_directory_path())) {
         static std::atomic<unsigned> sequence = 0;
         root = parent / ("LauncherLookup-" + std::to_string(GetCurrentProcessId()) + "-" +
             std::to_string(GetTickCount64()) + "-" + std::to_string(sequence++));
@@ -90,12 +89,21 @@ TEST_CASE("File lookup searches complete relative paths and absolute files witho
 }
 
 TEST_CASE("File lookup rejects embedded NUL before resolving file names or search roots", "[file-lookup][opened-file]") {
-    // Keep the fixture on the current drive so relative reads exercise the
-    // same existing decoy as absolute reads without changing the process CWD.
-    Fixture fixture(fs::current_path());
+    Fixture fixture;
     const auto files = fixture.files();
     const auto decoy = fixture.program / "existing.toml";
     Fixture::write(decoy, "This is a different filename");
+    struct RestoreDirectory {
+        const fs::path previous = fs::current_path();
+        ~RestoreDirectory() {
+            std::error_code ignored;
+            fs::current_path(previous, ignored);
+        }
+    } restore;
+    fs::current_path(fixture.root);
+    const auto relative = decoy.lexically_relative(fixture.root);
+    REQUIRE_FALSE(relative.empty());
+    REQUIRE_FALSE(relative.is_absolute());
     const auto invalid = [](const fs::path& path) {
         auto text = path.native();
         text.push_back(L'\0');
@@ -104,17 +112,12 @@ TEST_CASE("File lookup rejects embedded NUL before resolving file names or searc
     };
 
     SECTION("Relative static reads retain the entire supplied filename") {
-        const auto relative = decoy.lexically_relative(fs::current_path());
-        REQUIRE_FALSE(relative.empty());
-        REQUIRE_FALSE(relative.is_absolute());
         REQUIRE_THROWS_AS(launcher::FileLookup::read_file(invalid(relative)), launcher::ConfigError);
     }
     SECTION("Absolute static reads retain the entire supplied filename") {
         REQUIRE_THROWS_AS(launcher::FileLookup::read_file(invalid(decoy)), launcher::ConfigError);
     }
     SECTION("Exact relative reads reject the invalid suffix before absolutizing") {
-        const auto relative = decoy.lexically_relative(fs::current_path());
-        REQUIRE_FALSE(relative.empty());
         REQUIRE_THROWS_AS(files.read_text(invalid(relative), launcher::FileFallback::exact_file), launcher::ConfigError);
     }
     SECTION("An absolute search name is not shortened to an existing file") {
@@ -249,19 +252,20 @@ TEST_CASE("Installed lookup never appends its executable directory after AppData
     REQUIRE(SUCCEEDED(SHGetKnownFolderPath(FOLDERID_ProgramFiles, KF_FLAG_DONT_VERIFY, nullptr, &program_files)));
     const auto executable = fs::path(program_files) / L"Długosz/Launcher/Launcher.exe";
     CoTaskMemFree(program_files);
-    if (fixture.root.root_name() != executable.root_name()) {
-        SKIP("The isolated relative-path decoy requires Temp and Program Files on the same drive");
-    }
-    const launcher::FileLookup files(executable, fixture.user);
-    REQUIRE_FALSE(files.portable());
+    const launcher::FileLookup files(executable, fixture.user, fixture.custom, true);
+    REQUIRE(files.installation_scope() == launcher::InstallationScope::all_users);
+    REQUIRE(files.directories() == std::vector<fs::path>{fixture.custom, fixture.user});
     const auto decoy = fixture.program / "colors-custom.toml";
     Fixture::write(decoy, "executable-relative decoy");
-    // This request would reach the isolated decoy if the installed EXE were
-    // appended as another root. No actual installation directory is modified.
+    REQUIRE(fs::equivalent(files.require(decoy, launcher::FileFallback::exact_file), decoy));
+    // On the same volume, also exercise a relative spelling that would reach
+    // the decoy if Launcher appended the installed executable's directory.
     const auto request = decoy.lexically_relative(executable.parent_path());
-    REQUIRE_FALSE(request.empty());
-    REQUIRE_FALSE(fs::exists(fixture.user / request));
-    REQUIRE(fs::equivalent(files.require(executable.parent_path() / request, launcher::FileFallback::exact_file), decoy));
-    REQUIRE_FALSE(files.find(request));
-    REQUIRE_THROWS_AS(files.require(request), launcher::ConfigError);
+    if (!request.empty()) {
+        REQUIRE_FALSE(fs::exists(fixture.user / request));
+        REQUIRE_FALSE(fs::exists(fixture.custom / request));
+        REQUIRE(fs::equivalent(files.require(executable.parent_path() / request, launcher::FileFallback::exact_file), decoy));
+        REQUIRE_FALSE(files.find(request));
+        REQUIRE_THROWS_AS(files.require(request), launcher::ConfigError);
+    }
 }

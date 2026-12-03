@@ -524,6 +524,17 @@ add_custom_target(LauncherCleanTestRuntime
 
 include(CTest)
 if(BUILD_TESTING)
+    set(launcher_test_temp "${CMAKE_CURRENT_SOURCE_DIR}/build/tmp")
+    cmake_path(NATIVE_PATH launcher_test_temp launcher_test_temp_native)
+    # Set the environment before CTest loads the tests in this tree and its subdirectories.
+    file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/launcher-test-temp.cmake" CONTENT [=[
+file(MAKE_DIRECTORY [==[@launcher_test_temp@]==])
+set(ENV{TEMP} [==[@launcher_test_temp_native@]==])
+set(ENV{TMP} "$ENV{TEMP}")
+set(ENV{TMPDIR} "$ENV{TEMP}")
+]=] @ONLY)
+    set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${CMAKE_CURRENT_BINARY_DIR}/launcher-test-temp.cmake")
+
     function(add_launcher_smoke_test name timeout)
         add_test(NAME "${name}" COMMAND Launcher --smoke-test ${ARGN})
         set_tests_properties("${name}" PROPERTIES

@@ -10,7 +10,9 @@
 #include <string_view>
 #include <variant>
 
-namespace launcher {
+namespace launcher::inline icons {
+
+using ::launcher::ResourceIdentifier;
 
 enum class StockIcon {
     application, folder, document, computer, world, find, shield, recycle,
@@ -97,4 +99,4 @@ inline double icon_crop_position(const IconSource& source)
     }, source);
 }
 
-} // namespace launcher
+} // namespace launcher::icons

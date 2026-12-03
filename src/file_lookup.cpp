@@ -17,6 +17,7 @@ import std;
 #include "launcher/color_resources.hpp"
 #include "launcher/config_error.hpp"
 #include "file_access.hpp"
+#include "file_access_open.hpp"
 
 #include <algorithm>
 #include <array>

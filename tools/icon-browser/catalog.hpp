@@ -1,7 +1,12 @@
 #pragma once
 
 #include "launcher/windows_pch.hpp"
+
+#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+import launcher.icon_source;
+#else
 #include "launcher/icon_source.hpp"
+#endif
 
 #include <memory>
 #include <vector>

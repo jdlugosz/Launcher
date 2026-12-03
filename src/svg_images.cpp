@@ -1,12 +1,6 @@
+module;
+
 #include "launcher/windows_pch.hpp"
-
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
-#include "launcher/std_header_macros.hh"
-import std;
-#include "launcher/seenthemall.hh"
-#endif
-
-#include "launcher/svg_images.hpp"
 #include "file_access.hpp"
 
 #include <lunasvg.h>
@@ -16,9 +10,16 @@ import std;
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <span>
 #include <string>
 
-namespace launcher {
+module launcher.icons;
+
+#ifdef __INTELLISENSE__
+#include "launcher/svg_images.hpp"
+#endif
+
+namespace launcher::inline icons {
 
 bool is_svg_image(std::span<const BYTE> bytes)
 {
@@ -90,4 +91,4 @@ HRESULT render_svg_data(IWICImagingFactory* factory, std::string_view xml, UINT 
     return result;
 }
 
-} // namespace launcher
+} // namespace launcher::icons

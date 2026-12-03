@@ -4,9 +4,11 @@
 #include "launcher/std_header_macros.hh"
 import std;
 #include "launcher/seenthemall.hh"
+import launcher.icons;
+#else
+#include "launcher/icons.hpp"
 #endif
 
-#include "launcher/icon_images.hpp"
 #include "launcher/pending_overlay.hpp"
 #include "launcher/png.hpp"
 

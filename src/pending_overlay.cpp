@@ -4,10 +4,12 @@
 #include "launcher/std_header_macros.hh"
 import std;
 #include "launcher/seenthemall.hh"
+import launcher.icons;
+#else
+#include "launcher/icons.hpp"
 #endif
 
 #include "launcher/pending_overlay.hpp"
-#include "launcher/svg_images.hpp"
 #include "../resources/pending_overlay_resource.h"
 
 #include <cmath>

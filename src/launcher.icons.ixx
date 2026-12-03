@@ -1,12 +1,22 @@
 module;
 
-#include "launcher/icon_images.hpp"
-#include "launcher/pe_resources.hpp"
-#include "launcher/svg_images.hpp"
+#include "launcher/windows_pch.hpp"
+
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
 
 export module launcher.icons;
 
-// Export names for the same declarations used in the headers build.
+export import launcher.icon_source;
+
+// These renderer declarations belong to the module. The headers also give
+// IntelliSense a textual view of the same API.
 export {
 #include "launcher/icons.hpp"
 }

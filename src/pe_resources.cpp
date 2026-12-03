@@ -1,18 +1,18 @@
+module;
+
 #include "launcher/windows_pch.hpp"
-
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
-#include "launcher/std_header_macros.hh"
-import std;
-#include "launcher/seenthemall.hh"
-#endif
-
-#include "launcher/pe_resources.hpp"
 #include "launcher/resource_module.hpp"
 #include "file_access.hpp"
 
 #include <system_error>
 
-namespace launcher {
+module launcher.icons;
+
+#ifdef __INTELLISENSE__
+#include "launcher/pe_resources.hpp"
+#endif
+
+namespace launcher::inline icons {
 
 void resolve_icon_path(std::filesystem::path& path, const std::filesystem::path& directory)
 {
@@ -28,4 +28,4 @@ std::vector<BYTE> read_pe_resource(const PeResourceIcon& source)
     return {bytes.begin(), bytes.end()};
 }
 
-} // namespace launcher
+} // namespace launcher::icons

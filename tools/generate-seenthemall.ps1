@@ -24,9 +24,9 @@ if (!$stlVersion -or !$stlUpdate) { throw 'Cannot identify the selected MSVC STL
 
 $roots = @(Join-Path $ProjectRoot 'include'; $DependencyInclude)
 $pending = [Collections.Generic.Queue[string]]::new()
-foreach ($directory in @('src', 'include') + $(if ($IncludeTests) { @('tests') } else { @() })) {
+foreach ($directory in @('src', 'include', 'tools/icon-browser') + $(if ($IncludeTests) { @('tests') } else { @() })) {
     Get-ChildItem -LiteralPath (Join-Path $ProjectRoot $directory) -Recurse -File |
-        Where-Object { $_.Extension -in '.cpp', '.hpp', '.h', '.hh' -and
+        Where-Object { $_.Extension -in '.cpp', '.hpp', '.h', '.hh', '.ixx' -and
             $_.Name -notin 'seenthemall.hh', 'std_header_macros.hh' } |
         ForEach-Object { $pending.Enqueue($_.FullName) }
 }

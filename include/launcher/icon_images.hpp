@@ -1,7 +1,9 @@
 #pragma once
 
 #include "launcher/windows_pch.hpp"
+#if !LAUNCHER_USE_STD_MODULE || defined(__INTELLISENSE__)
 #include "launcher/icon_source.hpp"
+#endif
 
 #include <cstdint>
 #include <optional>
@@ -9,7 +11,7 @@
 #include <span>
 #include <vector>
 
-namespace launcher {
+namespace launcher::inline icons {
 
 struct IconGroupFrame final {
     UINT width;
@@ -75,4 +77,4 @@ private:
     std::uint64_t bytes_ = 0;
 };
 
-} // namespace launcher
+} // namespace launcher::icons

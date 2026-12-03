@@ -7,6 +7,7 @@ import std;
 #endif
 
 #include "file_access.hpp"
+#include "file_access_open.hpp"
 #include "launcher/config_error.hpp"
 
 #include <format>

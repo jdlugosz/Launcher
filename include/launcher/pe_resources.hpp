@@ -1,11 +1,13 @@
 #pragma once
 
 #include "launcher/windows_pch.hpp"
+#if !LAUNCHER_USE_STD_MODULE || defined(__INTELLISENSE__)
 #include "launcher/icon_source.hpp"
+#endif
 
 #include <vector>
 
-namespace launcher {
+namespace launcher::inline icons {
 
 // Configuration paths have already completed substitutions. Resolve only their
 // filesystem location, also used for decoding and extraction probes.
@@ -18,4 +20,4 @@ void resolve_icon_path(std::filesystem::path& path, const std::filesystem::path&
 // throw ConfigError, and native resource/decoder failures throw system_error.
 std::vector<BYTE> read_pe_resource(const PeResourceIcon& source);
 
-} // namespace launcher
+} // namespace launcher::icons

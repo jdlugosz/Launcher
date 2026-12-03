@@ -4,12 +4,12 @@
 #include "launcher/std_header_macros.hh"
 import std;
 #include "launcher/seenthemall.hh"
+import launcher.icons;
+#else
+#include "launcher/icons.hpp"
 #endif
 
-#include "launcher/icon_images.hpp"
-#include "launcher/pe_resources.hpp"
 #include "launcher/resource_module.hpp"
-#include "launcher/svg_images.hpp"
 #include "launcher/config_error.hpp"
 
 #include <catch2/catch_test_macros.hpp>

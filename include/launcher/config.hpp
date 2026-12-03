@@ -1,7 +1,12 @@
 #pragma once
 
 #include "launcher/colors.hpp"
+
+#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+import launcher.icon_source;
+#else
 #include "launcher/icon_source.hpp"
+#endif
 
 #include <cstddef>
 #include <cstdint>

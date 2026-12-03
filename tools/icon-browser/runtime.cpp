@@ -1,3 +1,11 @@
+#include "launcher/windows_pch.hpp"
+
+#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#include "launcher/std_header_macros.hh"
+import std;
+#include "launcher/seenthemall.hh"
+#endif
+
 #include "runtime.hpp"
 
 #include "../drop-target/entry.hpp"

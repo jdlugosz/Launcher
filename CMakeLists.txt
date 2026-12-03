@@ -418,7 +418,16 @@ target_link_libraries(LauncherIconRendering PUBLIC LauncherOptions
 launcher_use_windows_pch(LauncherIconRendering)
 launcher_use_std_module(LauncherIconRendering)
 if(LAUNCHER_USE_STD_MODULE)
-    set_source_files_properties(src/launcher.icons.ixx PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+    add_library(LauncherIconSource STATIC)
+    target_include_directories(LauncherIconSource PRIVATE include)
+    target_link_libraries(LauncherIconSource PUBLIC LauncherOptions)
+    target_sources(LauncherIconSource PUBLIC
+        FILE_SET icon_source_modules TYPE CXX_MODULES FILES src/launcher.icon_source.ixx)
+    target_link_libraries(LauncherCore PUBLIC LauncherIconSource)
+    target_link_libraries(LauncherIconRendering PUBLIC LauncherIconSource)
+
+    set_source_files_properties(src/launcher.icons.ixx src/icon_images.cpp src/svg_images.cpp src/pe_resources.cpp
+        PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
     target_sources(LauncherIconRendering PUBLIC
         FILE_SET icon_modules TYPE CXX_MODULES FILES src/launcher.icons.ixx)
 endif()
@@ -856,12 +865,13 @@ if(LAUNCHER_USE_STD_MODULE)
     # file contents regenerate the adapter at build time. Idempotent header
     # writes preserve unrelated translation units when include usage is stable.
     set(LAUNCHER_ADAPTER_INPUTS "")
-    foreach(directory IN ITEMS src include tests)
+    foreach(directory IN ITEMS src include tests tools/icon-browser)
         file(GLOB_RECURSE LAUNCHER_ADAPTER_DIRECTORY_INPUTS CONFIGURE_DEPENDS LIST_DIRECTORIES false
             "${CMAKE_CURRENT_SOURCE_DIR}/${directory}/*.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/${directory}/*.h"
             "${CMAKE_CURRENT_SOURCE_DIR}/${directory}/*.hh"
-            "${CMAKE_CURRENT_SOURCE_DIR}/${directory}/*.hpp")
+            "${CMAKE_CURRENT_SOURCE_DIR}/${directory}/*.hpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/${directory}/*.ixx")
         list(APPEND LAUNCHER_ADAPTER_INPUTS ${LAUNCHER_ADAPTER_DIRECTORY_INPUTS})
     endforeach()
     file(GLOB_RECURSE LAUNCHER_ADAPTER_DEPENDENCY_INPUTS CONFIGURE_DEPENDS LIST_DIRECTORIES false

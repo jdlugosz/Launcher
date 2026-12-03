@@ -1,14 +1,6 @@
+module;
+
 #include "launcher/windows_pch.hpp"
-
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
-#include "launcher/std_header_macros.hh"
-import std;
-#include "launcher/seenthemall.hh"
-#endif
-
-#include "launcher/icon_images.hpp"
-#include "launcher/svg_images.hpp"
-#include "launcher/pe_resources.hpp"
 #include "launcher/config_error.hpp"
 #include "file_access.hpp"
 #include <shlwapi.h>
@@ -27,9 +19,19 @@ import std;
 #include <system_error>
 #include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
-namespace launcher {
+module launcher.icons;
+
+#ifndef __INTELLISENSE__
+import jmd.files;
+#else
+#include "launcher/icons.hpp"
+#include "jmd_files.hpp"
+#endif
+
+namespace launcher::inline icons {
 namespace {
 
 using Microsoft::WRL::ComPtr;
@@ -613,4 +615,4 @@ HRESULT IconImages::stock_image(StockIcon stock, UINT size, ComPtr<IWICBitmapSou
     return SUCCEEDED(result) ? convert(image.Get(), output) : result;
 }
 
-} // namespace launcher
+} // namespace launcher::icons

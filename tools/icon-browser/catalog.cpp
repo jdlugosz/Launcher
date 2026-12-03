@@ -8,6 +8,7 @@ import launcher.icons;
 #endif
 
 #include <algorithm>
+#include <format>
 #include <iterator>
 #include <limits>
 #include <system_error>
@@ -108,7 +109,7 @@ std::wstring dimensions(unsigned width, unsigned height)
 unsigned largest_frame(const std::vector<icons::IconGroupFrame>& frames)
 {
     unsigned largest = 0;
-    for (const auto& frame : frames) { largest = std::max({largest, frame.width, frame.height}); }
+    for (const auto& frame : frames) { largest = std::max(largest, std::min(frame.width, frame.height)); }
     return largest;
 }
 
@@ -134,7 +135,7 @@ IconInspection inspect_bitmap(IWICBitmapDecoder* decoder, std::wstring details, 
         UINT width = 0;
         UINT height = 0;
         if (SUCCEEDED(decoder->GetFrame(index, frame.GetAddressOf())) && SUCCEEDED(frame->GetSize(&width, &height))) {
-            result.largest_raster_pixels = std::max({result.largest_raster_pixels, width, height});
+            result.largest_raster_pixels = std::max(result.largest_raster_pixels, std::min(width, height));
             if (index < listed_frames) { result.details += L"\r\n" + dimensions(width, height); }
         }
     }
@@ -321,6 +322,7 @@ std::wstring Catalog::assignment(const IconRecord& icon) const
                 result += selector(source.name);
                 if (source.language) { result += L", language = " + std::to_wstring(*source.language); }
             }
+            if (source.crop != centered_icon_crop) { result += std::format(L", crop = {}", source.crop); }
             return result + L" }";
         } else {
             return {};

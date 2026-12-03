@@ -183,7 +183,17 @@ size when enlargement is needed. Higher color depth wins at equal sizes.
 ### Images and SVG
 
 Launcher reads image formats supported by Windows Imaging Component, including
-PNG, ICO, JPEG, BMP, GIF, and TIFF. An explicit `.svg` uses the bundled renderer
+PNG, ICO, JPEG, BMP, GIF, and TIFF. Launcher scales rectangular raster artwork
+proportionally, then takes a square from the result. Set `crop` in the icon
+table to place the square along the longer side. `0` keeps the far left or top,
+`100` keeps the far right or bottom, and the default `50` centers the crop.
+
+```toml
+icon = { file = 'Pictures\Landscape.jpg', crop = 25 }
+icon = { file = 'Artwork.dll', type = 10, id = 123, crop = 100 }
+```
+
+An explicit `.svg` uses the bundled renderer
 and scales to the icon size with its viewBox and aspect ratio preserved. Use
 self-contained UTF-8 SVGs and embed raster images as data URIs. Static paths,
 transforms, gradients, clipping, masks, and embedded CSS are supported. Flatten

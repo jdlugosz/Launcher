@@ -42,15 +42,19 @@ struct IconResourceId final {
 
 using IconGroupSelector = std::variant<IconIndex, IconResourceId>;
 
+inline constexpr double centered_icon_crop = 50.0;
+
 // Paths contain their final substituted text; image loading never expands it.
 struct FileIcon final {
     std::filesystem::path path;
+    double crop = centered_icon_crop;
     bool operator==(const FileIcon&) const = default;
 };
 
 struct IconGroup final {
     std::filesystem::path path;
     IconGroupSelector selector;
+    double crop = centered_icon_crop;
     bool operator==(const IconGroup&) const = default;
 };
 
@@ -59,6 +63,7 @@ struct PeResourceIcon final {
     ResourceIdentifier type;
     ResourceIdentifier name;
     std::optional<std::uint16_t> language; // Omitted uses Windows language selection.
+    double crop = centered_icon_crop;
     bool operator==(const PeResourceIcon&) const = default;
 };
 
@@ -67,6 +72,7 @@ struct TargetResourceIcon final {
     ResourceIdentifier type;
     ResourceIdentifier name;
     std::optional<std::uint16_t> language;
+    double crop = centered_icon_crop;
     bool operator==(const TargetResourceIcon&) const = default;
 };
 
@@ -80,5 +86,15 @@ struct ShellItemIcon final {
 // Add other resource extractors as distinct alternatives, with their own selectors.
 // The same description, with resolved paths, also forms the decoded-image cache key.
 using IconSource = std::variant<StockIcon, FileIcon, IconGroup, PeResourceIcon, ShellItemIcon, TargetResourceIcon>;
+
+// Percentage of the surplus along the long side to skip before taking a square.
+inline double icon_crop_position(const IconSource& source)
+{
+    return std::visit([](const auto& icon) -> double {
+        if constexpr (requires { icon.crop; }) { return icon.crop; }
+        else if constexpr (requires { icon.resource; }) { return icon.resource ? icon.resource->crop : centered_icon_crop; }
+        else { return centered_icon_crop; }
+    }, source);
+}
 
 } // namespace launcher

@@ -14,6 +14,7 @@ import std;
 #include <shlwapi.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -266,6 +267,8 @@ void IconImages::load(const IconSource& requested_source, UINT size, ComPtr<IWIC
     output.Reset();
     if (!factory_ || size == 0 || size > 4096) { throw jmd::hresult_error(E_INVALIDARG, "Icon image arguments"); }
     auto source = requested_source;
+    const auto crop = icon_crop_position(source);
+    if (!(crop >= 0 && crop <= 100)) { throw jmd::hresult_error(E_INVALIDARG, "Icon crop position"); }
     if (std::holds_alternative<TargetResourceIcon>(source)) {
         throw ConfigError("An icon resource selector requires a resolved Shell target.");
     }
@@ -317,7 +320,7 @@ void IconImages::load(const IconSource& requested_source, UINT size, ComPtr<IWIC
         if (FAILED(loaded) && item->resource) { throw jmd::hresult_error(loaded, "Load resource from the Shell icon source"); }
     }
     if (FAILED(loaded)) { throw jmd::hresult_error(loaded, "Load icon image"); }
-    const HRESULT result = resize(original.Get(), size, output);
+    const HRESULT result = resize(original.Get(), size, crop, output);
     if (FAILED(result)) { throw jmd::hresult_error(result, "Resize icon image"); }
     const std::uint64_t bytes = static_cast<std::uint64_t>(size) * size * 4;
     if (bytes <= cache_byte_limit) {
@@ -332,7 +335,7 @@ void IconImages::load(const IconSource& requested_source, UINT size, ComPtr<IWIC
     }
 }
 
-HRESULT IconImages::convert(IWICBitmapSource* source, ComPtr<IWICBitmapSource>& output)
+HRESULT IconImages::convert(IWICBitmapSource* source, ComPtr<IWICBitmapSource>& output, bool allow_transparent)
 {
     ComPtr<IWICFormatConverter> converter;
     HRESULT result = factory_->CreateFormatConverter(converter.GetAddressOf());
@@ -347,6 +350,7 @@ HRESULT IconImages::convert(IWICBitmapSource* source, ComPtr<IWICBitmapSource>& 
     UINT height = 0;
     result = copied->GetSize(&width, &height);
     if (FAILED(result) || width == 0 || height == 0) { return FAILED(result) ? result : E_FAIL; }
+    if (allow_transparent) { output = std::move(copied); return S_OK; }
     ComPtr<IWICBitmapLock> locked;
     result = copied->Lock(nullptr, WICBitmapLockRead, locked.GetAddressOf());
     if (FAILED(result)) { return result; }
@@ -369,22 +373,41 @@ HRESULT IconImages::convert(IWICBitmapSource* source, ComPtr<IWICBitmapSource>& 
     return E_FAIL;
 }
 
-HRESULT IconImages::resize(IWICBitmapSource* source, UINT size, ComPtr<IWICBitmapSource>& output)
+HRESULT IconImages::resize(IWICBitmapSource* source, UINT size, double crop, ComPtr<IWICBitmapSource>& output)
 {
     UINT width = 0;
     UINT height = 0;
     HRESULT result = source->GetSize(&width, &height);
     if (FAILED(result) || width == 0 || height == 0) { return FAILED(result) ? result : E_FAIL; }
     if (width == size && height == size) { output = source; return S_OK; }
+    const UINT side = std::min(width, height);
+    const bool cropped = width != height;
+    const auto scaled_long_side = (static_cast<std::uint64_t>(std::max(width, height)) * size + side / 2) / side;
+    if (scaled_long_side > std::numeric_limits<INT>::max()) { return E_INVALIDARG; }
     ComPtr<IWICBitmapScaler> scaler;
-    result = factory_->CreateBitmapScaler(scaler.GetAddressOf());
-    if (SUCCEEDED(result)) {
+    if (size != side) {
+        result = factory_->CreateBitmapScaler(scaler.GetAddressOf());
         // Bilinear enlargement smooths tiny raster artwork without contrast
         // overshoot around hard edges. Cubic's negative lobes add visible halos.
-        result = scaler->Initialize(source, size, size, size > std::max(width, height)
-            ? WICBitmapInterpolationModeLinear : WICBitmapInterpolationModeFant);
+        if (SUCCEEDED(result)) {
+            const auto scaled_width = width > height ? static_cast<UINT>(scaled_long_side) : size;
+            const auto scaled_height = height > width ? static_cast<UINT>(scaled_long_side) : size;
+            result = scaler->Initialize(source, scaled_width, scaled_height,
+                size > side ? WICBitmapInterpolationModeLinear : WICBitmapInterpolationModeFant);
+        }
+        if (FAILED(result)) { return result; }
+        source = scaler.Get();
     }
-    return SUCCEEDED(result) ? convert(scaler.Get(), output) : result;
+    if (!cropped) { return convert(source, output); }
+
+    // Clip the scaled image so the filter can sample across the crop boundary.
+    const auto start = static_cast<INT>(std::llround(static_cast<double>(scaled_long_side - size) * crop / 100.0));
+    const auto length = static_cast<INT>(size);
+    const WICRect square{width > height ? start : 0, height > width ? start : 0, length, length};
+    ComPtr<IWICBitmapClipper> clipper;
+    result = factory_->CreateBitmapClipper(clipper.GetAddressOf());
+    if (SUCCEEDED(result)) { result = clipper->Initialize(source, &square); }
+    return SUCCEEDED(result) ? convert(clipper.Get(), output, true) : result;
 }
 
 HRESULT IconImages::file_image(const std::wstring& path, UINT size, ComPtr<IWICBitmapSource>& output)
@@ -423,7 +446,7 @@ HRESULT IconImages::decode_image(IWICBitmapDecoder* decoder, UINT size, ComPtr<I
         ComPtr<IWICPixelFormatInfo> information;
         if (SUCCEEDED(frame->GetPixelFormat(&format)) && SUCCEEDED(factory_->CreateComponentInfo(format, component.GetAddressOf())) &&
                 SUCCEEDED(component.As(&information))) { information->GetBitsPerPixel(&depth); }
-        const UINT candidate_size = std::max(width, height);
+        const UINT candidate_size = std::min(width, height);
         if (better_frame(candidate_size, depth, best_size, best_depth, size)) {
             selected = frame;
             best_size = candidate_size;
@@ -480,7 +503,7 @@ HRESULT IconImages::group_image(const std::filesystem::path& path, const IconGro
     UINT best_height = 0;
     HRSRC selected = nullptr;
     visit_group_frames(module.get(), group, [&](const IconGroupFrame& frame, HRSRC resource) {
-        const UINT candidate_size = std::max(frame.width, frame.height);
+        const UINT candidate_size = std::min(frame.width, frame.height);
         if (better_frame(candidate_size, frame.bits_per_pixel, best_size, best_depth, size)) {
             selected = resource;
             best_size = candidate_size;
@@ -532,7 +555,7 @@ HRESULT IconImages::shell_image(const ShellItemIcon& source, UINT size, ComPtr<I
         if (FAILED(result)) { return result; }
         if (!location.file.is_absolute()) { return HRESULT_FROM_WIN32(ERROR_BAD_PATHNAME); }
         const auto& resource = *source.resource;
-        PeResourceIcon artwork{location.file, resource.type, resource.name, resource.language};
+        PeResourceIcon artwork{location.file, resource.type, resource.name, resource.language, resource.crop};
         result = pe_resource_image(artwork, size, output);
         if (SUCCEEDED(result) && reference) { *reference = std::move(artwork); }
         return result;

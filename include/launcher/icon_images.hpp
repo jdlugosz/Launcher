@@ -57,8 +57,8 @@ private:
         Microsoft::WRL::ComPtr<IWICBitmapSource> image;
     };
 
-    HRESULT convert(IWICBitmapSource* source, Microsoft::WRL::ComPtr<IWICBitmapSource>& output);
-    HRESULT resize(IWICBitmapSource* source, UINT size, Microsoft::WRL::ComPtr<IWICBitmapSource>& output);
+    HRESULT convert(IWICBitmapSource* source, Microsoft::WRL::ComPtr<IWICBitmapSource>& output, bool allow_transparent = false);
+    HRESULT resize(IWICBitmapSource* source, UINT size, double crop, Microsoft::WRL::ComPtr<IWICBitmapSource>& output);
     HRESULT file_image(const std::wstring& path, UINT size, Microsoft::WRL::ComPtr<IWICBitmapSource>& output);
     HRESULT encoded_image(std::span<const BYTE> bytes, UINT size, Microsoft::WRL::ComPtr<IWICBitmapSource>& output);
     HRESULT decode_image(IWICBitmapDecoder* decoder, UINT size, Microsoft::WRL::ComPtr<IWICBitmapSource>& output);

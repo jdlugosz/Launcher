@@ -518,6 +518,23 @@ TEST_CASE("PE icon tables distinguish resource selectors from icon groups", "[co
     REQUIRE(std::get<std::string>(std::get<launcher::PeResourceIcon>(svg_default.tabs[0].items[0].icon_source).name) == "APP_ICON");
 }
 
+TEST_CASE("Icon tables accept a numeric crop position for file or resource artwork", "[config][icon-source][crop]") {
+    for (const auto& [fields, crop] : std::array{
+            std::pair{"file='photo.png'", 50.0}, std::pair{"file='photo.png', crop=0", 0.0},
+            std::pair{"file='photo.png', crop=25.5", 25.5}, std::pair{"file='icons.dll', id=42, crop=100", 100.0},
+            std::pair{"file='icons.dll', type=10, id=42, crop=75", 75.0}, std::pair{"type=10, id=42, crop=20", 20.0}}) {
+        CAPTURE(fields);
+        const auto config = parse_single_item(std::string("target='tool.exe', icon={") + fields + "}");
+        CHECK(launcher::icon_crop_position(config.tabs[0].items[0].icon_source) == crop);
+    }
+    for (const auto value : {"-1", "100.1", "inf", "nan", "'50'", "true"}) {
+        CAPTURE(value);
+        REQUIRE_THROWS_WITH(parse_single_item(std::string("icon={file='photo.png', crop=") + value + "}"),
+            Catch::Matchers::ContainsSubstring("'crop' must be a percentage from 0 through 100"));
+    }
+    REQUIRE_THROWS_AS(parse_single_item("icon={stock='folder', crop=50}"), launcher::ConfigError);
+}
+
 TEST_CASE("Target resource icon spellings share the same selector", "[config][icon-source][pe-resource]") {
     const launcher::IconSource expected = launcher::TargetResourceIcon{std::string("SVG"), std::string("APP_ICON"), std::nullopt};
     for (const auto icon : {"'{SVG}'", "{type='SVG'}", "{file='{target}',type='SVG',name='APP_ICON'}"}) {

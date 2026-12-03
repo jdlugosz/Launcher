@@ -201,13 +201,21 @@ IconSource read_icon_source(const toml::table& item, string_view location, const
     }
     const auto* table = node->as_table();
     if (!table) { invalid(icon_location, "must be a filename string or a table"); }
-    check_keys(*table, {"stock", "file", "index", "id", "type", "name", "language"}, icon_location);
+    check_keys(*table, {"stock", "file", "index", "id", "type", "name", "language", "crop"}, icon_location);
     if (table->contains("stock")) {
         if (table->size() != 1) { invalid(icon_location, "'stock' cannot be combined with file or icon selectors"); }
         const auto name = read_launch_string(*table, "stock", icon_location);
         const auto stock = stock_icon_named(name);
         if (!stock) { invalid(icon_location, "unknown stock icon '" + name + "'"); }
         return *stock;
+    }
+    double crop = centered_icon_crop;
+    if (const auto* crop_node = table->get("crop")) {
+        const auto value = crop_node->value<double>();
+        if (!crop_node->is_number() || !value || !(*value >= 0 && *value <= 100)) {
+            invalid(icon_location, "'crop' must be a percentage from 0 through 100");
+        }
+        crop = *value;
     }
     const auto* file = table->get("file");
     const auto configured_file = file ? file->value<string>() : std::nullopt;
@@ -241,8 +249,8 @@ IconSource read_icon_source(const toml::table& item, string_view location, const
         if (has_name) { name = named("name"); }
         else if (has_id) { name = numeric("id"); }
         const auto language = table->contains("language") ? std::optional{numeric("language")} : std::nullopt;
-        if (use_target) { return TargetResourceIcon{std::move(type), std::move(name), language}; }
-        return PeResourceIcon{file_path(*table, "file"), std::move(type), std::move(name), language};
+        if (use_target) { return TargetResourceIcon{std::move(type), std::move(name), language, crop}; }
+        return PeResourceIcon{file_path(*table, "file"), std::move(type), std::move(name), language, crop};
     }
     if (!file) { invalid(icon_location, "requires 'stock', 'file', or a resource 'type'"); }
     if (use_target) { invalid(icon_location, "file '{target}' requires a resource 'type'"); }
@@ -253,7 +261,7 @@ IconSource read_icon_source(const toml::table& item, string_view location, const
     const bool has_index = table->contains("index");
     const bool has_id = table->contains("id");
     if (has_index && has_id) { invalid(icon_location, "specify either 'index' or 'id', not both"); }
-    if (!has_index && !has_id) { return FileIcon{std::move(path)}; }
+    if (!has_index && !has_id) { return FileIcon{std::move(path), crop}; }
     const auto key = has_index ? "index" : "id";
     const auto* selector = table->get(key);
     const auto maximum = has_index ? std::numeric_limits<int>::max() : 65535;
@@ -261,8 +269,8 @@ IconSource read_icon_source(const toml::table& item, string_view location, const
     if (!selector->is_integer() || !number || *number < 0 || *number > maximum) {
         invalid(icon_location, "'" + string(key) + "' must be an integer from 0 through " + std::to_string(maximum));
     }
-    if (has_index) { return IconGroup{std::move(path), IconIndex{static_cast<int>(*number)}}; }
-    return IconGroup{std::move(path), IconResourceId{static_cast<std::uint16_t>(*number)}};
+    if (has_index) { return IconGroup{std::move(path), IconIndex{static_cast<int>(*number)}, crop}; }
+    return IconGroup{std::move(path), IconResourceId{static_cast<std::uint16_t>(*number)}, crop};
 }
 
 bool read_boolean(const toml::table& table,

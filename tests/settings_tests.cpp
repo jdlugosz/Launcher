@@ -1154,6 +1154,10 @@ TEST_CASE("Active choices follow equal launch actions with distinct labels or ic
     launcher::Item second = first;
     SECTION("Labels distinguish equal launch actions") { second.label = "Legacy"; }
     SECTION("File icons distinguish equal launch actions") { second.icon_source = launcher::FileIcon{L"C:\\Icons\\legacy.ico"}; }
+    SECTION("Crop positions distinguish equal file icons") {
+        first.icon_source = launcher::FileIcon{L"C:\\Icons\\preview.png", 0};
+        second.icon_source = launcher::FileIcon{L"C:\\Icons\\preview.png", 75.5};
+    }
     SECTION("Shell icons distinguish equal launch actions") { second.icon_source = launcher::ShellItemIcon{L"C:\\Icons\\legacy.ico"}; }
     SECTION("Icon selectors distinguish equal launch actions") {
         first.icon_source = launcher::IconGroup{L"C:\\Icons\\icons.dll", launcher::IconIndex{1}};

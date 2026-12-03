@@ -201,6 +201,75 @@ TEST_CASE("ICO images select exact then next larger then largest smaller", "[ico
     verify_sizes(fixture, launcher::FileIcon{fixture.ico()});
 }
 
+TEST_CASE("Rectangular raster icons retain interpolation across the crop boundary", "[icons][native][crop]")
+{
+    Fixture fixture;
+    constexpr UINT side = 8;
+    constexpr std::array<std::array<BYTE, 4>, 3> bands{{{0, 0, 255, 255}, {0, 255, 0, 255}, {255, 0, 0, 255}}};
+    for (const bool landscape : {true, false}) {
+        CAPTURE(landscape);
+        const UINT width = landscape ? side * 3 : side;
+        const UINT height = landscape ? side : side * 3;
+        std::vector<BYTE> bytes;
+        number(bytes, 0x4d42, 2);
+        number(bytes, 54 + width * height * 4, 4);
+        number(bytes, 0, 4);
+        number(bytes, 54, 4);
+        number(bytes, 40, 4);
+        number(bytes, width, 4);
+        number(bytes, static_cast<std::uint32_t>(-static_cast<int>(height)), 4);
+        number(bytes, 1, 2);
+        number(bytes, 32, 2);
+        bytes.resize(54, 0);
+        for (UINT y = 0; y < height; ++y) {
+            for (UINT x = 0; x < width; ++x) {
+                const auto& color = bands[(landscape ? x : y) / side];
+                bytes.insert(bytes.end(), color.begin(), color.end());
+            }
+        }
+
+        const auto path = fixture.root / (landscape ? L"landscape.bmp" : L"portrait.bmp");
+        {
+            std::ofstream file(path, std::ios::binary);
+            file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+            REQUIRE(file.good());
+        }
+        ComPtr<IWICBitmapSource> bitmap;
+        for (const UINT pixels : {side, side * 2}) {
+            fixture.cache.load(launcher::FileIcon{path}, pixels, bitmap);
+            CHECK(pixel(bitmap.Get(), 1, 1) == bands[1]);
+            CHECK(pixel(bitmap.Get(), pixels - 2, pixels - 2) == bands[1]);
+            if (pixels > side) {
+                const auto leading = pixel(bitmap.Get(), landscape ? 0 : 1, landscape ? 1 : 0);
+                const auto trailing = pixel(bitmap.Get(), landscape ? pixels - 1 : 1, landscape ? 1 : pixels - 1);
+                CHECK((leading[1] > 0 && leading[2] > 0));
+                CHECK((trailing[0] > 0 && trailing[1] > 0));
+            }
+            fixture.cache.load(launcher::FileIcon{path, 0}, pixels, bitmap);
+            CHECK(pixel(bitmap.Get(), 1, 1) == bands[0]);
+            fixture.cache.load(launcher::FileIcon{path, 100}, pixels, bitmap);
+            CHECK(pixel(bitmap.Get(), pixels - 2, pixels - 2) == bands[2]);
+        }
+        fixture.cache.load(launcher::FileIcon{path, 25}, side, bitmap);
+        CHECK(pixel(bitmap.Get(), 1, 1) == bands[0]);
+        CHECK(pixel(bitmap.Get(), side - 2, side - 2) == bands[1]);
+
+        const auto module = fixture.executable({}, landscape ? L"landscape.exe" : L"portrait.exe");
+        HANDLE update = BeginUpdateResourceW(module.c_str(), FALSE);
+        REQUIRE(update != nullptr);
+        const bool written = UpdateResourceW(update, RT_RCDATA, MAKEINTRESOURCEW(123), 0,
+            bytes.data(), static_cast<DWORD>(bytes.size())) != FALSE;
+        REQUIRE(EndUpdateResourceW(update, !written));
+        REQUIRE(written);
+        const launcher::PeResourceIcon by_id{module, std::uint16_t{10}, std::uint16_t{123}, std::uint16_t{0}, 100};
+        fixture.cache.load(by_id, side, bitmap);
+        CHECK(pixel(bitmap.Get(), 1, 1) == bands[2]);
+        const launcher::TargetResourceIcon selector{by_id.type, by_id.name, by_id.language, 0};
+        fixture.cache.load(launcher::ShellItemIcon{module, selector}, side, bitmap);
+        CHECK(pixel(bitmap.Get(), 1, 1) == bands[0]);
+    }
+}
+
 TEST_CASE("An unreadable pinned icon reports its source instead of returning a cached image", "[icons][native]")
 {
     Fixture fixture;

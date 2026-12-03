@@ -229,10 +229,20 @@ ResourceIdentifier read_identity_resource(const toml::table& table, std::string_
     return static_cast<std::uint16_t>(identity_integer(table, key, 65535));
 }
 
+double identity_crop(const toml::table& table) {
+    const auto* node = table.get("crop");
+    if (!node) { return centered_icon_crop; }
+    const auto crop = node->value<double>();
+    if (!node->is_number() || !crop || !(*crop >= 0 && *crop <= 100)) {
+        throw ConfigError("Runtime active version icon 'crop' must be a percentage from 0 through 100");
+    }
+    return *crop;
+}
+
 TargetResourceIcon read_identity_resource_selector(const toml::table& table) {
     const auto language = table.contains("language")
         ? std::optional{static_cast<std::uint16_t>(identity_integer(table, "language", 65535))} : std::nullopt;
-    return {read_identity_resource(table, "type"), read_identity_resource(table, "name"), language};
+    return {read_identity_resource(table, "type"), read_identity_resource(table, "name"), language, identity_crop(table)};
 }
 
 IconSource read_identity_icon(const toml::table& table) {
@@ -243,32 +253,33 @@ IconSource read_identity_icon(const toml::table& table) {
         return *stock;
     }
     if (table.contains("shell")) {
-        known_keys(table, {"shell", "type", "name", "language"}, "runtime active version shell icon");
+        known_keys(table, {"shell", "type", "name", "language", "crop"}, "runtime active version shell icon");
         auto path = identity_path(table, "shell");
         if (table.size() > 1) { return ShellItemIcon{std::move(path), read_identity_resource_selector(table)}; }
         return ShellItemIcon{std::move(path)};
     }
     if (table.contains("resource")) {
-        known_keys(table, {"resource", "type", "name", "language"}, "runtime active version resource icon");
+        known_keys(table, {"resource", "type", "name", "language", "crop"}, "runtime active version resource icon");
         auto selector = read_identity_resource_selector(table);
-        return PeResourceIcon{identity_path(table, "resource"), std::move(selector.type), std::move(selector.name), selector.language};
+        return PeResourceIcon{identity_path(table, "resource"), std::move(selector.type), std::move(selector.name), selector.language, selector.crop};
     }
     if (table.contains("type")) {
-        known_keys(table, {"type", "name", "language"}, "runtime active version target resource icon");
+        known_keys(table, {"type", "name", "language", "crop"}, "runtime active version target resource icon");
         return read_identity_resource_selector(table);
     }
-    known_keys(table, {"file", "index", "id"}, "runtime active version file icon");
+    known_keys(table, {"file", "index", "id", "crop"}, "runtime active version file icon");
     auto path = identity_path(table, "file");
+    const auto crop = identity_crop(table);
     if (table.contains("index") && table.contains("id")) {
         throw ConfigError("Runtime active version icon must specify either index or id, not both");
     }
     if (table.contains("index")) {
-        return IconGroup{std::move(path), IconIndex{static_cast<int>(identity_integer(table, "index", std::numeric_limits<int>::max()))}};
+        return IconGroup{std::move(path), IconIndex{static_cast<int>(identity_integer(table, "index", std::numeric_limits<int>::max()))}, crop};
     }
     if (table.contains("id")) {
-        return IconGroup{std::move(path), IconResourceId{static_cast<std::uint16_t>(identity_integer(table, "id", 65535))}};
+        return IconGroup{std::move(path), IconResourceId{static_cast<std::uint16_t>(identity_integer(table, "id", 65535))}, crop};
     }
-    return FileIcon{std::move(path)};
+    return FileIcon{std::move(path), crop};
 }
 
 VersionItemIdentity read_item_identity(const toml::table& table) {
@@ -475,6 +486,8 @@ toml::table identity_icon_table(const IconSource& source) {
         table.insert("shell", path_text(shell.path));
         if (shell.resource) { insert_resource_selector(table, shell.resource->type, shell.resource->name, shell.resource->language); }
     }
+    const auto crop = icon_crop_position(source);
+    if (crop != centered_icon_crop) { table.insert("crop", crop); }
     return table;
 }
 

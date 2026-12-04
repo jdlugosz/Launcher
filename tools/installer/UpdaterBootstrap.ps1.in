@@ -1,6 +1,8 @@
 # Launcher (support tools) - tools/installer/UpdaterBootstrap.ps1.in
 # <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
 
+param([Parameter(Mandatory)][ValidateSet('PerMachine', 'PerUser')][string] $InstallScope)
+
 # Windows PowerShell 5.1. The Launcher process owns the browser fallback.
 if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
     exit 12
@@ -9,68 +11,89 @@ if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 
-$setupUrl = '@LAUNCHER_UPDATER_SETUP_URL@'
-$publisherSha256 = '@LAUNCHER_UPDATER_SIGNER_SHA256@'
-if (!$setupUrl -or !$publisherSha256) {
-    exit 1
-}
+@LAUNCHER_UPDATER_MANIFEST_FUNCTIONS@
 
-$path = Join-Path $PSScriptRoot 'SharedUpdaterClient-Setup.exe'
-$response = $body = $file = $filePin = $sha256 = $process = $null
-$created = $false
-$result = 1
-try {
-    $request = [Net.WebRequest]::Create([uri] $setupUrl)
+function Receive-UpdaterBootstrapDownload([uri] $Url, [IO.Stream] $Destination, [long] $Maximum, [long] $Size = -1) {
+    Assert-UpdaterBootstrapHttps $Url
+    $request = [Net.WebRequest]::Create($Url)
     $request.AllowAutoRedirect = $false
     $request.Timeout = 30000
     $request.ReadWriteTimeout = 15000
     $request.MaximumResponseHeadersLength = 16
     $elapsed = [Diagnostics.Stopwatch]::StartNew()
-    $response = $request.GetResponse()
-    $expected = $response.ContentLength
-    $maximum = 64MB
-    if ($response.StatusCode -ne [Net.HttpStatusCode]::OK -or $expected -gt $maximum) {
-        throw 'The updater setup download was rejected.'
-    }
 
-    $body = $response.GetResponseStream()
+    $response = $request.GetResponse()
+    try {
+        $expected = $response.ContentLength
+        if ($response.StatusCode -ne [Net.HttpStatusCode]::OK -or $expected -gt $Maximum -or
+            ($Size -ge 0 -and $expected -ge 0 -and $Size -ne $expected)) {
+            throw 'The updater bootstrap download was rejected.'
+        }
+        if ($Size -ge 0) { $expected = $Size }
+
+        $body = $response.GetResponseStream()
+        try {
+            $buffer = [byte[]]::new(64KB)
+            $total = 0L
+            do {
+                $count = $body.Read($buffer, 0, $buffer.Length)
+                $total += $count
+                if ($total -gt $Maximum -or $elapsed.Elapsed.TotalSeconds -gt 120 -or
+                    ($expected -ge 0 -and $total -gt $expected)) {
+                    throw 'The updater bootstrap download exceeded its limits.'
+                }
+                $Destination.Write($buffer, 0, $count)
+            } while ($count -ne 0)
+            if ($expected -ge 0 -and $total -ne $expected) {
+                throw 'The updater bootstrap download was incomplete.'
+            }
+        } finally { $body.Dispose() }
+    } finally { $response.Dispose() }
+}
+
+$manifestUrl = '@LAUNCHER_UPDATER_BOOTSTRAP_MANIFEST_URL@'
+$setupUrl = '@LAUNCHER_UPDATER_SETUP_URL@'
+$publisherSha256 = '@LAUNCHER_UPDATER_SIGNER_SHA256@'
+$path = Join-Path $PSScriptRoot 'SharedUpdaterClient-Setup.exe'
+$filePin = $process = $manifest = $null
+$created = $false
+$result = 1
+try {
+    if ($manifestUrl) {
+        $parentId = (Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $PID").ParentProcessId
+        $launcherPath = (Get-Process -Id $parentId).Path
+        $certificate = Read-UpdaterBootstrapProjectCertificate $launcherPath '@LAUNCHER_UPDATER_BOOTSTRAP_PROJECT_SHA256@'
+        $download = [IO.MemoryStream]::new()
+        try {
+            Receive-UpdaterBootstrapDownload $manifestUrl $download 16KB
+            $manifest = Read-UpdaterBootstrapManifest $download.ToArray() $certificate
+        } finally { $download.Dispose() }
+        $setupUrl = $manifest.Url
+        $publisherSha256 = $manifest.SignerSha256
+    }
+    if (!$setupUrl -or !$publisherSha256) { exit 1 }
+
     $file = [IO.File]::Open($path, 'CreateNew', 'Write', 'None')
     $created = $true
-    $buffer = [byte[]]::new(64KB)
-    $total = 0L
-    do {
-        $count = $body.Read($buffer, 0, $buffer.Length)
-        $total += $count
-        if ($total -gt $maximum -or $elapsed.Elapsed.TotalSeconds -gt 120 -or
-            ($expected -ge 0 -and $total -gt $expected)) {
-            throw 'The updater setup download exceeded its limits.'
-        }
-        $file.Write($buffer, 0, $count)
-    } while ($count -ne 0)
-    if ($expected -ge 0 -and $total -ne $expected) {
-        throw 'The updater setup download was incomplete.'
-    }
-    $file.Dispose()
-    $file = $null
-    $body.Dispose()
-    $body = $null
-    $response.Dispose()
-    $response = $null
+    try {
+        $size = if ($manifest) { $manifest.Size } else { -1 }
+        Receive-UpdaterBootstrapDownload $setupUrl $file 64MB $size
+    } finally { $file.Dispose() }
 
     Set-Content -LiteralPath $path -Stream Zone.Identifier -Encoding Ascii -Value '[ZoneTransfer]', 'ZoneId=3'
     # Keep the verified file pinned through setup's exit so it cannot be swapped after verification.
     $filePin = [IO.File]::Open($path, 'Open', 'Read', 'Read')
+    if ($manifest) { Confirm-UpdaterBootstrapSetup $filePin $manifest }
     $signature = Get-AuthenticodeSignature -LiteralPath $path
     if ($signature.Status -ne 'Valid' -or !$signature.SignerCertificate) {
         throw 'Updater setup has no valid publisher signature.'
     }
-    $sha256 = [Security.Cryptography.SHA256]::Create()
-    $signer = [BitConverter]::ToString($sha256.ComputeHash($signature.SignerCertificate.RawData)).Replace('-', '')
+    $signer = Get-UpdaterBootstrapSha256 $signature.SignerCertificate.RawData
     if ($signer -ne $publisherSha256) {
         throw 'Updater setup has an unexpected publisher certificate.'
     }
 
-    $process = Start-Process -FilePath $path -ArgumentList '/norestart' -Wait -PassThru
+    $process = Start-Process -FilePath $path -ArgumentList '/norestart', "UpdaterInstallScope=$InstallScope" -Wait -PassThru
     if ($process.ExitCode -eq 0) {
         $result = 0
     } elseif ($process.ExitCode -in @(1223, 1602, 1641, 3010)) {
@@ -85,7 +108,7 @@ catch {
     }
 }
 finally {
-    foreach ($resource in $process, $sha256, $filePin, $file, $body, $response) {
+    foreach ($resource in $process, $filePin) {
         if ($null -ne $resource) {
             try { $resource.Dispose() } catch {}
         }

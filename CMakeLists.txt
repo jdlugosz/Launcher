@@ -159,6 +159,8 @@ if(LAUNCHER_ARCHIVE_BUILD_ID OR LAUNCHER_ARCHIVE_SIGNING_CERTIFICATE OR LAUNCHER
 endif()
 set(LAUNCHER_UPDATER_INFO_URL "https://updates.dlugosz.enterprises/downloads/shared-updater/" CACHE STRING
     "HTTPS information page for the Shared Updater Client")
+set(LAUNCHER_UPDATER_BOOTSTRAP_MANIFEST_URL "" CACHE STRING "HTTPS URL of the signed Updater bootstrap manifest")
+set(LAUNCHER_UPDATER_BOOTSTRAP_SIGNING_CERTIFICATE "" CACHE FILEPATH "DER public project certificate for Updater bootstrap")
 set(LAUNCHER_UPDATER_SETUP_URL "" CACHE STRING "HTTPS download of signed Shared Updater Client Setup")
 set(LAUNCHER_UPDATER_SIGNER_SHA256 "" CACHE STRING "SHA-256 fingerprint of the updater setup signer certificate")
 set(updater_https_url "^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._~/%+/-]*)?$")
@@ -166,7 +168,23 @@ if(NOT LAUNCHER_UPDATER_INFO_URL MATCHES "${updater_https_url}")
     message(FATAL_ERROR "LAUNCHER_UPDATER_INFO_URL must be an HTTPS URL with a host and optional path.")
 endif()
 set(LAUNCHER_UPDATER_BOOTSTRAP_ENABLED 0)
-if(NOT LAUNCHER_UPDATER_SETUP_URL STREQUAL "" OR NOT LAUNCHER_UPDATER_SIGNER_SHA256 STREQUAL "")
+set(LAUNCHER_UPDATER_BOOTSTRAP_PROJECT_SHA256 "")
+if(NOT LAUNCHER_UPDATER_BOOTSTRAP_MANIFEST_URL STREQUAL "" OR
+   NOT LAUNCHER_UPDATER_BOOTSTRAP_SIGNING_CERTIFICATE STREQUAL "")
+    if(NOT LAUNCHER_UPDATER_BOOTSTRAP_MANIFEST_URL MATCHES "${updater_https_url}" OR
+       NOT EXISTS "${LAUNCHER_UPDATER_BOOTSTRAP_SIGNING_CERTIFICATE}")
+        message(FATAL_ERROR "Updater bootstrap requires an HTTPS manifest URL and a DER public project certificate.")
+    endif()
+    set(updater_project_certificate "${LAUNCHER_GENERATED_RESOURCES}/UpdaterBootstrapProject.cer")
+    configure_file("${LAUNCHER_UPDATER_BOOTSTRAP_SIGNING_CERTIFICATE}" "${updater_project_certificate}" COPYONLY)
+    launcher_validate_archive_signer("${updater_project_certificate}")
+    file(SHA256 "${updater_project_certificate}" LAUNCHER_UPDATER_BOOTSTRAP_PROJECT_SHA256)
+    set(updater_project_resource "${LAUNCHER_GENERATED_RESOURCES}/UpdaterBootstrapProject.rc")
+    file(CONFIGURE OUTPUT "${updater_project_resource}"
+        CONTENT "UPDATER_BOOTSTRAP_PROJECT_CERTIFICATE RCDATA \"UpdaterBootstrapProject.cer\"\n" @ONLY)
+    set_source_files_properties("${updater_project_resource}" PROPERTIES OBJECT_DEPENDS "${updater_project_certificate}")
+    set(LAUNCHER_UPDATER_BOOTSTRAP_ENABLED 1)
+elseif(NOT LAUNCHER_UPDATER_SETUP_URL STREQUAL "" OR NOT LAUNCHER_UPDATER_SIGNER_SHA256 STREQUAL "")
     string(LENGTH "${LAUNCHER_UPDATER_SIGNER_SHA256}" updater_signer_length)
     if(NOT LAUNCHER_UPDATER_SETUP_URL MATCHES "${updater_https_url}" OR
        NOT LAUNCHER_UPDATER_SIGNER_SHA256 MATCHES "^[0-9A-Fa-f]+$" OR NOT updater_signer_length EQUAL 64)
@@ -174,6 +192,9 @@ if(NOT LAUNCHER_UPDATER_SETUP_URL STREQUAL "" OR NOT LAUNCHER_UPDATER_SIGNER_SHA
     endif()
     set(LAUNCHER_UPDATER_BOOTSTRAP_ENABLED 1)
 endif()
+set(updater_manifest_source "${CMAKE_CURRENT_SOURCE_DIR}/tools/installer/UpdaterBootstrapManifest.ps1")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${updater_manifest_source}")
+file(READ "${updater_manifest_source}" LAUNCHER_UPDATER_MANIFEST_FUNCTIONS)
 configure_file(tools/installer/UpdaterBootstrap.ps1.in "${LAUNCHER_GENERATED_RESOURCES}/UpdaterBootstrap.ps1" @ONLY)
 include(tools/distribution-license.cmake)
 launcher_distribution_license("${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_VERSION}" "${LAUNCHER_DISTRIBUTION_KIND}")
@@ -478,6 +499,9 @@ if(LAUNCHER_VERSION_TEST_HOOKS)
     target_link_libraries(Launcher PRIVATE tomlplusplus::tomlplusplus)
 endif()
 launcher_resources(Launcher)
+if(updater_project_resource)
+    target_sources(Launcher PRIVATE "${updater_project_resource}")
+endif()
 target_link_libraries(Launcher PRIVATE LauncherCore LauncherLaunch LauncherImages LauncherAbout LauncherMenus
     d2d1 dwrite windowscodecs shell32 ole32 user32 gdi32 advapi32 uuid dwmapi comctl32 winmm bcrypt)
 target_include_directories(Launcher PRIVATE resources "${LAUNCHER_GENERATED_RESOURCES}")
@@ -655,7 +679,7 @@ set(ENV{TMPDIR} "$ENV{TEMP}")
         launcher_use_std_module(${probe})
     endforeach()
     add_dependencies(LauncherImageTests LauncherLaunchGuiProbe)
-    add_executable(LauncherLaunchTests tests/launch_native_tests.cpp tests/restart_tests.cpp tests/window_text_reply_tests.cpp tests/adobe_cc_tests.cpp
+    add_executable(LauncherLaunchTests tests/launch_native_tests.cpp tests/restart_tests.cpp tests/window_text_reply_tests.cpp tests/adobe_cc_tests.cpp tests/updater_settings_tests.cpp
         tests/adobe_cc_cache_tests.cpp tests/target_versions_tests.cpp tests/target_version_scan_tests.cpp tests/version_discovery_tests.cpp tests/version_discovery_runtime_tests.cpp tests/item_version_catalog_tests.cpp tests/filesystem_error_log_tests.cpp tests/filesystem_error_notice_tests.cpp tests/app_notification_tests.cpp)
     add_executable(LauncherAppNotificationProbe tests/app-notification-probe.cpp)
     target_link_libraries(LauncherAppNotificationProbe PRIVATE LauncherLaunch windowsapp runtimeobject)
@@ -756,6 +780,13 @@ set(ENV{TMPDIR} "$ENV{TEMP}")
         -NoProfile -ExecutionPolicy Bypass -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/installer-configuration.ps1"
         -OutputDirectory "${CMAKE_CURRENT_BINARY_DIR}/installer-configuration-tests/$<CONFIG>")
     set_tests_properties(Launcher.InstallerConfiguration PROPERTIES TIMEOUT 30)
+    if(updater_project_certificate)
+        set(updater_manifest_test_arguments -Launcher "$<TARGET_FILE:Launcher>" -ProjectCertificate "${updater_project_certificate}")
+    endif()
+    add_test(NAME Launcher.UpdaterBootstrapManifest COMMAND "${LAUNCHER_INSTALLER_POWERSHELL}"
+        -NoProfile -ExecutionPolicy Bypass -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/updater-bootstrap-manifest.ps1"
+        ${updater_manifest_test_arguments})
+    set_tests_properties(Launcher.UpdaterBootstrapManifest PROPERTIES TIMEOUT 30)
     add_test(NAME Launcher.InstallerStarterLinks COMMAND ${LAUNCHER_INSTALLER_CHECK}
         -NoProfile -ExecutionPolicy Bypass -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/installer-starter-links.ps1"
         -ProfileScript "${CMAKE_CURRENT_SOURCE_DIR}/tools/installer/PortableProfile.ps1"

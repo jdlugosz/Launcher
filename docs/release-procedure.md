@@ -155,11 +155,34 @@ completed ZIP separately when publishing it for archive recovery.
 ## Shared Updater Client
 
 **About → Check now** uses the installed updater in Launcher's scope. For
-missing-helper downloads, set both `LAUNCHER_UPDATER_SETUP_URL` to the published
-signed Setup executable and `LAUNCHER_UPDATER_SIGNER_SHA256` to the SHA-256 of
-its DER-encoded signing certificate in the calling CMake build. The package
-driver carries those values into its isolated build. Update the fingerprint
-when the publisher changes signing certificates.
+missing-helper downloads, set `LAUNCHER_UPDATER_BOOTSTRAP_MANIFEST_URL` to
+`https://updates.dlugosz.enterprises/downloads/shared-updater/bootstrap.json` and
+`LAUNCHER_UPDATER_BOOTSTRAP_SIGNING_CERTIFICATE` with the project's public RSA
+certificate in DER format. The package driver forwards both values.
+
+The project certificate can be self-signed with a long validity period.
+Launcher embeds the public DER certificate as the named
+`UPDATER_BOOTSTRAP_PROJECT_CERTIFICATE` resource. The bootstrap script reads
+that resource from the Launcher executable and verifies signatures using
+its public key directly. Keep the private key in the release operator's
+signing environment, with a protected backup.
+
+Run [`sign-updater-bootstrap.ps1`](../tools/sign-updater-bootstrap.ps1) using
+the final Authenticode-signed Shared Updater Setup and its versioned HTTPS URL.
+Pass the project certificate's thumbprint in `-ProjectSignerThumbprint` and
+the local manifest destination in `-Output`. The Production bootstrap selects
+the latest Release Setup, or the latest approved Public Beta before the first
+Release. Publish the exact Setup at its versioned URL on Production first,
+verify the public download against the signed manifest, then atomically replace
+`bootstrap.json` on Production. The manifest contains
+the exact Setup size and SHA-256, the current Authenticode signer fingerprint,
+and an expiry date. The tool defaults to 365 days. Refresh the manifest
+before it expires, and sign a new one whenever Setup or its signer changes.
+Keep the versioned Setup downloads used by older Launcher builds available.
+
+Builds can still use a fixed Setup URL and signer fingerprint through
+`LAUNCHER_UPDATER_SETUP_URL` and `LAUNCHER_UPDATER_SIGNER_SHA256`. A configured
+manifest takes precedence.
 
 To include archive recovery, set `LAUNCHER_ARCHIVE_SIGNING_CERTIFICATE` to the
 DER public certificate used to verify Launcher ZIP signatures. The package
@@ -182,10 +205,17 @@ Shared Updater downloads page. Portable Launcher opens the Launcher downloads
 page defined in `src/updater_integration.cpp`. Review both destinations when
 preparing an independent distribution.
 
-Installed Launcher starts a background check about one second after startup
-and normally invokes the updater every 23½ hours while it stays open. The
-updater decides whether a network check is due. If the request fails, Launcher
-uses a one-hour retry or the longer delay requested by the server.
+Installed Launcher looks for the updater about one second after startup and
+normally invokes it every 23½ hours while it stays open. If the Client is
+missing and automatic checks are enabled, Launcher offers setup once per
+Windows user and install scope. Accepting the embedded bootstrap starts the
+first check as soon as Setup succeeds. Builds without an embedded bootstrap
+offer the download page and look for the installed Client every five minutes
+after opening it. **About → Check now** remains available after dismissal.
+
+The updater decides whether a scheduled network check is due. If the request
+fails, Launcher uses a one-hour retry or the longer delay requested by the
+server.
 
 ## Candidate iteration
 

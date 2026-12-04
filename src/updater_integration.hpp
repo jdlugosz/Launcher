@@ -40,6 +40,7 @@ private:
     ULONGLONG observed_retry_ = 0;
     ULONGLONG retry_deadline_ = 0;
     bool retry_initialized_ = false;
+    bool awaiting_updater_install_ = false;
 };
 
 } // namespace launcher

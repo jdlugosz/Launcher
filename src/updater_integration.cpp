@@ -13,6 +13,7 @@ import jmd.updater;
 #endif
 
 #include "updater_integration.hpp"
+#include "updater_settings.hpp"
 #include "launcher/file_lookup.hpp"
 #include "launcher/launch.hpp"
 #include "launcher_resource.h"
@@ -35,7 +36,9 @@ namespace launcher {
 namespace {
 namespace fs = std::filesystem;
 
-constexpr wchar_t launcher_update_state[] = L"Software\\Długosz\\Updater\\launcher";
+using updater_settings::launcher_update_state;
+using updater_settings::registry_string;
+
 constexpr wchar_t automatic_check_day[] = L"LastSuccessfulAutomaticCheckDay";
 constexpr wchar_t automatic_retry_after[] = L"AutomaticRetryAfterUtc";
 constexpr wchar_t updater_key[] = L"Software\\Długosz\\Updater\\Client";
@@ -43,6 +46,7 @@ constexpr wchar_t launcher_portable_page[] = L"https://updates.dlugosz.enterpris
 constexpr wchar_t updater_information_page[] = LAUNCHER_UPDATER_INFO_URL;
 constexpr UINT milliseconds_per_hour = 60 * 60 * 1000;
 constexpr UINT normal_check_delay = 23 * milliseconds_per_hour + milliseconds_per_hour / 2;
+constexpr UINT setup_check_delay = 5 * 60 * 1000;
 constexpr ULONGLONG ticks_per_millisecond = 10'000;
 constexpr ULONGLONG ticks_per_hour = milliseconds_per_hour * ticks_per_millisecond;
 constexpr ULONGLONG ticks_per_day = 24 * ticks_per_hour;
@@ -50,24 +54,6 @@ constexpr ULONGLONG normal_check_ticks = normal_check_delay * ticks_per_millisec
 constexpr ULONGLONG review_retry_ticks = 5 * ticks_per_hour / 60;
 
 using Handle = std::unique_ptr<void, decltype(&CloseHandle)>;
-
-std::wstring registry_string(HKEY root, const wchar_t* key, const wchar_t* name) {
-    constexpr DWORD flags = RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY;
-    DWORD bytes = 0;
-    if (RegGetValueW(root, key, name, flags, nullptr, nullptr, &bytes) != ERROR_SUCCESS ||
-            bytes < sizeof(wchar_t) || bytes > 65536 || bytes % sizeof(wchar_t) != 0) {
-        return {};
-    }
-    std::wstring value(bytes / sizeof(wchar_t), L'\0');
-    if (RegGetValueW(root, key, name, flags, nullptr, value.data(), &bytes) != ERROR_SUCCESS ||
-            bytes < sizeof(wchar_t) || bytes % sizeof(wchar_t) != 0) {
-        return {};
-    }
-    value.resize(bytes / sizeof(wchar_t));
-    if (value.back() != L'\0') { return {}; }
-    value.pop_back();
-    return value.find(L'\0') == value.npos ? value : std::wstring{};
-}
 
 constexpr bool version_at_least(std::wstring_view version, const std::array<unsigned int, 4>& minimum) noexcept {
     std::array<unsigned int, 4> parts{};
@@ -120,21 +106,6 @@ bool open_page(HWND owner, const wchar_t* url) {
     return launch_prepared_action(action, reinterpret_cast<std::uintptr_t>(owner)).success;
 }
 
-#if defined(LAUNCHER_USE_JMD_MODULES) && !defined(__INTELLISENSE__)
-constexpr jmd::UpdaterProduct updater_product{
-    .install_directory = L"Launcher",
-    .suite = L"Launcher",
-    .display_name = L"Launcher",
-    .portable_page = launcher_portable_page,
-    .information_page = updater_information_page,
-    .open_page = open_page,
-    .bootstrap_resource = LAUNCHER_UPDATER_BOOTSTRAP_ENABLED ? IDR_UPDATER_BOOTSTRAP : 0,
-};
-#else
-constexpr wchar_t bootstrap_name[] = L"UpdaterBootstrap.ps1";
-constexpr wchar_t bootstrap_anchor_property[] = L"Dlugosz.Launcher.UpdaterBootstrapAnchor";
-constexpr DWORD bootstrap_cancelled = 3;
-
 struct InstallScope {
     fs::path programs;
     HKEY registry;
@@ -145,34 +116,6 @@ struct RegisteredUpdater {
     fs::path executable;
     bool supports_update_check_options = false;
 };
-
-struct BootstrapRequest {
-    InstallScope scope;
-    HWND owner = nullptr;
-
-    HWND anchor() const noexcept {
-        return owner && GetPropW(owner, bootstrap_anchor_property) == this ? owner : nullptr;
-    }
-
-    ~BootstrapRequest() {
-        if (const auto window = anchor()) { RemovePropW(window, bootstrap_anchor_property); }
-    }
-};
-
-struct StagedBootstrap {
-    fs::path directory;
-    fs::path script;
-    fs::path installer;
-
-    ~StagedBootstrap() {
-        if (directory.empty()) { return; }
-        DeleteFileW(script.c_str());
-        DeleteFileW(installer.c_str());
-        RemoveDirectoryW(directory.c_str());
-    }
-};
-
-std::atomic_flag bootstrap_pending;
 
 fs::path known_folder(REFKNOWNFOLDERID id) {
     PWSTR text = nullptr;
@@ -186,31 +129,14 @@ bool equal_ordinal(std::wstring_view left, std::wstring_view right) noexcept {
         right.data(), static_cast<int>(right.size()), TRUE) == CSTR_EQUAL;
 }
 
-std::wstring_view environment_name(std::wstring_view entry) noexcept {
-    // Drive-current-directory entries have names such as =C:.
-    return entry.substr(0, entry.find(L'=', 1));
-}
-
-bool same_directory(const fs::path& left, const fs::path& right) {
-    if (equal_ordinal(left.native(), right.native())) { return true; }
-    if (GetDriveTypeW(left.root_path().c_str()) == DRIVE_REMOTE || GetDriveTypeW(right.root_path().c_str()) == DRIVE_REMOTE) {
-        return false;
+InstallScope installed_scope(InstallationScope scope) {
+    if (scope == InstallationScope::all_users) {
+        auto programs = known_folder(FOLDERID_ProgramFiles);
+        if (!programs.empty()) { return {std::move(programs), HKEY_LOCAL_MACHINE, L"machine"}; }
     }
-    std::error_code error;
-    return fs::equivalent(left, right, error) && !error;
-}
-
-InstallScope installed_scope(const fs::path& launcher_directory) {
-    const auto machine = known_folder(FOLDERID_ProgramFiles);
-    if (!machine.empty() && same_directory(launcher_directory, machine / L"Długosz" / L"Launcher")) {
-        return {machine, HKEY_LOCAL_MACHINE, L"machine"};
-    }
-    const auto user = known_folder(FOLDERID_LocalAppData);
-    if (!user.empty()) {
-        const auto programs = user / L"Programs";
-        if (same_directory(launcher_directory, programs / L"Długosz" / L"Launcher")) {
-            return {programs, HKEY_CURRENT_USER, L"user"};
-        }
+    if (scope == InstallationScope::current_user) {
+        const auto local = known_folder(FOLDERID_LocalAppData);
+        if (!local.empty()) { return {local / L"Programs", HKEY_CURRENT_USER, L"user"}; }
     }
     return {};
 }
@@ -242,6 +168,54 @@ bool elevated_or_unknown() noexcept {
     TOKEN_ELEVATION elevation{};
     DWORD bytes = 0;
     return !GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation), &bytes) || elevation.TokenIsElevated != 0;
+}
+
+#if defined(LAUNCHER_USE_JMD_MODULES) && !defined(__INTELLISENSE__)
+constexpr jmd::UpdaterProduct updater_product{
+    .install_directory = L"Launcher",
+    .suite = L"Launcher",
+    .display_name = L"Launcher",
+    .portable_page = launcher_portable_page,
+    .information_page = updater_information_page,
+    .open_page = open_page,
+};
+#endif
+
+constexpr wchar_t bootstrap_name[] = L"UpdaterBootstrap.ps1";
+constexpr wchar_t bootstrap_anchor_property[] = L"Dlugosz.Launcher.UpdaterBootstrapAnchor";
+constexpr DWORD bootstrap_cancelled = 3;
+
+struct BootstrapRequest {
+    InstallScope scope;
+    HWND owner = nullptr;
+
+    HWND anchor() const noexcept {
+        return owner && GetPropW(owner, bootstrap_anchor_property) == this ? owner : nullptr;
+    }
+
+    ~BootstrapRequest() {
+        if (const auto window = anchor()) { RemovePropW(window, bootstrap_anchor_property); }
+    }
+};
+
+struct StagedBootstrap {
+    fs::path directory;
+    fs::path script;
+    fs::path installer;
+
+    ~StagedBootstrap() {
+        if (directory.empty()) { return; }
+        DeleteFileW(script.c_str());
+        DeleteFileW(installer.c_str());
+        RemoveDirectoryW(directory.c_str());
+    }
+};
+
+std::atomic_flag bootstrap_pending;
+
+std::wstring_view environment_name(std::wstring_view entry) noexcept {
+    // Drive-current-directory entries have names such as =C:.
+    return entry.substr(0, entry.find(L'=', 1));
 }
 
 DWORD about_process_id(HWND owner) noexcept {
@@ -322,16 +296,17 @@ std::wstring bootstrap_environment(const fs::path& script, const fs::path& modul
     return block;
 }
 
-Handle start_bootstrap(const fs::path& script) {
+Handle start_bootstrap(const fs::path& script, const InstallScope& scope) {
     wchar_t system[32768];
     const UINT length = GetSystemDirectoryW(system, static_cast<UINT>(std::size(system)));
     if (length == 0 || length >= std::size(system)) { return Handle(nullptr, CloseHandle); }
     const auto inbox = fs::path(system) / L"WindowsPowerShell" / L"v1.0";
     auto environment = bootstrap_environment(script, inbox / L"Modules");
     if (environment.empty()) { return Handle(nullptr, CloseHandle); }
-    constexpr std::wstring_view arguments = L"-NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned "
-        L"-Command \"$ErrorActionPreference = 'Stop'; try { & $env:LAUNCHER_UPDATER_SCRIPT; "
-        L"exit $LASTEXITCODE } catch [System.Management.Automation.PSSecurityException] { exit 12 } catch { exit 1 }\"";
+    std::wstring arguments = L"-NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned "
+        L"-Command \"$ErrorActionPreference = 'Stop'; try { & $env:LAUNCHER_UPDATER_SCRIPT -InstallScope ";
+    arguments += scope.registry == HKEY_LOCAL_MACHINE ? L"PerMachine" : L"PerUser";
+    arguments += L"; exit $LASTEXITCODE } catch [System.Management.Automation.PSSecurityException] { exit 12 } catch { exit 1 }\"";
     return start_process(inbox / L"powershell.exe", arguments, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, environment.data());
 }
 
@@ -340,7 +315,8 @@ void CALLBACK finish_bootstrap(PTP_CALLBACK_INSTANCE, void* context) noexcept {
     const std::unique_ptr<BootstrapRequest> request(static_cast<BootstrapRequest*>(context));
     try {
         StagedBootstrap staged;
-        const auto process = stage_bootstrap(staged) ? start_bootstrap(staged.script) : Handle(nullptr, CloseHandle);
+        const auto process = stage_bootstrap(staged) ? start_bootstrap(staged.script, request->scope)
+                                                     : Handle(nullptr, CloseHandle);
         DWORD status = 1;
         if (process && WaitForSingleObject(process.get(), INFINITE) == WAIT_OBJECT_0 && GetExitCodeProcess(process.get(), &status)) {
             if (status == bootstrap_cancelled ||
@@ -355,7 +331,52 @@ void CALLBACK finish_bootstrap(PTP_CALLBACK_INSTANCE, void* context) noexcept {
         MessageBoxW(nullptr, L"Windows could not complete the updater setup request.", L"Launcher", MB_OK | MB_ICONINFORMATION);
     }
 }
-#endif
+
+bool offer_bootstrap_setup(HWND owner, InstallScope scope) {
+    if (bootstrap_pending.test_and_set()) { return true; }
+    const auto prompt = scope.registry == HKEY_LOCAL_MACHINE
+        ? L"Download Shared Updater Client and open its setup program? Use \"All users\" in Setup."
+        : L"Download Shared Updater Client and open its setup program? Use \"Just me\" in Setup.";
+    if (MessageBoxW(owner, prompt, L"Launcher",
+            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) {
+        bootstrap_pending.clear();
+        return true;
+    }
+    try {
+        auto request = std::unique_ptr<BootstrapRequest>(new BootstrapRequest{std::move(scope)});
+        if (about_process_id(owner) && SetPropW(owner, bootstrap_anchor_property, request.get())) { request->owner = owner; }
+        auto* submitted = request.release();
+        if (TrySubmitThreadpoolCallback(finish_bootstrap, submitted, nullptr)) { return true; }
+        request.reset(submitted);
+    } catch (...) {
+        bootstrap_pending.clear();
+        throw;
+    }
+    bootstrap_pending.clear();
+    return open_page(owner, updater_information_page);
+}
+
+// Returns true when the user is completing setup from the download page.
+bool offer_automatic_bootstrap(HWND owner, const FileLookup& files) {
+    const auto scope = installed_scope(files.installation_scope());
+    if (!scope.registry || elevated_or_unknown() || !registered_updater(scope).executable.empty()) { return false; }
+    const bool machine_scope = scope.registry == HKEY_LOCAL_MACHINE;
+    if (!updater_settings::automatic_checks_enabled(HKEY_CURRENT_USER) ||
+            !updater_settings::claim_bootstrap_offer(HKEY_CURRENT_USER, machine_scope)) { return false; }
+
+    if (LAUNCHER_UPDATER_BOOTSTRAP_ENABLED) {
+        check_for_updates(owner, files);
+        return false;
+    }
+
+    const auto prompt = machine_scope
+        ? L"Launcher uses the Shared Updater Client to check for updates. Open its download page?\n\n"
+          L"Choose \"All users\" in Shared Updater Client Setup. Windows may ask you to approve the installation."
+        : L"Launcher uses the Shared Updater Client to check for updates. Open its download page?\n\n"
+          L"Choose \"Just me\" in Shared Updater Client Setup.";
+    return MessageBoxW(owner, prompt, L"Launcher", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES &&
+        open_page(owner, updater_information_page);
+}
 
 ULONGLONG current_filetime() noexcept {
     FILETIME now{};
@@ -493,15 +514,22 @@ void AutomaticUpdateSchedule::check(HWND window, UINT_PTR timer, UINT retry_chan
     if (files.portable()) { return; }
 #if defined(LAUNCHER_USE_JMD_MODULES) && !defined(__INTELLISENSE__)
     const auto updater = jmd::find_automatic_updater(files.executable(), updater_product.install_directory);
-    if (updater.executable.empty()) { return; }
     const auto machine_scope = updater.machine_scope;
 #else
-    const auto scope = installed_scope(files.executable().parent_path());
+    const auto scope = installed_scope(files.installation_scope());
     if (scope.programs.empty() || elevated_or_unknown()) { return; }
     const auto updater = registered_updater(scope);
-    if (updater.executable.empty() || !updater.supports_update_check_options) { return; }
+    if (!updater.executable.empty() && !updater.supports_update_check_options) { return; }
     const auto machine_scope = scope.registry == HKEY_LOCAL_MACHINE;
 #endif
+    if (updater.executable.empty()) {
+        if (awaiting_updater_install_ || offer_automatic_bootstrap(window, files)) {
+            awaiting_updater_install_ = true;
+            SetTimer(window, timer, setup_check_delay, nullptr);
+        }
+        return;
+    }
+    awaiting_updater_install_ = false;
 
     if (supports_review_commands(machine_scope)) {
         review_reminder_value_ = machine_scope ? L"ReviewReminder.AllUsers" : L"ReviewReminder.JustMe";
@@ -553,12 +581,17 @@ void AutomaticUpdateSchedule::stop() noexcept {
 }
 
 bool check_for_updates(HWND owner, const FileLookup& files) noexcept try {
+    if (LAUNCHER_UPDATER_BOOTSTRAP_ENABLED && !files.portable()) {
+        auto scope = installed_scope(files.installation_scope());
+        if (scope.registry && !elevated_or_unknown() && registered_updater(scope).executable.empty()) {
+            return offer_bootstrap_setup(owner, std::move(scope));
+        }
+    }
 #if defined(LAUNCHER_USE_JMD_MODULES) && !defined(__INTELLISENSE__)
     return jmd::check_for_updates(updater_product, files.executable(), files.portable(), owner);
 #else
     if (files.portable()) { return open_page(owner, launcher_portable_page); }
-    const auto directory = files.executable().parent_path();
-    auto scope = installed_scope(directory);
+    auto scope = installed_scope(files.installation_scope());
     if (scope.programs.empty()) { return open_page(owner, launcher_portable_page); }
 
     const bool elevated = elevated_or_unknown();
@@ -568,26 +601,6 @@ bool check_for_updates(HWND owner, const FileLookup& files) noexcept try {
         return start_updater(updater, scope, true, owner) || open_page(owner, updater_information_page);
     }
 
-    if (elevated || !LAUNCHER_UPDATER_BOOTSTRAP_ENABLED) { return open_page(owner, updater_information_page); }
-    if (bootstrap_pending.test_and_set()) { return true; }
-    const auto prompt = scope.registry == HKEY_LOCAL_MACHINE
-        ? L"Download the Shared Updater Client and open its setup program? Choose All users in Setup."
-        : L"Download the Shared Updater Client and open its setup program? Choose Just me in Setup.";
-    if (MessageBoxW(owner, prompt, L"Launcher",
-            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) {
-        bootstrap_pending.clear();
-        return true;
-    }
-    try {
-        auto* request = new BootstrapRequest{std::move(scope)};
-        if (about_process_id(owner) && SetPropW(owner, bootstrap_anchor_property, request)) { request->owner = owner; }
-        if (TrySubmitThreadpoolCallback(finish_bootstrap, request, nullptr)) { return true; }
-        delete request;
-    } catch (...) {
-        bootstrap_pending.clear();
-        throw;
-    }
-    bootstrap_pending.clear();
     return open_page(owner, updater_information_page);
 #endif
 } catch (...) {
@@ -600,7 +613,7 @@ HANDLE start_review_status_query(const FileLookup& files) noexcept try {
     const auto updater = jmd::find_automatic_updater(files.executable(), updater_product.install_directory);
     const auto machine_scope = updater.machine_scope;
 #else
-    const auto scope = installed_scope(files.executable().parent_path());
+    const auto scope = installed_scope(files.installation_scope());
     if (scope.programs.empty() || elevated_or_unknown()) { return nullptr; }
     const auto updater = registered_updater(scope);
     const auto machine_scope = scope.registry == HKEY_LOCAL_MACHINE;

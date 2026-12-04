@@ -8510,6 +8510,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         log.configure(files.configuration.logging, config.parent_path(), lookup);
         log_configured = true;
         if (restart.parent == 0) { log.resume(); }
+        else { log.prepare(); }
         for (const auto& source : files.color_sources) { log.write("Color definitions: ", source, "."); }
         for (const auto& source : files.icon_sources) { log.write("Icon file: ", source, "."); }
         for (const auto& warning : files.icon_warnings) { log.write("Icon unavailable; generic fallback: ", warning); }

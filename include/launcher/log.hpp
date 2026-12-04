@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -24,6 +25,8 @@ public:
     void configure(const LoggingOptions& options, const std::filesystem::path& config_directory, const FileLookup& files = FileLookup({}, {}));
     std::filesystem::path filesystem_error_path() const;
     const FileLookup& files() const { return files_; }
+    // Choose the destination before the window captures its journal path.
+    void prepare() noexcept;
     void resume() noexcept;
 
     // Views need only survive this call; deferred records own their text.
@@ -36,11 +39,16 @@ public:
     void result(std::string_view operation, std::int32_t value) noexcept;
 
 private:
+    struct CloseHandle final {
+        void operator()(void* handle) const noexcept;
+    };
+
     void write_parts(std::span<const std::string_view> parts) noexcept;
     void write_record(std::string_view record) noexcept;
 
     FileLookup files_{{}, {}};
     std::filesystem::path path_;
+    std::unique_ptr<void, CloseHandle> writer_;
     bool deferred_ = true;
     std::vector<std::string> pending_;
 };

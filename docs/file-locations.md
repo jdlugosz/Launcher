@@ -176,12 +176,17 @@ One file-access context does not give every operation the same search behavior:
 | Bundled starter and temporary save files | The identified source and owned staging destination; publication must preserve an existing user file when creation races. |
 | Program metadata, discovered installations, shortcuts and Shell objects | The exact object being inspected or activated; never an alternative copy found in configuration directories. |
 
+When another Launcher instance already writes to the selected activity log,
+the next instance takes the first available numbered name in the same folder,
+such as `launcher-2.log`. Its filesystem-error journal uses the same number.
+
 Launcher rotates its activity log and filesystem-error journal at a nominal
 256 KiB. The newest backup has a `.1` suffix. Additional segments have a
 `.1.<timestamp>` suffix and are retained for at least 48 hours from their last
 write. The log writer checks for expired segments when it prepares a log or
 rotates it. A busy log can accumulate several recent segments. The sibling
-`.lock` file coordinates writers.
+`.lock` file coordinates writes. The activity log's `.writer.lock` file
+reserves its name for the lifetime of the instance.
 
 Setup seeds `%LOCALAPPDATA%\Długosz\Launcher\Demos\demo_many_colors.toml`
 from the bundled example before launch, preserving any existing working copy and

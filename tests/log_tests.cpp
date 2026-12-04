@@ -27,6 +27,7 @@ import std;
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -419,27 +420,61 @@ TEST_CASE("An unusable log destination never turns diagnostics into an exception
     CHECK(read_file(blocker) == "keep this file");
 }
 
-TEST_CASE("Separate log writers append intact records to one file", "[log]") {
+TEST_CASE("Concurrent Launcher log writers claim separate numbered files", "[log]") {
     LogFixture fixture;
     const auto path = fixture.path("shared.log");
     launcher::Log first(path);
     launcher::Log second(path);
-    first.resume();
-    second.resume();
     std::jthread first_writer([&] {
+        first.resume();
         for (int index = 0; index < 64; ++index) { first.write("first-", std::to_string(index)); }
     });
     std::jthread second_writer([&] {
+        second.resume();
         for (int index = 0; index < 64; ++index) { second.write("second-", std::to_string(index)); }
     });
     first_writer.join();
     second_writer.join();
     const auto bodies = record_bodies(read_file(path));
-    REQUIRE(bodies.size() == 128);
-    for (int index = 0; index < 64; ++index) {
-        CHECK(std::ranges::count(bodies, "first-" + std::to_string(index)) == 1);
-        CHECK(std::ranges::count(bodies, "second-" + std::to_string(index)) == 1);
+    const auto other = record_bodies(read_file(fixture.path("shared-2.log")));
+    REQUIRE(bodies.size() == 64);
+    REQUIRE(other.size() == 64);
+    const bool first_owns_base = bodies.front() == "first-0";
+    const auto& first_bodies = first_owns_base ? bodies : other;
+    const auto& second_bodies = first_owns_base ? other : bodies;
+    for (std::size_t index = 0; index < 64; ++index) {
+        CHECK(first_bodies[index] == "first-" + std::to_string(index));
+        CHECK(second_bodies[index] == "second-" + std::to_string(index));
     }
+    CHECK(first.filesystem_error_path() == fixture.path(first_owns_base ? "shared.filesystem-errors.log" : "shared-2.filesystem-errors.log"));
+    CHECK(second.filesystem_error_path() == fixture.path(first_owns_base ? "shared-2.filesystem-errors.log" : "shared.filesystem-errors.log"));
+}
+
+TEST_CASE("Log skips a file held by another writer and reuses the base name after release", "[log]") {
+    LogFixture fixture;
+    const auto path = fixture.path("held.log");
+    const auto handle = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
+        nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    REQUIRE(handle != INVALID_HANDLE_VALUE);
+    {
+        const std::unique_ptr<void, decltype(&CloseHandle)> writer(handle, CloseHandle);
+        launcher::Log second(path);
+        second.write("first available number");
+        second.prepare();
+        CHECK(second.filesystem_error_path() == fixture.path("held-2.filesystem-errors.log"));
+        CHECK_FALSE(fs::exists(fixture.path("held-2.log")));
+        second.resume();
+        launcher::Log third(path);
+        third.write("next available number");
+        third.resume();
+        CHECK(third.filesystem_error_path() == fixture.path("held-3.filesystem-errors.log"));
+    }
+    launcher::Log next(path);
+    next.resume();
+    next.write("base number available again");
+    CHECK(record_bodies(read_file(path)) == std::vector<std::string>{"base number available again"});
+    CHECK(record_bodies(read_file(fixture.path("held-2.log"))) == std::vector<std::string>{"first available number"});
+    CHECK(record_bodies(read_file(fixture.path("held-3.log"))) == std::vector<std::string>{"next available number"});
 }
 
 TEST_CASE("Log destinations stay exact when other search roots contain the same filename", "[log]") {

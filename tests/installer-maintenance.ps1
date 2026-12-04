@@ -36,6 +36,8 @@ $retained = Join-Path $install 'Launcher-R1.1.0.8.exe'
 [IO.File]::Copy($sourceExe, $retained)
 $extractor = Join-Path $install 'LauncherSvgExtractor.exe'
 [IO.File]::Copy((Join-Path $SourceDirectory 'LauncherSvgExtractor.exe'), $extractor)
+$browser = Join-Path $install 'LauncherIconBrowser.exe'
+[IO.File]::Copy((Join-Path $SourceDirectory 'LauncherIconBrowser.exe'), $browser)
 Text (Join-Path $install 'docs\SvgExtractor.md') 'owned SVG Extractor guide'
 Text (Join-Path $install 'docs\advanced-icon-catalog.md') 'owned scanner guide'
 $htmlGuides = @('docs\Launcher.html', 'docs\LauncherDrop.html', 'docs\Installer.html', 'docs\SvgExtractor.html',
@@ -63,6 +65,7 @@ Text $otherInstall 'another install untouched'
 $listed = @(Get-LauncherRetainedExecutables $install)
 Check ($listed.Count -eq 2) 'List included a foreign executable or omitted owned Launcher.'
 Check ($listed.Name -notcontains 'LauncherSvgExtractor.exe') 'The SVG Extractor appeared in the main-version rollback list.'
+Check ($listed.Name -notcontains 'LauncherIconBrowser.exe') 'Icon Browser appeared in the main-version rollback list.'
 Fails { Set-LauncherRollbackVersion $install 'LauncherSvgExtractor.exe' -ProcessReader { @() } } 'Rollback accepted the companion as a main Launcher version.'
 Check (@(Get-LauncherSupersededExecutables -Directory $install -IncomingVersion '9.0' | Where-Object Path -EQ $extractor).Count -eq 0) 'Main-version cleanup claimed the SVG Extractor.'
 Fails { Assert-LauncherMaintenanceStopped $install -ProcessReader { [pscustomobject]@{ ExecutablePath = $extractor } } } 'Maintenance ignored a running SVG Extractor.'
@@ -94,6 +97,7 @@ Check ((Hash $copyFallback) -eq $retainedHash) 'Explicit copy fallback differs f
 $manifest = [pscustomobject]@{ SchemaVersion = 1; Files = @(
     [pscustomobject]@{ RelativePath = 'Launcher.exe'; Sha256 = Hash $active },
     [pscustomobject]@{ RelativePath = 'LauncherSvgExtractor.exe'; Sha256 = Hash $extractor },
+    [pscustomobject]@{ RelativePath = 'LauncherIconBrowser.exe'; Sha256 = Hash $browser },
     [pscustomobject]@{ RelativePath = 'docs\SvgExtractor.md'; Sha256 = Hash (Join-Path $install 'docs\SvgExtractor.md') },
     [pscustomobject]@{ RelativePath = 'docs\advanced-icon-catalog.md'; Sha256 = Hash (Join-Path $install 'docs\advanced-icon-catalog.md') },
     [pscustomobject]@{ RelativePath = 'LICENSE.txt'; Sha256 = Hash (Join-Path $install 'LICENSE.txt') },
@@ -109,6 +113,7 @@ $editedGuide = 'docs\Launcher.html'
 $editedGuideHash = Hash (Join-Path $install $editedGuide)
 $plan = @(Get-LauncherUninstallFiles $install)
 Check ($plan.Path -contains $extractor) 'Uninstall omitted an independently verified companion refreshed after the last package receipt.'
+Check ($plan.Path -contains $browser) 'Uninstall omitted the bundled Icon Browser.'
 Check ($plan.Path -notcontains (Join-Path $install 'examples\colors-light.toml')) 'Uninstall plan includes edited palette.'
 Check ($plan.Path -notcontains (Join-Path $install 'Launcher-R3.0.exe')) 'Uninstall trusts a foreign EXE solely because of its manifest hash.'
 Check ($plan.Path -notcontains (Join-Path $install 'Launcher.toml')) 'Uninstall plan contains a personal configuration.'
@@ -123,7 +128,7 @@ Check (Test-Path -LiteralPath $active) 'Uninstall partially removed files before
 $null = Remove-LauncherInstallationFiles $install -ProcessReader { @() }
 Check (!(Test-Path -LiteralPath $active)) 'Uninstall kept a verified owned active executable.'
 Check (!(Test-Path -LiteralPath $retained)) 'Uninstall kept a verified owned retained executable.'
-foreach ($name in @('LauncherSvgExtractor.exe', 'docs\SvgExtractor.md', 'docs\advanced-icon-catalog.md')) {
+foreach ($name in @('LauncherSvgExtractor.exe', 'LauncherIconBrowser.exe', 'docs\SvgExtractor.md', 'docs\advanced-icon-catalog.md')) {
     Check (!(Test-Path -LiteralPath (Join-Path $install $name))) "Uninstall kept the owned companion file: $name"
 }
 foreach ($name in @($htmlGuides | Where-Object { $_ -ne $editedGuide })) {

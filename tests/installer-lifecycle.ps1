@@ -255,6 +255,10 @@ try {
     $unrelatedExtractor = Process-Record 108 (Add-App $machine 'LauncherSvgExtractor') 'LauncherSvgExtractor'
     $discovery.Processes = @($unrelatedExtractor)
     Check (@(Get-LauncherInstallationTargets $discovery $source $user $userSid $session).Count -eq 0) 'An SVG Extractor in an unrelated installation blocked the selected destination.'
+    $browser = Process-Record 109 (Add-App $user 'LauncherIconBrowser') 'LauncherIconBrowser'
+    $discovery.Processes = @($targetProcess, $browser)
+    Reject { Stop-LauncherInstallationProcesses -Discovery $discovery @stopOptions } 'Close Launcher Icon Browser'
+    Check ($script:closed.Count -eq 0) 'A running Icon Browser must block before any application closes.'
     $discovery.Processes = @($targetProcess)
     $script:timeoutId = 102
     Reject { Stop-LauncherInstallationProcesses -Discovery $discovery @stopOptions } 'graceful-close timeout'

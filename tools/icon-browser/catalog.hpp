@@ -51,6 +51,7 @@ public:
     [[nodiscard]] IconInspection inspect(const IconRecord& icon) const;
     [[nodiscard]] std::wstring assignment(const IconRecord& icon) const;
     [[nodiscard]] Microsoft::WRL::ComPtr<IWICBitmapSource> render(const IconRecord& icon, unsigned pixels);
+    void clear_image_cache();
 
 private:
     struct State;

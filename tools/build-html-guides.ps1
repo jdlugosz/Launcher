@@ -35,7 +35,7 @@ $bundled.Add('LICENSE.txt', '../LICENSE.txt')
 $bundled.Add('THIRD-PARTY-NOTICES.txt', '../THIRD-PARTY-NOTICES.txt')
 $documents = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
 $headingsPattern = '(?s)<h(?<level>[1-6])\b[^>]*\bid="(?<id>[^"]+)"[^>]*>(?<text>.*?)</h\k<level>>'
-$toolIconPattern = '<img src="(?<path>tools/drop-target/drop-icon\.svg|tools/advanced-icon-catalog/svg-extractor-icon\.svg)" alt="" width="52" height="52" />'
+$toolIconPattern = '<img src="(?<path>tools/drop-target/drop-icon\.svg|tools/icon-browser/icon-browser\.svg|tools/advanced-icon-catalog/svg-extractor-icon\.svg)" alt="" width="52" height="52" />'
 function Encode([string]$Value) { [Net.WebUtility]::HtmlEncode($Value) }
 
 # Render everything before publishing any file. The source remains Markdown;

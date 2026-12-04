@@ -349,4 +349,9 @@ ComPtr<IWICBitmapSource> Catalog::render(const IconRecord& icon, unsigned pixels
     return image;
 }
 
+void Catalog::clear_image_cache()
+{
+    state_->images.clear();
+}
+
 } // namespace launcher::browser

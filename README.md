@@ -21,8 +21,9 @@ and extract the entire ZIP.
 
 To check for updates from Launcher, choose **About… → Check now**.
 
-The download includes Launcher Drop and Launcher SVG Extractor. The starter
-configuration opens the offline documentation from its **Launcher guide** icon.
+The download includes Launcher Drop, Launcher Icon Browser, and Launcher SVG
+Extractor. The starter configuration opens the offline documentation from its
+**Launcher guide** icon.
 
 ## Use the dock
 
@@ -63,6 +64,9 @@ items = [
 
 <img src="tools/drop-target/drop-icon.svg" alt="" width="52" height="52" /> **[Launcher Drop](tools/drop-target/README.md)**<br />
 Collect filenames and build item entries.
+
+<img src="tools/icon-browser/icon-browser.svg" alt="" width="52" height="52" /> **[Launcher Icon Browser](docs/launch-targets.md#launcher-icon-browser)**<br />
+Browse icon files and Windows resources, preview icons at different sizes, and copy Launcher TOML snippets.
 
 <img src="tools/advanced-icon-catalog/svg-extractor-icon.svg" alt="" width="52" height="52" /> **[Launcher SVG Extractor](docs/svg-extractor.md)**<br />
 Find SVG artwork for icons.

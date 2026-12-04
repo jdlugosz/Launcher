@@ -118,7 +118,7 @@ function Get-LauncherExecutableIdentity {
         $identity.Version = Get-LauncherVersionLabel $metadata
         $identity.InternalName = [string](Get-LauncherDiscoveryProperty $metadata 'InternalName')
         $identity.OriginalFilename = [string](Get-LauncherDiscoveryProperty $metadata 'OriginalFilename')
-        foreach ($component in @('Launcher', 'LauncherDrop', 'LauncherSvgExtractor')) {
+        foreach ($component in @('Launcher', 'LauncherDrop', 'LauncherSvgExtractor', 'LauncherIconBrowser')) {
             $internalNames = if ($component -eq 'LauncherSvgExtractor') { @($component, ($component + '.exe')) } else { @($component) }
             if ($identity.InternalName -cin $internalNames -and
                 $identity.OriginalFilename -ceq ($component + '.exe')) {
@@ -129,8 +129,7 @@ function Get-LauncherExecutableIdentity {
         $leaf = [IO.Path]::GetFileName($Path)
         $supportedName = ($identity.Component -eq 'Launcher' -and
             $leaf -imatch '^Launcher(?:-R\d+\.\d+(?:\.\d+){0,2})?\.exe$') -or
-            ($identity.Component -eq 'LauncherDrop' -and $leaf -ieq 'LauncherDrop.exe') -or
-            ($identity.Component -eq 'LauncherSvgExtractor' -and $leaf -ieq 'LauncherSvgExtractor.exe')
+            ($identity.Component -ne 'Launcher' -and $leaf -ieq ($identity.Component + '.exe'))
         $expectedProduct = if ($identity.Component -eq 'LauncherSvgExtractor') { $publisher + ' Launcher SVG Extractor' } else { $product }
         $special = (Get-LauncherDiscoveryProperty $metadata 'IsSpecialBuild') -or
             (Get-LauncherDiscoveryProperty $metadata 'IsPrivateBuild') -or
@@ -545,7 +544,7 @@ function Get-LauncherDiscoveryMarker {
     param($Identity, [string]$Path, [string]$SelectedDestination, [bool]$IsRunning,
         [bool]$IsInstallation = $false)
 
-    if ($Identity.State -eq 'Verified' -and $Identity.Component -in @('LauncherDrop', 'LauncherSvgExtractor')) {
+    if ($Identity.State -eq 'Verified' -and $Identity.Component -in @('LauncherDrop', 'LauncherSvgExtractor', 'LauncherIconBrowser')) {
         return [string][char]0x2013 + ' Ignored companion'
     }
     if (!$IsRunning -and $Identity.Component -eq 'Launcher' -and

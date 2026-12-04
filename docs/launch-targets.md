@@ -183,6 +183,17 @@ resource ID from 0 through 65535. Pick one selector. Launcher takes an exact
 size when available, otherwise the smallest larger size, or the largest smaller
 size when enlargement is needed. Higher color depth wins at equal sizes.
 
+### Launcher Icon Browser
+
+Open **Icon Browser: choose artwork** on the starter configuration's
+**Launcher** tab, or run `LauncherIconBrowser.exe` from the program folder.
+Choose a source or use **Open…** to browse a file. Select an icon to see its
+details and preview it at Launcher sizes.
+
+Use **Append icon line** to collect an icon's TOML and **Copy All** to copy
+the collected lines. Paste the `icon = …` line for each icon into its item's
+`{ target = … }` definition.
+
 ### Images and SVG
 
 Launcher reads image formats supported by Windows Imaging Component, including

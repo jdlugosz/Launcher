@@ -11,6 +11,7 @@ param(
     [Parameter(Mandatory)][ValidatePattern('\A\d+\.\d+\.\d+\.\d+\z')][string] $DropVersion,
     [Parameter(Mandatory)][ValidatePattern('\A\d+\.\d+\.\d+\.\d+\z')][string] $SetupVersion,
     [Parameter(Mandatory)][ValidatePattern('\A\d+\.\d+\.\d+\.\d+\z')][string] $ExtractorVersion,
+    [Parameter(Mandatory)][ValidatePattern('\A\d+\.\d+\.\d+\.\d+\z')][string] $IconBrowserVersion,
     [string] $SignedExecutableDirectory,
     [string] $PackingListSignerSha256,
     [switch] $ReleasePackage,
@@ -31,6 +32,7 @@ $executableVersions = [ordered]@{
     $mainName = $displayVersion
     'LauncherDrop.exe' = $DropVersion
     'LauncherSvgExtractor.exe' = $ExtractorVersion
+    'LauncherIconBrowser.exe' = $IconBrowserVersion
     'Launcher Setup.exe' = $SetupVersion
 }
 $build = [IO.Path]::GetFullPath($BuildDirectory).TrimEnd('\', '/')
@@ -124,7 +126,7 @@ function Assert-CleanPayload([string] $Directory) {
         }
     }
     if (Test-Path -LiteralPath (Join-Path $Directory 'Launcher.exe')) { throw 'The portable package must not contain a Launcher.exe alias.' }
-    $required = @($mainName, 'LauncherDrop.exe', 'LauncherSvgExtractor.exe', 'Launcher.default.toml', 'Launcher.installed.default.toml', 'README.txt', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt',
+    $required = @($mainName, 'LauncherDrop.exe', 'LauncherSvgExtractor.exe', 'LauncherIconBrowser.exe', 'Launcher.default.toml', 'Launcher.installed.default.toml', 'README.txt', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt',
         'Launcher Setup.exe', 'Install.cmd', 'Install.ps1', 'Discovery.ps1', 'Presentation.ps1', 'Deployment.ps1', 'Lifecycle.ps1', 'Processes.ps1', 'Worker.ps1', 'PortableProfile.ps1', 'WindowTextQuery.cs',
         'Maintenance.ps1', 'Uninstall.cmd', 'Registration.ps1',
         'docs\Launcher.md', 'docs\LauncherDrop.md', 'docs\Installer.md', 'docs\SvgExtractor.md', 'docs\advanced-icon-catalog.md',

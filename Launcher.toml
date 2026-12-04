@@ -63,6 +63,7 @@ color = "salmon"
 items = [
     { label = "Launcher Drop: gather filenames", target = '$EXE\LauncherDrop.exe' },
     { label = "SVG Extractor: find artwork", target = '$EXE\LauncherSvgExtractor.exe' },
+    { label = "Icon Browser: choose artwork", target = '$EXE\LauncherIconBrowser.exe' },
     { label = "Launcher guide\n✯ Start Here ✯", icon = { file = '$SELF', type = 'SVG', name = 'LAUNCHER_GUIDE' }, target = '$EXE\docs\Launcher.html' },
     { label = "Setup and maintenance guide", icon = { file = '$SELF', type = 'SVG', name = 'GUIDE_PAGE' }, target = '$EXE\docs\Installer.html' },
     { label = "Configuration folder", icon = { file = '$SELF', type = 'SVG', name = 'FOLDER_SETTINGS' }, target = "." },

@@ -57,7 +57,7 @@ function Exit-LauncherInstallationLock($Mutex) {
 
 function Test-LauncherManagedRelativePath([string]$Path) {
     if ($Path -match '\Aexamples\\Icons\\(?:desktop\.ini|folder\.ico|many-colors\.svg)\z') { return $true }
-    return $Path -match '\A(?:Launcher(?:-R\d+\.\d+(?:\.\d+){0,2})?\.exe|Launcher Setup\.exe|LauncherDrop\.exe|LauncherSvgExtractor\.exe|Launcher\.(?:installed\.)?default\.toml|LICENSE\.txt|THIRD-PARTY-NOTICES\.txt|README\.txt|Install\.(?:ps1|cmd)|Uninstall\.cmd|Maintenance\.ps1|Registration\.ps1|Discovery\.ps1|Deployment\.ps1|Processes\.ps1|Lifecycle\.ps1|Worker\.ps1|Presentation\.ps1|PortableProfile\.ps1|WindowTextQuery\.cs|ArchiveRecovery\.ps1|ArchiveRestoreJournal\.ps1|ArchiveSigner\.cer|docs\\(?:(?:Launcher|LauncherDrop|Installer|SvgExtractor|advanced-icon-catalog)\.(?:md|html)|(?:FileLocations|Configuration|LaunchTargets|Appearance)\.html)|examples\\(?:basic_colors|extra_colors|colors-light|colors-dark|demo_many_colors)\.toml|examples\\demo_many_colors\.cmd)\z'
+    return $Path -match '\A(?:Launcher(?:-R\d+\.\d+(?:\.\d+){0,2})?\.exe|Launcher Setup\.exe|LauncherDrop\.exe|LauncherSvgExtractor\.exe|LauncherIconBrowser\.exe|Launcher\.(?:installed\.)?default\.toml|LICENSE\.txt|THIRD-PARTY-NOTICES\.txt|README\.txt|Install\.(?:ps1|cmd)|Uninstall\.cmd|Maintenance\.ps1|Registration\.ps1|Discovery\.ps1|Deployment\.ps1|Processes\.ps1|Lifecycle\.ps1|Worker\.ps1|Presentation\.ps1|PortableProfile\.ps1|WindowTextQuery\.cs|ArchiveRecovery\.ps1|ArchiveRestoreJournal\.ps1|ArchiveSigner\.cer|docs\\(?:(?:Launcher|LauncherDrop|Installer|SvgExtractor|advanced-icon-catalog)\.(?:md|html)|(?:FileLocations|Configuration|LaunchTargets|Appearance)\.html)|examples\\(?:basic_colors|extra_colors|colors-light|colors-dark|demo_many_colors)\.toml|examples\\demo_many_colors\.cmd)\z'
 }
 
 function Test-LauncherArchiveRestoreEditableFile([string]$Path) {
@@ -130,7 +130,17 @@ function Get-LauncherPayload {
     $package = Assert-LauncherSetupDirectory $PackageDirectory
     if (!(Test-Path -LiteralPath $package -PathType Container)) { throw "Package directory is missing: $package" }
     $executable = Get-LauncherPackageExecutable -PackageDirectory $package
-    $required = @([IO.Path]::GetFileName($executable), 'LauncherDrop.exe', 'LauncherSvgExtractor.exe', 'Launcher.default.toml', 'Launcher.installed.default.toml', 'LICENSE.txt',
+    $mainName = [IO.Path]::GetFileName($executable)
+    $executables = [ordered]@{ $mainName = 'Launcher'; 'LauncherDrop.exe' = 'LauncherDrop'; 'LauncherSvgExtractor.exe' = 'LauncherSvgExtractor' }
+    # Archives made before Icon Browser was bundled remain restorable. A package
+    # that lists the browser in its packing list must supply the executable.
+    $packingList = Join-Path $package 'Launcher.payload.sha256'
+    if ((Get-LauncherSetupEntry (Join-Path $package 'LauncherIconBrowser.exe')) -or
+        ((Test-Path -LiteralPath $packingList -PathType Leaf) -and
+            (Select-String -LiteralPath $packingList -Pattern '^[a-fA-F0-9]{64} \*LauncherIconBrowser\.exe$' -Quiet))) {
+        $executables['LauncherIconBrowser.exe'] = 'LauncherIconBrowser'
+    }
+    $required = @($executables.Keys) + @('Launcher.default.toml', 'Launcher.installed.default.toml', 'LICENSE.txt',
         'THIRD-PARTY-NOTICES.txt', 'README.txt', 'docs\Launcher.md', 'docs\LauncherDrop.md', 'docs\Installer.md',
         'docs\SvgExtractor.md', 'docs\advanced-icon-catalog.md',
         'docs\Launcher.html', 'docs\LauncherDrop.html', 'docs\Installer.html', 'docs\SvgExtractor.html',
@@ -174,10 +184,9 @@ function Get-LauncherPayload {
     }
     $reader = { param($Path) [Diagnostics.FileVersionInfo]::GetVersionInfo($Path) }
     $identity = $null
-    foreach ($name in @([IO.Path]::GetFileName($executable), 'LauncherDrop.exe', 'LauncherSvgExtractor.exe')) {
+    foreach ($name in $executables.Keys) {
         $component = Get-LauncherExecutableIdentity (Join-Path $package $name) $reader
-        $expected = if ($name -ieq 'LauncherDrop.exe') { 'LauncherDrop' }
-            elseif ($name -ieq 'LauncherSvgExtractor.exe') { 'LauncherSvgExtractor' } else { 'Launcher' }
+        $expected = $executables[$name]
         if ($component.State -ne 'Verified' -or $component.Component -ne $expected) {
             throw "The package does not contain an installable $name`: $($component.Reason)"
         }
@@ -525,6 +534,7 @@ function Install-LauncherPayload {
             }
         }
         $companions = @{ 'LauncherDrop.exe' = 'LauncherDrop'; 'LauncherSvgExtractor.exe' = 'LauncherSvgExtractor' }
+        if ('LauncherIconBrowser.exe' -in $payload.Files.RelativePath) { $companions['LauncherIconBrowser.exe'] = 'LauncherIconBrowser' }
         foreach ($companion in $companions.Keys) {
             $path = Join-Path $install $companion
             if (Get-LauncherSetupEntry $path) { Assert-LauncherSetupExecutable $path $companions[$companion] }

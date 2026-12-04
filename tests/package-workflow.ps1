@@ -55,7 +55,8 @@ Set-Content -LiteralPath (Join-Path $fixture 'CMakeLists.txt') -Value 'project(L
 Set-Content -LiteralPath (Join-Path $fixture 'vcpkg.json') -Value '{"version-semver":"1.1.0"}'
 Set-Content -LiteralPath (Join-Path $callingBuild 'CMakeCache.txt') -Value @("CMAKE_HOME_DIRECTORY:INTERNAL=$fixture",
     'LAUNCHER_VERSION_TEST_HOOKS:BOOL=OFF', 'LAUNCHER_BUILD_INSTRUMENTATION:STRING=', 'VCPKG_MANIFEST_FEATURES:STRING=extra',
-    'LAUNCHER_SETUP_VERSION:STRING=1.5.0.10', 'LAUNCHER_DROP_VERSION:STRING=1.3.0.4', 'LAUNCHER_EXTRACTOR_VERSION:STRING=1.2.0.5')
+    'LAUNCHER_SETUP_VERSION:STRING=1.5.0.10', 'LAUNCHER_DROP_VERSION:STRING=1.3.0.4', 'LAUNCHER_EXTRACTOR_VERSION:STRING=1.2.0.5',
+    'LAUNCHER_ICON_BROWSER_VERSION:STRING=1.0.0.1')
 Invoke-FixtureGit @('init', '--quiet')
 Invoke-FixtureGit @('config', 'user.name', 'Launcher package test')
 Invoke-FixtureGit @('config', 'user.email', 'test@example.invalid')
@@ -95,12 +96,6 @@ if ($arguments[0] -eq '-S') {
     if ($configuration -contains '-DLAUNCHER_DISTRIBUTION_KIND=Beta' -and $arguments[-2] -cne 'all') {
         throw 'Beta must build its full test suite together with the shipping archive.'
     }
-    if ($configuration -contains '-DLAUNCHER_DISTRIBUTION_KIND=Prerelease') {
-        if ($arguments -cnotcontains 'LauncherIconBrowser') { throw 'Prerelease must build the dogfood Icon Browser.' }
-        $release = Join-Path $build 'Release'
-        [void][IO.Directory]::CreateDirectory($release)
-        Set-Content -LiteralPath (Join-Path $release 'LauncherIconBrowser.exe') -Value 'dogfood Icon Browser'
-    }
     $display = (Get-Content -LiteralPath (Join-Path $build 'display.txt') -Raw).Trim()
     $output = Join-Path $build 'shipping\Release'
     [void][IO.Directory]::CreateDirectory($output)
@@ -116,8 +111,7 @@ $durable = Join-Path $fixture '.git\launcher-packages\1.1.0'
 $first = Get-Content -LiteralPath (Join-Path $durable 'prerelease-1.json') -Raw | ConvertFrom-Json
 Check ($first.Status -eq 'Complete' -and $first.Version -eq '1.1.0.1') 'The driver must complete its reserved four-part version.'
 Check ($first.Sha256 -ceq (Get-FileHash -LiteralPath $first.Archive -Algorithm SHA256).Hash) 'The durable receipt must identify the exact archive bytes.'
-$browserSidecar = [IO.Path]::ChangeExtension($first.Archive, '.IconBrowser.exe')
-Check ((Get-Content -LiteralPath $browserSidecar -Raw).Trim() -ceq 'dogfood Icon Browser') 'The prerelease must publish the matching browser beside the package.'
+Check ($first.IconBrowserVersion -ceq '1.0.0.1') 'The receipt must record the bundled Icon Browser version.'
 $firstHash = $first.Sha256
 Set-Content -LiteralPath (Join-Path $fixture 'fail-next') -Value 'fail'
 $failed = $false
@@ -134,7 +128,7 @@ Check ($first.SetupVersion -ceq '1.5.0.11' -and $failure.SetupVersion -ceq '1.5.
 Check ($third.DropVersion -ceq $first.DropVersion -and $third.ExtractorVersion -ceq $first.ExtractorVersion) 'Unchanged companion versions must survive Launcher package increments.'
 $configured = Get-Content -LiteralPath (Join-Path $third.BuildDirectory 'configured.txt')
 foreach ($componentOption in @('-DLAUNCHER_DISTRIBUTION_KIND=Prerelease', '-DLAUNCHER_SETUP_VERSION=1.5.0.13',
-        '-DLAUNCHER_DROP_VERSION=1.3.0.4', '-DLAUNCHER_EXTRACTOR_VERSION=1.2.0.5')) {
+        '-DLAUNCHER_DROP_VERSION=1.3.0.4', '-DLAUNCHER_EXTRACTOR_VERSION=1.2.0.5', '-DLAUNCHER_ICON_BROWSER_VERSION=1.0.0.1')) {
     Check ($configured -ccontains $componentOption) "The isolated build did not receive $componentOption."
 }
 Check ($firstHash -ceq (Get-FileHash -LiteralPath $first.Archive -Algorithm SHA256).Hash) 'A later package must not replace any prior archive.'

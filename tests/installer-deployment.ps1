@@ -110,6 +110,7 @@ function NewPackage([string]$PackageName) {
     [IO.File]::Copy((Get-LauncherPackageExecutable $source), (Join-Path $directory 'Launcher.exe'), $false)
     [IO.File]::Copy((Join-Path $source 'LauncherDrop.exe'), (Join-Path $directory 'LauncherDrop.exe'), $false)
     [IO.File]::Copy((Join-Path $source 'LauncherSvgExtractor.exe'), (Join-Path $directory 'LauncherSvgExtractor.exe'), $false)
+    [IO.File]::Copy((Join-Path $source 'LauncherIconBrowser.exe'), (Join-Path $directory 'LauncherIconBrowser.exe'), $false)
     foreach ($name in (@('Launcher.default.toml', 'Launcher.installed.default.toml', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt', 'README.txt',
         'docs\Launcher.md', 'docs\LauncherDrop.md', 'docs\Installer.md', 'docs\SvgExtractor.md', 'docs\advanced-icon-catalog.md',
         'examples\basic_colors.toml', 'examples\extra_colors.toml', 'examples\colors-light.toml',
@@ -130,7 +131,7 @@ $packageB = NewPackage 'package-B'
 [LauncherSetup.DeploymentVersionFixture]::Configure((Join-Path $packageB 'Launcher.exe'), '1.1.0.9', 'Prerelease')
 # Appending an overlay changes an owned PE fixture without running it or altering
 # the real build. Version resources remain available to the normal identity check.
-foreach ($name in @('Launcher.exe', 'LauncherDrop.exe', 'LauncherSvgExtractor.exe')) {
+foreach ($name in @('Launcher.exe', 'LauncherDrop.exe', 'LauncherSvgExtractor.exe', 'LauncherIconBrowser.exe')) {
     [IO.File]::AppendAllText((Join-Path $packageB $name), 'owned update fixture')
 }
 WriteText (Join-Path $packageA 'Launcher.toml') 'never install personal configuration'
@@ -138,13 +139,13 @@ WriteText (Join-Path $packageA 'Launcher.runtime.toml') 'never install saved adj
 WriteText (Join-Path $packageA 'unlisted.exe') 'never install unlisted content'
 [IO.File]::Copy((Join-Path $source 'Launcher Setup.exe'), (Join-Path $packageA 'Launcher Setup.exe'), $false)
 $manifestA = Get-LauncherPayload $packageA
-Check ($manifestA.Files.Count -eq 35) 'The explicit payload manifest has unexpected entries.'
+Check ($manifestA.Files.Count -eq 36) 'The explicit payload manifest has unexpected entries.'
 Check (@($manifestA.Files | Where-Object PreserveExisting).Count -eq 4) 'Only editable palettes should be seed-only.'
 Check (@($manifestA.Files | Where-Object RelativePath -Like 'examples\demo_many_colors.*').Count -eq 0) 'Installed payload still includes runnable demo files.'
 Check (@($manifestA.Files | Where-Object RelativePath -in @('Launcher.toml', 'Launcher.runtime.toml', 'unlisted.exe')).Count -eq 0) 'Personal/unlisted files entered the payload manifest.'
 Check (!$manifestA.IsRelease) 'The deployment check expects the normal development build as its source.'
 
-$runnableNames = @('Launcher.exe', 'LauncherDrop.exe', 'LauncherSvgExtractor.exe', 'Launcher Setup.exe', 'Uninstall.cmd', 'Maintenance.ps1')
+$runnableNames = @('Launcher.exe', 'LauncherDrop.exe', 'LauncherSvgExtractor.exe', 'LauncherIconBrowser.exe', 'Launcher Setup.exe', 'Uninstall.cmd', 'Maintenance.ps1')
 foreach ($name in $runnableNames) {
     Set-Content -LiteralPath (Join-Path $packageA $name) -Stream Zone.Identifier -Encoding Ascii -Value '[ZoneTransfer]', 'ZoneId=3'
 }
@@ -158,7 +159,8 @@ $result = Install-LauncherPayload $packageA $fresh -BeforeCommit {
 } -Progress { param($Percent, $Message) $script:progress += $Percent }
 Check ($script:beforeCommitCount -eq 1) 'The publication callback must run exactly once.'
 Check ($script:progress[-1] -eq 100) 'Installation did not report completion.'
-Check ($result.FilesInstalled -eq 37 -and !$result.IsRelease -and !$result.PreviousExecutable) 'Fresh installation result is incorrect.'
+Check ($result.FilesInstalled -eq 38 -and !$result.IsRelease -and !$result.PreviousExecutable) 'Fresh installation result is incorrect.'
+Check ((Hash (Join-Path $fresh 'LauncherIconBrowser.exe')) -ceq (Hash (Join-Path $packageA 'LauncherIconBrowser.exe'))) 'Fresh installation omitted Icon Browser.'
 Check ((Hash (Join-Path $fresh 'Lifecycle.ps1')) -ceq (Hash (Join-Path $packageA 'Lifecycle.ps1'))) 'Fresh installation omitted the graceful-close dependency.'
 Check ((Hash (Join-Path $fresh 'Launcher.installed.default.toml')) -ceq (Hash (Join-Path $packageA 'Launcher.installed.default.toml'))) 'Fresh installation omitted the installed starter.'
 Check ((Hash $result.ActiveExecutable) -eq $manifestA.Files[0].Sha256) 'Fresh active executable differs from the validated package.'
@@ -219,6 +221,8 @@ foreach ($name in $htmlGuides) {
     Check ($ownedGuide.Count -eq 1 -and $ownedGuide[0].Sha256 -eq (Hash (Join-Path $fresh $name))) "Ownership omitted the current HTML guide: $name"
 }
 Check ((Hash (Join-Path $fresh 'LauncherSvgExtractor.exe')) -eq (Hash (Join-Path $packageB 'LauncherSvgExtractor.exe'))) 'Upgrade did not refresh the SVG Extractor.'
+Check ((Hash (Join-Path $fresh 'LauncherIconBrowser.exe')) -eq (Hash (Join-Path $packageB 'LauncherIconBrowser.exe'))) 'Upgrade did not refresh Icon Browser.'
+Check (@($ownership.Files | Where-Object RelativePath -EQ 'LauncherIconBrowser.exe').Count -eq 1) 'Ownership omitted Icon Browser.'
 foreach ($name in @('LauncherSvgExtractor.exe', 'docs\SvgExtractor.md', 'docs\advanced-icon-catalog.md')) {
     Check (@($ownership.Files | Where-Object RelativePath -EQ $name).Count -eq 1) "Ownership omitted the bundled SVG Extractor file: $name"
 }
@@ -230,6 +234,7 @@ NoStaging $fresh
 foreach ($foreign in @(
     @{ Destination = 'LauncherDrop.exe'; Source = 'Launcher.exe' },
     @{ Destination = 'LauncherSvgExtractor.exe'; Source = 'Launcher.exe' },
+    @{ Destination = 'LauncherIconBrowser.exe'; Source = 'Launcher.exe' },
     @{ Destination = 'Launcher.exe'; Source = 'LauncherDrop.exe' }
 )) {
     $foreignInstall = NewInstall ('foreign-' + $foreign.Destination)
@@ -255,6 +260,11 @@ Check (!(Test-Path -LiteralPath $missingInstall)) 'An invalid payload changed th
 $missingExtractor = NewPackage 'missing-extractor'
 [IO.File]::Delete((Join-Path $missingExtractor 'LauncherSvgExtractor.exe'))
 ExpectFailure { Get-LauncherPayload $missingExtractor } 'A package without the bundled SVG Extractor was accepted.'
+$missingBrowser = NewPackage 'missing-browser'
+$missingBrowserExe = Join-Path $missingBrowser 'LauncherIconBrowser.exe'
+WriteText (Join-Path $missingBrowser 'Launcher.payload.sha256') ("Launcher Setup payload v1`n$(Hash $missingBrowserExe) *LauncherIconBrowser.exe`n")
+[IO.File]::Delete($missingBrowserExe)
+ExpectFailure { Get-LauncherPayload $missingBrowser } 'Icon Browser was missing from a package that lists it.'
 foreach ($iconName in @('folder-icons.ico', 'folder.ico')) {
     $iconPackage = NewPackage "package-$iconName"
     $icons = Join-Path $iconPackage 'examples\Icons'
@@ -271,7 +281,7 @@ $missingGuideInstall = NewInstall 'missing-html-guide'
 ExpectFailure { Install-LauncherPayload $missingGuide $missingGuideInstall } 'A package without a required HTML guide was installed.'
 Check (!(Test-Path -LiteralPath $missingGuideInstall)) 'A missing HTML guide changed the installation before validation completed.'
 $legacyGuidePackage = NewPackage 'older-combined-html-guide'
-foreach ($name in @('docs\Configuration.html', 'docs\LaunchTargets.html', 'docs\Appearance.html')) {
+foreach ($name in @('docs\Configuration.html', 'docs\LaunchTargets.html', 'docs\Appearance.html', 'LauncherIconBrowser.exe')) {
     [IO.File]::Delete((Join-Path $legacyGuidePackage $name))
 }
 Check ((Get-LauncherPayload $legacyGuidePackage).Files.Count -eq 31) 'An older package with the combined HTML guide was rejected.'

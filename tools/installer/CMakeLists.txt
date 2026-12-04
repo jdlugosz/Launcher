@@ -37,11 +37,11 @@ endif()
 add_custom_command(OUTPUT ${packing_outputs}
     COMMAND "${CMAKE_COMMAND}" "-DOUTPUT=${packing_list}" "-DINPUTS=${packing_inputs}" "-DEXAMPLE=${packing_example}"
         "-DDEMO_ICON=${LAUNCHER_DEMO_ICON}" "-DFOLDER_INI=${LAUNCHER_ICONS_DESKTOP_INI}" "-DFOLDER_ICON=${LAUNCHER_ICONS_FOLDER_ICON}"
-        "-DBINARIES=${launcher_payload};${drop_payload};${extractor_payload}"
+        "-DBINARIES=${launcher_payload};${drop_payload};${extractor_payload};${browser_payload}"
         "-DLAUNCHER_NAME=${LAUNCHER_EXECUTABLE_NAME}" ${packing_policy_arg} -P "${packing_generator}"
     DEPENDS ${packing_inputs} "${packing_example}" ${launcher_payload_dependencies}
         "${LAUNCHER_DEMO_ICON}" "${LAUNCHER_ICONS_DESKTOP_INI}" "${LAUNCHER_ICONS_FOLDER_ICON}"
-        "${launcher_payload}" "${drop_payload}" "${extractor_payload}" "${packing_generator}"
+        "${launcher_payload}" "${drop_payload}" "${extractor_payload}" "${browser_payload}" "${packing_generator}"
     VERBATIM)
 if(LAUNCHER_SIGN_PACKING_LIST_SCRIPT)
     set(sign_packing_list "${PROJECT_SOURCE_DIR}/tools/sign-packing-list.ps1")

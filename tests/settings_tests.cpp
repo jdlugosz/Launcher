@@ -1719,7 +1719,7 @@ TEST_CASE("Starter configuration keeps copyable item examples below STOP", "[con
     REQUIRE(active.tabs[0].name == "Launcher");
     REQUIRE(active.tabs[1].name == "Windows");
     REQUIRE(active.tabs[2].name == "Examples");
-    constexpr std::size_t item_counts[] = {6, 7, 6};
+    constexpr std::size_t item_counts[] = {7, 7, 6};
     for (std::size_t index = 0; index < active.tabs.size(); ++index) {
         const auto& tab = active.tabs[index];
         CAPTURE(tab.name);
@@ -1780,15 +1780,20 @@ TEST_CASE("Starter tools, HTML guides and quoted examples follow the shipped pro
         auto program_targets = html_targets;
         const std::vector<std::string> other_targets = {
             text(program / "LauncherDrop.exe"), text(program / "LauncherSvgExtractor.exe"),
+            text(program / "LauncherIconBrowser.exe"),
             text(program), text(program / "examples"), text(program / "examples/demo_many_colors.cmd")
         };
         program_targets.insert(program_targets.end(), other_targets.begin(), other_targets.end());
         write(program / "LauncherDrop.exe", "Unexecuted companion path fixture");
         write(program / "LauncherSvgExtractor.exe", "Unexecuted companion path fixture");
+        write(program / "LauncherIconBrowser.exe", "Unexecuted companion path fixture");
         const auto config = (std::string_view(layout) == "Portable ZIP" ? program : profile) / "Launcher.toml";
         write(config, source);
         const auto loaded = launcher::load_configuration_files(config, profile, program);
         const auto& launcher_items = loaded.configuration.tabs.front().items;
+        REQUIRE(launcher_items.size() >= 3);
+        REQUIRE(launcher_items[2].launch.has_value());
+        CHECK(launcher_items[2].launch->target == text(program / "LauncherIconBrowser.exe"));
         const auto configuration_folder = std::ranges::find_if(launcher_items, [](const auto& item) {
             return item.label == "Configuration folder";
         });

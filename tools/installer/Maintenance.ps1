@@ -65,9 +65,10 @@ function Assert-LauncherMaintenanceDirectory([string]$Path) {
 function Get-LauncherMaintenanceIdentity {
     param([string]$Path, [scriptblock]$MetadataReader = { param($File) [Diagnostics.FileVersionInfo]::GetVersionInfo($File) })
     $name = [IO.Path]::GetFileName($Path)
+    $companions = @('LauncherDrop.exe', 'LauncherSvgExtractor.exe', 'LauncherIconBrowser.exe')
     if ($name -notmatch '^Launcher(?:-R\d+\.\d+(?:\.\d+){0,2})?(?:\.[0-9a-z-]+(?:\.[0-9a-z-]+)*\.backup)?\.exe$' -and
-        $name -ine 'LauncherDrop.exe' -and $name -ine 'LauncherSvgExtractor.exe' -and $name -notmatch '^Launcher-WIP(?:\.legacy\.[0-9a-f]+\.backup)?\.exe$') { return $null }
-    $canonical = if ($name -in @('LauncherDrop.exe', 'LauncherSvgExtractor.exe')) { $name } else { 'Launcher.exe' }
+        $name -notin $companions -and $name -notmatch '^Launcher-WIP(?:\.legacy\.[0-9a-f]+\.backup)?\.exe$') { return $null }
+    $canonical = if ($name -in $companions) { $name } else { 'Launcher.exe' }
     # Retained backup names intentionally are not discovery candidates. Check
     # their actual bytes using the same product/component metadata criteria.
     $actualReader = { param($Ignored) & $MetadataReader $Path }.GetNewClosure()
@@ -85,7 +86,7 @@ function Get-LauncherRetainedExecutables {
     foreach ($file in @(Get-ChildItem -LiteralPath $install -Filter 'Launcher*.exe' -File -Force)) {
         if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
         $identity = Get-LauncherMaintenanceIdentity $file.FullName $MetadataReader
-        if (!$identity -or $identity.Component -eq 'LauncherSvgExtractor') { continue }
+        if (!$identity -or $identity.Component -in @('LauncherSvgExtractor', 'LauncherIconBrowser')) { continue }
         [pscustomobject]@{ Name = $file.Name; Path = $file.FullName; Version = $identity.Version;
             Component = $identity.Component; Sha256 = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash }
     }
@@ -112,7 +113,7 @@ function Get-LauncherMaintenanceProcessDiscovery {
         $path = ConvertTo-LauncherDiscoveryPath $path
         if ([IO.Path]::GetDirectoryName($path) -ine $install) { continue }
         $identity = Get-LauncherExecutableIdentity $path $MetadataReader
-        if ($identity.State -ne 'Verified' -or $identity.Component -notin @('Launcher', 'LauncherDrop', 'LauncherSvgExtractor')) {
+        if ($identity.State -ne 'Verified' -or $identity.Component -notin @('Launcher', 'LauncherDrop', 'LauncherSvgExtractor', 'LauncherIconBrowser')) {
             throw "Cannot verify running application '$path'. Close it manually and retry maintenance."
         }
         $targets.Add([pscustomobject]@{
@@ -578,14 +579,13 @@ function Get-LauncherUninstallFiles {
     }
     # Include only independently identified executable names in this directory.
     foreach ($executable in @(Get-LauncherRetainedExecutables $install $MetadataReader)) { [void]$paths.Add($executable.Path) }
-    # The companion is independently owned, but intentionally excluded from the
-    # main executable's rollback list. Development acceptance can refresh it
-    # after the last package receipt without changing its component identity.
-    $extractorPath = Join-Path $install 'LauncherSvgExtractor.exe'
-    $extractorEntry = Get-LauncherSetupEntry $extractorPath
-    if ($extractorEntry -and !$extractorEntry.PSIsContainer -and !($extractorEntry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        $extractorIdentity = Get-LauncherMaintenanceIdentity $extractorPath $MetadataReader
-        if ($extractorIdentity -and $extractorIdentity.Component -eq 'LauncherSvgExtractor') { [void]$paths.Add($extractorPath) }
+    # Development acceptance can refresh a tool after the last package receipt.
+    foreach ($component in @('LauncherSvgExtractor', 'LauncherIconBrowser')) {
+        $path = Join-Path $install "$component.exe"
+        $entry = Get-LauncherSetupEntry $path
+        if (!$entry -or $entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+        $identity = Get-LauncherMaintenanceIdentity $path $MetadataReader
+        if ($identity -and $identity.Component -eq $component) { [void]$paths.Add($path) }
     }
     foreach ($path in $paths) { [pscustomobject]@{ Path = $path; Sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash } }
     [pscustomobject]@{ Path = $manifestPath; Sha256 = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash }

@@ -13,8 +13,9 @@ Keep the outer wrapper beside the folder so it can find that exact version.
 Windows PowerShell 5.1,
 included with Windows 10 and 11, runs the wizard; no developer tools are needed.
 
-Setup also installs the included `LauncherDrop.exe` and
-`LauncherSvgExtractor.exe` companions and their guides. SVG Extractor is used
+Setup also installs `LauncherDrop.exe`, `LauncherSvgExtractor.exe`, and
+`LauncherIconBrowser.exe` beside Launcher. The starter configuration links to
+all three. SVG Extractor is used
 only when you run it; see `docs\SvgExtractor.html`. It requires .NET Framework
 4.6.2 or later. Close an extractor running from the selected installation or
 download before updating; setup leaves unrelated copies alone.
@@ -280,8 +281,8 @@ Both entry points show completion or explain why removal could not proceed.
 Uninstall closes this installation's Launcher instances normally and waits for
 them to finish saving and exit before removing files. Other installations stay
 running. If Launcher cannot be closed safely, uninstall stops with an explanation.
-Close Launcher Drop or SVG Extractor yourself first to preserve uncopied text
-and unfinished scans. Personal profiles and edited or unrelated files are retained.
+Close Launcher Drop, SVG Extractor, and Icon Browser yourself first to preserve
+uncopied text and unfinished scans. Personal profiles and edited or unrelated files are retained.
 
 Uninstall checks the installation's ownership manifest and file hashes, removes
 verified Launcher executables and unedited owned support files, and leaves

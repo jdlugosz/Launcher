@@ -111,10 +111,11 @@ identifies the executable's major and minor series.
 | `Launcher.exe` | The package version reserved by the driver. The staged copy is named `Launcher-R<version>.exe`. |
 | `LauncherDrop.exe` | `LAUNCHER_DROP_VERSION` in the calling CMake build. |
 | `LauncherSvgExtractor.exe` | `LAUNCHER_EXTRACTOR_VERSION` in the calling CMake build. |
+| `LauncherIconBrowser.exe` | `LAUNCHER_ICON_BROWSER_VERSION` in the calling CMake build. |
 | `Launcher Setup.exe` | `LAUNCHER_SETUP_VERSION` with a signed packing list. The package driver reserves a version for each unsigned development package. |
 
-Use four numeric components for the component version settings. Advance Drop
-and Extractor separately when their effective build inputs change. These
+Use four numeric components for the component version settings. Advance Drop,
+Extractor, and Icon Browser separately when their effective build inputs change. These
 include shared code and, where embedded in the executable, distribution
 metadata. Reuse the same component version across Launcher packages that ship
 the same component bytes. Advance Setup when its own inputs change, for example

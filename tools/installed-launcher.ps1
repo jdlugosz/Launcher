@@ -113,7 +113,7 @@ function Find-LauncherAcceptanceIconBrowser([string]$SourceDirectory) {
 
 function Get-LauncherOptionalCompanionFiles([string]$SourceDirectory) {
     $folderIcon = 'examples\Icons\' + (Get-LauncherIconsFolderIconName $SourceDirectory)
-    foreach ($name in @('Launcher.installed.default.toml', 'LauncherSvgExtractor.exe', 'docs\Launcher.md', 'docs\LauncherDrop.md',
+    foreach ($name in @('Launcher.installed.default.toml', 'LauncherSvgExtractor.exe', 'LauncherIconBrowser.exe', 'docs\Launcher.md', 'docs\LauncherDrop.md',
         'docs\Installer.md', 'docs\SvgExtractor.md', 'docs\advanced-icon-catalog.md',
         'docs\Launcher.html', 'docs\LauncherDrop.html', 'docs\Installer.html', 'docs\SvgExtractor.html',
         'docs\advanced-icon-catalog.html', 'docs\FileLocations.html',
@@ -123,6 +123,7 @@ function Get-LauncherOptionalCompanionFiles([string]$SourceDirectory) {
         $path = Join-Path $SourceDirectory $name
         if (!(Test-Path -LiteralPath $path -PathType Leaf)) { continue }
         if ($name -eq 'LauncherSvgExtractor.exe') { Assert-LauncherBundledExtractor $path }
+        if ($name -eq 'LauncherIconBrowser.exe') { Assert-LauncherIconBrowser $path }
         $name
     }
 }
@@ -213,10 +214,15 @@ function Stop-LauncherExecutables([string[]] $Paths) {
     # Do not start an executable just to discover that no copy was running.
     $running = @(Get-CimInstance Win32_Process -Filter "Name like 'Launcher%.exe'" -ErrorAction Stop)
     foreach ($process in $running) {
-        if ($process.ExecutablePath -and [IO.Path]::GetFileName($process.ExecutablePath) -ieq 'LauncherSvgExtractor.exe' -and
-            $directories -icontains [IO.Path]::GetDirectoryName($process.ExecutablePath)) {
+        if (!$process.ExecutablePath -or $directories -inotcontains [IO.Path]::GetDirectoryName($process.ExecutablePath)) { continue }
+        $name = [IO.Path]::GetFileName($process.ExecutablePath)
+        if ($name -ieq 'LauncherSvgExtractor.exe') {
             Assert-LauncherBundledExtractor $process.ExecutablePath
             throw "Close SVG Extractor in '$([IO.Path]::GetDirectoryName($process.ExecutablePath))' before updating Launcher."
+        }
+        if ($name -ieq 'LauncherIconBrowser.exe') {
+            Assert-LauncherIconBrowser $process.ExecutablePath
+            throw "Close Launcher Icon Browser in '$([IO.Path]::GetDirectoryName($process.ExecutablePath))' before updating Launcher."
         }
     }
     foreach ($process in $running) {
@@ -312,7 +318,7 @@ function Install-LauncherAcceptedBuild {
         $supportNames = @('Launcher.default.toml', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt',
             'examples\basic_colors.toml', 'examples\extra_colors.toml', 'examples\colors-light.toml',
             'examples\colors-dark.toml') + @(Get-LauncherOptionalCompanionFiles $SourceDirectory)
-        if ($IconBrowserExecutable) {
+        if ($IconBrowserExecutable -and 'LauncherIconBrowser.exe' -notin $supportNames) {
             Assert-LauncherIconBrowser $IconBrowserExecutable
             $supportNames += 'LauncherIconBrowser.exe'
         }
@@ -329,7 +335,8 @@ function Install-LauncherAcceptedBuild {
                 Backup = Join-Path $transaction ([IO.Path]::GetFileName($name) + '.previous');
                 Hash = $null; BackedUp = $false; Published = $false }
             $payload.Add($entry)
-            $sourcePath = if ($name -eq 'LauncherIconBrowser.exe') { $IconBrowserExecutable } else { Join-Path $SourceDirectory $name }
+            $sourcePath = if ($name -eq 'LauncherIconBrowser.exe' -and $IconBrowserExecutable) { $IconBrowserExecutable }
+                else { Join-Path $SourceDirectory $name }
             $entry.Hash = Copy-LauncherImmutable $sourcePath $entry.Stage
         }
         New-LauncherReleaseLink $alias $VersionedExecutable -RequireHardLink

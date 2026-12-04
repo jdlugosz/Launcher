@@ -23,6 +23,7 @@ import std;
 #include <cwchar>
 #include <format>
 #include <stdexcept>
+#include <utility>
 
 namespace launcher::browser {
 namespace {
@@ -48,7 +49,7 @@ enum ControlId {
     source_list = 100, open_button, gallery, append_button, copy_button, scratchpad, previews, gutter,
     gallery_scale, splitter, delete_lines_button, clear_button, sources_header, gallery_size_edit,
     sources_splitter, details_splitter, gallery_unit_label, details_header, toml_header, scratch_status,
-    drop_zone, help_button, manage_button, preview_header
+    drop_zone, help_button, manage_button, preview_header, rescan_source
 };
 using Font = std::unique_ptr<std::remove_pointer_t<HFONT>, DeleteGdi>;
 struct DestroyImageList final {
@@ -141,6 +142,10 @@ public:
         while (GetMessageW(&message, nullptr, 0, 0) > 0) {
             if (message.message == WM_KEYDOWN && message.wParam == VK_F1) {
                 SendMessageW(window, WM_HELP, 0, 0);
+                continue;
+            }
+            if (message.message == WM_KEYDOWN && message.wParam == VK_F5) {
+                if (!(message.lParam & (1L << 30))) { SendMessageW(window, WM_COMMAND, rescan_source, 0); }
                 continue;
             }
             if (!IsDialogMessageW(window, &message)) {
@@ -313,6 +318,7 @@ private:
             return 0;
         }
         case WM_COMMAND:
+            if (LOWORD(wparam) == rescan_source) { select_source(true); return 0; }
             if (LOWORD(wparam) == source_list && HIWORD(wparam) == LBN_SELCHANGE) { select_source(); }
             if (LOWORD(wparam) == gallery_size_edit && HIWORD(wparam) == EN_KILLFOCUS) { commit_gallery_size(); }
             if (HIWORD(wparam) == BN_CLICKED) {
@@ -404,7 +410,8 @@ private:
             WS_VSCROLL | WS_HSCROLL | WS_TABSTOP, scratchpad, WS_EX_CLIENTEDGE);
         update_scratchpad(0);
         if (!SetWindowSubclass(text_, scratchpad_proc, 1, reinterpret_cast<DWORD_PTR>(this)) ||
-            !SetWindowSubclass(gallery_size_edit_, gallery_size_proc, 1, reinterpret_cast<DWORD_PTR>(this))) {
+            !SetWindowSubclass(gallery_size_edit_, gallery_size_proc, 1, reinterpret_cast<DWORD_PTR>(this)) ||
+            !SetWindowSubclass(gallery_, gallery_proc, 1, reinterpret_cast<DWORD_PTR>(this))) {
             throw std::runtime_error("Cannot attach the Icon Browser controls.");
         }
         for (const auto divider : {sources_splitter_, details_splitter_, splitter_}) {
@@ -444,6 +451,42 @@ private:
         }
         if (message == WM_CHAR && wparam == VK_RETURN) { return 0; }
         if (message == WM_NCDESTROY) { RemoveWindowSubclass(window, gallery_size_proc, id); }
+        return DefSubclassProc(window, message, wparam, lparam);
+    }
+
+    static LRESULT CALLBACK gallery_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam,
+        UINT_PTR id, DWORD_PTR context)
+    {
+        auto& self = *reinterpret_cast<BrowserWindow*>(context);
+        switch (message) {
+        case WM_MOUSEMOVE:
+            if (!self.gallery_mouse_tracked_) {
+                TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, window, 0};
+                self.gallery_mouse_tracked_ = TrackMouseEvent(&tracking) != FALSE;
+            }
+            if (self.gallery_mouse_tracked_) {
+                self.update_gallery_hover({GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)});
+            }
+            break;
+        case WM_MOUSELEAVE:
+            self.gallery_mouse_tracked_ = false;
+            self.set_gallery_hover(-1);
+            break;
+        case WM_MOUSEWHEEL:
+        case WM_MOUSEHWHEEL:
+        case WM_VSCROLL:
+        case WM_HSCROLL:
+        case WM_KEYDOWN:
+        case WM_WINDOWPOSCHANGED:
+        case LVM_ENSUREVISIBLE: {
+            const auto result = DefSubclassProc(window, message, wparam, lparam);
+            self.update_gallery_hover_at_cursor();
+            return result;
+        }
+        case WM_NCDESTROY:
+            RemoveWindowSubclass(window, gallery_proc, id);
+            break;
+        }
         return DefSubclassProc(window, message, wparam, lparam);
     }
 
@@ -761,11 +804,19 @@ private:
         }
     }
 
-    void select_source()
+    void select_source(bool rescan = false)
     {
         const auto index = SendMessageW(source_list_, LB_GETCURSEL, 0, 0);
         if (index == LB_ERR) { return; }
         const auto& source = sources_.at(static_cast<std::size_t>(index));
+        std::optional<IconSource> previous;
+        if (rescan) {
+            const int selected = ListView_GetNextItem(gallery_, -1, LVNI_SELECTED);
+            if (selected >= 0 && static_cast<std::size_t>(selected) < records_.size()) {
+                previous = records_[static_cast<std::size_t>(selected)].image;
+            }
+            catalog_.clear_image_cache();
+        }
         records_.clear();
         bool loaded = true;
         try { records_ = catalog_.icons_in(source); }
@@ -774,12 +825,19 @@ private:
         SetWindowTextW(gallery_heading_, heading.c_str());
         // Libraries can start with placeholder groups (e.g. imageres BLANK0).
         // Keep those in the catalog, but start on a usable icon when possible.
-        const auto candidates = std::min(records_.size(), std::size_t{16});
-        const auto end = records_.begin() + static_cast<std::ptrdiff_t>(candidates);
-        const auto first = std::find_if(records_.begin(), end,
-            [this](const IconRecord& icon) { return render(icon, 32) != nullptr; });
-        populate_gallery(first == end ? 0 : static_cast<int>(first - records_.begin()));
-        status(!loaded ? L"Could not read this source." : records_.empty() ? L"This source has no supported icons." : L"");
+        auto selected = previous
+            ? std::ranges::find(records_, *previous, &IconRecord::image)
+            : records_.end();
+        if (selected == records_.end()) {
+            const auto candidates = std::min(records_.size(), std::size_t{16});
+            const auto end = records_.begin() + static_cast<std::ptrdiff_t>(candidates);
+            selected = std::find_if(records_.begin(), end,
+                [this](const IconRecord& icon) { return render(icon, 32) != nullptr; });
+            if (selected == end) { selected = records_.begin(); }
+        }
+        populate_gallery(static_cast<int>(selected - records_.begin()));
+        status(!loaded ? L"Could not read this source." : records_.empty() ? L"This source has no supported icons." :
+            rescan ? L"Source rescanned." : L"");
     }
 
     void configure_gallery_size()
@@ -833,6 +891,7 @@ private:
     void populate_gallery(int selected, bool inspect = true)
     {
         updating_gallery_ = true;
+        gallery_hovered_ = -1;
         SendMessageW(gallery_, WM_SETREDRAW, FALSE, 0);
         ListView_DeleteAllItems(gallery_);
         const int pixels = gallery_pixels_;
@@ -856,19 +915,110 @@ private:
         }
         updating_gallery_ = false;
         SendMessageW(gallery_, WM_SETREDRAW, TRUE, 0);
+        update_gallery_hover_at_cursor();
         InvalidateRect(gallery_, nullptr, TRUE);
         if (inspect) { inspect_selected(); }
     }
 
+    bool gallery_item_bounds(int index, RECT& bounds) const
+    {
+        if (index < 0 || !ListView_GetItemRect(gallery_, index, &bounds, LVIR_BOUNDS)) { return false; }
+        InflateRect(&bounds, scaled(3), scaled(2));
+        return true;
+    }
+
+    void set_gallery_hover(int hovered)
+    {
+        if (gallery_hovered_ == hovered) { return; }
+        const int previous = std::exchange(gallery_hovered_, hovered);
+        for (const int index : {previous, hovered}) {
+            RECT bounds{};
+            if (gallery_item_bounds(index, bounds)) { InvalidateRect(gallery_, &bounds, TRUE); }
+        }
+    }
+
+    void update_gallery_hover(POINT point)
+    {
+        LVHITTESTINFO hit{point};
+        const int index = ListView_HitTest(gallery_, &hit);
+        set_gallery_hover(hit.flags & LVHT_ONITEM ? index : -1);
+    }
+
+    void update_gallery_hover_at_cursor()
+    {
+        if (!gallery_mouse_tracked_ || updating_gallery_) { return; }
+        POINT point{};
+        if (GetCursorPos(&point) && WindowFromPoint(point) == gallery_ && ScreenToClient(gallery_, &point)) {
+            update_gallery_hover(point);
+        } else {
+            set_gallery_hover(-1);
+        }
+    }
+
+    LRESULT draw_gallery(NMLVCUSTOMDRAW& item) const
+    {
+        const auto& draw = item.nmcd;
+        if (draw.dwDrawStage == CDDS_PREPAINT) {
+            return CDRF_NOTIFYPOSTPAINT | (gallery_hovered_ >= 0 ? CDRF_NOTIFYITEMDRAW : 0);
+        }
+        if (draw.dwDrawStage == CDDS_POSTPAINT) {
+            draw_selected_thumbnail(draw.hdc);
+            return CDRF_DODEFAULT;
+        }
+        if (draw.dwDrawStage != CDDS_ITEMPREPAINT || draw.dwItemSpec != static_cast<DWORD_PTR>(gallery_hovered_) ||
+                ListView_GetItemState(gallery_, gallery_hovered_, LVIS_SELECTED)) { return CDRF_DODEFAULT; }
+        RECT bounds{};
+        if (!gallery_item_bounds(gallery_hovered_, bounds)) { return CDRF_DODEFAULT; }
+        if (companion::high_contrast()) {
+            FrameRect(draw.hdc, &bounds, GetSysColorBrush(COLOR_HOTLIGHT));
+        } else {
+            const auto edge = companion::accent_tint(drop_accent, 100);
+            const auto previous = SetDCBrushColor(draw.hdc, edge);
+            FrameRect(draw.hdc, &bounds, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+            SetDCBrushColor(draw.hdc, previous);
+        }
+        return CDRF_DODEFAULT;
+    }
+
+    void draw_selected_thumbnail(HDC dc) const
+    {
+        if (!gallery_images_) { return; }
+        const int selected = ListView_GetNextItem(gallery_, -1, LVNI_SELECTED);
+        RECT bounds{};
+        if (selected < 0 || !ListView_GetItemRect(gallery_, selected, &bounds, LVIR_ICON) || !RectVisible(dc, &bounds)) {
+            return;
+        }
+        LVITEMW item{};
+        item.mask = LVIF_IMAGE;
+        item.iItem = selected;
+        if (!ListView_GetItem(gallery_, &item) || item.iImage < 0) { return; }
+        int width{}, height{};
+        if (!ImageList_GetIconSize(gallery_images_, &width, &height)) { return; }
+        const LONG x = bounds.left + (bounds.right - bounds.left - width) / 2;
+        const LONG y = bounds.top + (bounds.bottom - bounds.top - height) / 2;
+        const RECT image{x, y, x + width, y + height};
+        // Let the list view draw the selected label, then restore the artwork's original colors.
+        FillRect(dc, &image, GetSysColorBrush(COLOR_WINDOW));
+        ImageList_Draw(gallery_images_, item.iImage, dc, x, y, ILD_TRANSPARENT);
+    }
+
     LRESULT notify(NMHDR& header)
     {
-        if (header.code == NM_CUSTOMDRAW && header.hwndFrom != gallery_) {
-            return draw_button(reinterpret_cast<const NMCUSTOMDRAW&>(header));
+        if (header.code == NM_CUSTOMDRAW) {
+            return header.hwndFrom == gallery_
+                ? draw_gallery(reinterpret_cast<NMLVCUSTOMDRAW&>(header))
+                : draw_button(reinterpret_cast<const NMCUSTOMDRAW&>(header));
         }
         if (header.hwndFrom != gallery_) { return 0; }
         if (header.code == LVN_ITEMCHANGED && !updating_gallery_) {
             const auto& item = reinterpret_cast<const NMLISTVIEW&>(header);
-            if ((item.uChanged & LVIF_STATE) && ((item.uOldState ^ item.uNewState) & LVIS_SELECTED)) { inspect_selected(); }
+            if ((item.uChanged & LVIF_STATE) && ((item.uOldState ^ item.uNewState) & LVIS_SELECTED)) {
+                if (item.iItem == gallery_hovered_) {
+                    RECT bounds{};
+                    if (gallery_item_bounds(item.iItem, bounds)) { InvalidateRect(gallery_, &bounds, TRUE); }
+                }
+                inspect_selected();
+            }
         }
         if (header.code == LVN_GETDISPINFOW && gallery_images_) {
             auto& item = reinterpret_cast<NMLVDISPINFOW&>(header).item;
@@ -1049,7 +1199,7 @@ private:
         dialog.hMainIcon = reinterpret_cast<HICON>(GetClassLongPtrW(window_, GCLP_HICON));
         dialog.pszContent = L"Version " LAUNCHER_ICON_BROWSER_VERSION L"\n" LAUNCHER_ICON_BROWSER_COPYRIGHT L"\n\n"
             L"Choose a source or open a file to browse its icons. You can also drop a file, folder, path, or Shell item. "
-            L"Use Manage to add a folder or edit your sources.\n\n"
+            L"Use Manage to add a folder or edit your sources. Press F5 to rescan the current source.\n\n"
             L"Select an icon to see its details and Launcher previews. Use Append icon line to collect the icons you want, "
             L"then Copy All. In Launcher.toml, add each copied icon field to its item.";
         if (FAILED(TaskDialogIndirect(&dialog, nullptr, nullptr, nullptr))) {
@@ -1241,6 +1391,7 @@ private:
     UINT dpi_ = 96;
     double gallery_size_dip_ = 40;
     int gallery_pixels_ = 40;
+    int gallery_hovered_ = -1;
     int sources_width_dip_ = 192;
     int details_width_dip_ = 272;
     int preview_height_dip_ = 0;
@@ -1253,6 +1404,7 @@ private:
     HIMAGELIST gallery_images_ = nullptr;
     bool drop_target_registered_ = false;
     bool drop_active_ = false;
+    bool gallery_mouse_tracked_ = false;
     bool updating_gallery_ = false;
     bool window_maximized_ = false;
     bool restoring_window_ = false;

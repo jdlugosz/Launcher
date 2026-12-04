@@ -23,7 +23,7 @@ constexpr const wchar_t* required_files[] = {
     L"Worker.ps1", L"Maintenance.ps1", L"Discovery.ps1", L"Deployment.ps1", L"Lifecycle.ps1",
     L"Registration.ps1", L"Processes.ps1", L"WindowTextQuery.cs", L"Install.ps1", L"Install.cmd",
     L"Uninstall.cmd", L"Presentation.ps1", L"PortableProfile.ps1", L"examples\\demo_many_colors.cmd",
-    L"LauncherDrop.exe", L"LauncherSvgExtractor.exe",
+    L"LauncherDrop.exe", L"LauncherSvgExtractor.exe", L"LauncherIconBrowser.exe",
     L"examples\\Icons\\many-colors.svg", L"examples\\Icons\\desktop.ini", folder_icons_file,
 };
 constexpr const wchar_t* archive_files[] = {

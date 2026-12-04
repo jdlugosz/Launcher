@@ -15,7 +15,7 @@
 Finds the running Launcher instances affected by Setup or maintenance.
 .DESCRIPTION
 Checks the package and destination directories and requires a verified process
-in the initiating user's session. An affected Launcher Drop or SVG Extractor
+in the initiating user's session. An affected Drop, SVG Extractor, or Icon Browser
 must be closed by its user before the operation can proceed.
 #>
 function Get-LauncherInstallationTargets {
@@ -29,8 +29,9 @@ function Get-LauncherInstallationTargets {
         $directory = ConvertTo-LauncherDiscoveryPath ([IO.Path]::GetDirectoryName($process.Path))
         if ($directory -notin $directories) { continue }
         $leaf = [IO.Path]::GetFileName($process.Path)
-        if ($leaf -inotmatch '^Launcher(?:-R\d+\.\d+(?:\.\d+){0,2})?\.exe$' -and $leaf -notin @('LauncherDrop.exe', 'LauncherSvgExtractor.exe')) { continue }
-        if ($process.Identity.State -ne 'Verified' -or $process.Component -notin @('Launcher', 'LauncherDrop', 'LauncherSvgExtractor')) {
+        if ($leaf -inotmatch '^Launcher(?:-R\d+\.\d+(?:\.\d+){0,2})?\.exe$' -and
+            $leaf -notin @('LauncherDrop.exe', 'LauncherSvgExtractor.exe', 'LauncherIconBrowser.exe')) { continue }
+        if ($process.Identity.State -ne 'Verified' -or $process.Component -notin @('Launcher', 'LauncherDrop', 'LauncherSvgExtractor', 'LauncherIconBrowser')) {
             throw ('Cannot verify running Launcher process {0} at {1}; close it before installing.' -f $process.ProcessId, $process.Path)
         }
         if ($process.OwnerSid -ne $UserSid -or $process.SessionId -ne $SessionId -or !$process.CreationTimeUtc) {
@@ -41,6 +42,9 @@ function Get-LauncherInstallationTargets {
         }
         if ($process.Component -eq 'LauncherSvgExtractor') {
             throw 'SVG Extractor is running from the source or selected installation. Let its scan finish or stop it, then close SVG Extractor before installing.'
+        }
+        if ($process.Component -eq 'LauncherIconBrowser') {
+            throw 'Close Launcher Icon Browser in the source or selected installation before continuing.'
         }
         $process
     }

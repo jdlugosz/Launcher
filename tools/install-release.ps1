@@ -54,6 +54,7 @@ try {
         if (!(Test-Path -LiteralPath $file -PathType Leaf) -or
             ((Test-Path -LiteralPath $destination) -and !($activate -and !$name.StartsWith('examples\')))) { continue }
         if ($name -eq 'LauncherSvgExtractor.exe' -and (Get-LauncherEntry $destination)) { Assert-LauncherBundledExtractor $destination }
+        if ($name -eq 'LauncherIconBrowser.exe' -and (Get-LauncherEntry $destination)) { Assert-LauncherIconBrowser $destination }
         # Fixed payload basenames are unique, so transaction entries stay flat.
         $entry = [pscustomobject]@{
             Destination = $destination

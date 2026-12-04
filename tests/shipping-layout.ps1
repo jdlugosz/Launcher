@@ -10,6 +10,7 @@ param(
     [Parameter(Mandatory)][ValidatePattern('\A\d+\.\d+\.\d+\.\d+\z')][string] $DropVersion,
     [Parameter(Mandatory)][ValidatePattern('\A\d+\.\d+\.\d+\.\d+\z')][string] $SetupVersion,
     [Parameter(Mandatory)][ValidatePattern('\A\d+\.\d+\.\d+\.\d+\z')][string] $ExtractorVersion,
+    [Parameter(Mandatory)][ValidatePattern('\A\d+\.\d+\.\d+\.\d+\z')][string] $IconBrowserVersion,
     [string] $SignedExecutableDirectory,
     [string] $PackingListSignerSha256,
     [string] $LicenseFile,
@@ -43,6 +44,7 @@ $executableVersions = [ordered]@{
     $mainName = $displayVersion
     'LauncherDrop.exe' = $DropVersion
     'LauncherSvgExtractor.exe' = $ExtractorVersion
+    'LauncherIconBrowser.exe' = $IconBrowserVersion
     'Launcher Setup.exe' = $SetupVersion
 }
 $stageEntry = Get-Item -LiteralPath $stage -Force
@@ -63,7 +65,7 @@ foreach ($name in $entryPointContents.Keys) {
 }
 
 $required = @(
-    $mainName, 'LauncherDrop.exe', 'LauncherSvgExtractor.exe', 'Launcher Setup.exe', 'Launcher.default.toml', 'Launcher.installed.default.toml', 'README.txt', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt', 'Install.cmd', 'Install.ps1',
+    $mainName, 'LauncherDrop.exe', 'LauncherSvgExtractor.exe', 'LauncherIconBrowser.exe', 'Launcher Setup.exe', 'Launcher.default.toml', 'Launcher.installed.default.toml', 'README.txt', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt', 'Install.cmd', 'Install.ps1',
     'Discovery.ps1', 'Presentation.ps1', 'Deployment.ps1', 'Lifecycle.ps1', 'Processes.ps1', 'Worker.ps1', 'PortableProfile.ps1', 'WindowTextQuery.cs',
     'Maintenance.ps1', 'Uninstall.cmd', 'Registration.ps1',
     'examples/basic_colors.toml', 'examples/extra_colors.toml', 'examples/colors-light.toml', 'examples/colors-dark.toml',
@@ -112,6 +114,7 @@ $sources = @{
     $mainName = Join-Path $executableDirectory 'Launcher.exe'
     'LauncherDrop.exe' = Join-Path $executableDirectory 'LauncherDrop.exe'
     'LauncherSvgExtractor.exe' = Join-Path $executableDirectory 'LauncherSvgExtractor.exe'
+    'LauncherIconBrowser.exe' = Join-Path $executableDirectory 'LauncherIconBrowser.exe'
     'Launcher Setup.exe' = Join-Path $executableDirectory 'Launcher Setup.exe'
     'Launcher.default.toml' = Join-Path $source 'Launcher.toml'
     'Launcher.installed.default.toml' = Join-Path $binaryDirectory 'Launcher.installed.default.toml'

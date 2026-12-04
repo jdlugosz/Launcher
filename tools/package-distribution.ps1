@@ -81,6 +81,7 @@ try {
     $receipt.SetupVersion = $setupVersion
     $receipt.DropVersion = $cache.LAUNCHER_DROP_VERSION
     $receipt.ExtractorVersion = $cache.LAUNCHER_EXTRACTOR_VERSION
+    $receipt.IconBrowserVersion = $cache.LAUNCHER_ICON_BROWSER_VERSION
     $display = "$(([Version]$version).Major).$(([Version]$version).Minor)"
     if ($reservation.Revision -gt 0) { $display = "$version.$($reservation.Revision)" }
     elseif (([Version]$version).Build -ne 0) { $display += ".$(([Version]$version).Build)" }
@@ -108,19 +109,12 @@ try {
     $buildArguments = @('--build', $build, '--config', 'Release', '--target')
     # Build once so CTest exercises the same stamped binaries that go in the ZIP.
     if ($actualKind -eq 'Beta') { $buildArguments += 'all' }
-    if ($actualKind -eq 'Prerelease') { $buildArguments += 'LauncherIconBrowser' }
     Invoke-PackageTool $CMake ($buildArguments + 'LauncherShippingCheck')
     if ($actualKind -eq 'Beta') {
         Invoke-PackageTool $CTest @('--test-dir', $build, '-C', 'Release', '--output-on-failure', '--no-tests=error')
     }
     $archive = Join-Path $build "shipping\Release\Launcher-R$display-windows-x64.zip"
     if (!(Test-Path -LiteralPath $archive -PathType Leaf)) { throw "Checked package archive is missing: $archive" }
-    if ($actualKind -eq 'Prerelease') {
-        $browser = Join-Path $build 'Release\LauncherIconBrowser.exe'
-        $dogfoodBrowser = [IO.Path]::ChangeExtension($archive, '.IconBrowser.exe')
-        [IO.File]::Copy($browser, $dogfoodBrowser)
-        Write-Output "Dogfood Icon Browser: $dogfoodBrowser"
-    }
     $receipt.Status = 'Complete'
     $receipt.Archive = $archive
     $receipt.Sha256 = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash

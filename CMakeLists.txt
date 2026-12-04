@@ -37,7 +37,7 @@ project(Launcher VERSION 1.1.0 LANGUAGES CXX RC)
 set(LAUNCHER_PACKAGE_REVISION "0" CACHE STRING "Reserved fourth version component; zero for ordinary development builds")
 set(LAUNCHER_DROP_VERSION "1.1.0.54" CACHE STRING "Independent Launcher Drop file version")
 set(LAUNCHER_EXTRACTOR_VERSION "1.1.0.42" CACHE STRING "Independent SVG Extractor file version")
-set(LAUNCHER_ICON_BROWSER_VERSION "1.0.0.0" CACHE STRING "Independent Launcher Icon Browser file version")
+set(LAUNCHER_ICON_BROWSER_VERSION "1.0.0.2" CACHE STRING "Independent Launcher Icon Browser file version")
 set(LAUNCHER_SETUP_VERSION "1.1.0.55" CACHE STRING "Independent Launcher Setup file version")
 foreach(component IN ITEMS DROP EXTRACTOR ICON_BROWSER SETUP)
     set(version "${LAUNCHER_${component}_VERSION}")
@@ -935,6 +935,7 @@ if(NOT LAUNCHER_VERSION_TEST_HOOKS AND LAUNCHER_BUILD_INSTRUMENTATION STREQUAL "
         DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/build-html-guides.ps1"
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/html-guides.css"
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/drop-target/drop-icon.svg"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/icon-browser/icon-browser.svg"
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/advanced-icon-catalog/svg-extractor-icon.svg"
             "${CMAKE_CURRENT_SOURCE_DIR}/README.md"
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/drop-target/README.md"
@@ -983,11 +984,12 @@ if(NOT LAUNCHER_VERSION_TEST_HOOKS AND LAUNCHER_BUILD_INSTRUMENTATION STREQUAL "
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/advanced-icon-catalog/svg-extractor-icon.svg"
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/advanced-icon-catalog/svg-extractor.ico"
         COMMENT "Building the independently versioned SVG Extractor" VERBATIM)
-    add_dependencies(Launcher LauncherSvgExtractor)
+    add_dependencies(Launcher LauncherSvgExtractor LauncherIconBrowser)
     set(launcher_payload "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/Launcher.exe")
     set(drop_payload "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/LauncherDrop.exe")
     set(extractor_payload "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/LauncherSvgExtractor.exe")
-    set(launcher_payload_dependencies Launcher LauncherDrop LauncherSvgExtractor)
+    set(browser_payload "$<TARGET_FILE:LauncherIconBrowser>")
+    set(launcher_payload_dependencies Launcher LauncherDrop LauncherSvgExtractor LauncherIconBrowser)
     if(LAUNCHER_SIGN_EXE_SCRIPT)
         function(launcher_signed_executable output source target filename version)
             set(signed "${LAUNCHER_SIGNED_BUILD_DIRECTORY}/${filename}")
@@ -1004,11 +1006,12 @@ if(NOT LAUNCHER_VERSION_TEST_HOOKS AND LAUNCHER_BUILD_INSTRUMENTATION STREQUAL "
         launcher_signed_executable(launcher_payload "${launcher_payload}" Launcher Launcher.exe "${LAUNCHER_BINARY_VERSION}")
         launcher_signed_executable(drop_payload "${drop_payload}" LauncherDrop LauncherDrop.exe "${LAUNCHER_DROP_VERSION}")
         launcher_signed_executable(extractor_payload "${extractor_payload}" LauncherSvgExtractor LauncherSvgExtractor.exe "${LAUNCHER_EXTRACTOR_VERSION}")
-        add_custom_target(LauncherSignedPayload DEPENDS "${launcher_payload}" "${drop_payload}" "${extractor_payload}")
+        launcher_signed_executable(browser_payload "${browser_payload}" LauncherIconBrowser LauncherIconBrowser.exe "${LAUNCHER_ICON_BROWSER_VERSION}")
+        add_custom_target(LauncherSignedPayload DEPENDS "${launcher_payload}" "${drop_payload}" "${extractor_payload}" "${browser_payload}")
         list(APPEND launcher_payload_dependencies LauncherSignedPayload)
     endif()
     install(PROGRAMS "${launcher_payload}" DESTINATION . RENAME "${LAUNCHER_EXECUTABLE_NAME}")
-    install(PROGRAMS "${drop_payload}" "${extractor_payload}" DESTINATION .)
+    install(PROGRAMS "${drop_payload}" "${extractor_payload}" "${browser_payload}" DESTINATION .)
     install(FILES Launcher.toml DESTINATION . RENAME Launcher.default.toml)
     install(FILES "${LAUNCHER_INSTALLED_STARTER}" DESTINATION .)
     install(FILES ${LAUNCHER_EXAMPLE_FILES} DESTINATION examples)
@@ -1077,7 +1080,7 @@ if(LAUNCHER_VERSION_TEST_HOOKS OR NOT LAUNCHER_BUILD_INSTRUMENTATION STREQUAL ""
     add_custom_target(LauncherShippingCheck DEPENDS LauncherZip)
 else()
     set(component_versions -DropVersion "${LAUNCHER_DROP_VERSION}" -SetupVersion "${LAUNCHER_SETUP_VERSION}"
-        -ExtractorVersion "${LAUNCHER_EXTRACTOR_VERSION}")
+        -ExtractorVersion "${LAUNCHER_EXTRACTOR_VERSION}" -IconBrowserVersion "${LAUNCHER_ICON_BROWSER_VERSION}")
     add_custom_target(LauncherStage
         COMMAND "${LAUNCHER_POWERSHELL_EXECUTABLE}" -NoProfile -ExecutionPolicy Bypass
             -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/stage-shipping.ps1" -Action Stage

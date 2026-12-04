@@ -31,7 +31,7 @@ function Assert-SignedExecutable([string] $Path) {
 $sourcePath = [IO.Path]::GetFullPath($Source)
 $outputPath = [IO.Path]::GetFullPath($Output)
 $name = [IO.Path]::GetFileName($outputPath)
-if ($name -cnotin @('Launcher.exe', 'LauncherDrop.exe', 'LauncherSvgExtractor.exe', 'Launcher Setup.exe') -or
+if ($name -cnotin @('Launcher.exe', 'LauncherDrop.exe', 'LauncherSvgExtractor.exe', 'LauncherIconBrowser.exe', 'Launcher Setup.exe') -or
     [IO.Path]::GetFileName($sourcePath) -cne $name -or $outputPath -ieq $sourcePath) {
     throw 'Signing requires separate input and output paths for a shipping EXE.'
 }

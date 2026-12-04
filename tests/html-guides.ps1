@@ -24,7 +24,8 @@ function Reject([scriptblock]$Action, [string]$Reason) {
 $sources = @('README.md', 'tools/drop-target/README.md', 'docs/installer.md',
     'docs/svg-extractor.md', 'docs/advanced-icon-catalog.md', 'docs/file-locations.md',
     'docs/configuration.md', 'docs/launch-targets.md', 'docs/appearance.md')
-$toolIcons = @('tools/drop-target/drop-icon.svg', 'tools/advanced-icon-catalog/svg-extractor-icon.svg')
+$toolIcons = @('tools/drop-target/drop-icon.svg', 'tools/icon-browser/icon-browser.svg',
+    'tools/advanced-icon-catalog/svg-extractor-icon.svg')
 $inlineIconTags = @(foreach ($icon in $toolIcons) {
     $data = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $source $icon)))
     '<img src="data:image/svg+xml;base64,' + $data + '" alt="" width="52" height="52" />'
@@ -94,6 +95,9 @@ foreach ($name in @('Configuration.html', 'LaunchTargets.html', 'Appearance.html
     Check ($main.Contains('href="' + $name + '"')) "The Launcher guide does not link to $name offline."
 }
 Check ($main.Contains('href="FileLocations.html#read-search-order"') -and $main.Contains('href="SvgExtractor.html"')) 'Real bundled guide links were not mapped to their HTML counterparts.'
+$toolLinks = [regex]::Match($main, '(?s)<div class="tool-links">(?<links>.*?)</div>').Groups['links'].Value
+$toolTargets = @([regex]::Matches($toolLinks, 'href="([^"]+)"') | ForEach-Object { $_.Groups[1].Value })
+Check (($toolTargets -join '|') -ceq 'LauncherDrop.html|LaunchTargets.html#launcher-icon-browser|SvgExtractor.html') 'The tool links do not match the requested guide order.'
 Check ($main.Contains('(source checkout:') -and $main -notmatch 'href="(?:Agile-Well\.md|examples/Adobe-CC\.toml|docs/version-discovery-design\.md)') 'Unbundled source material remains a broken download link.'
 $drop = [IO.File]::ReadAllText((Join-Path $actualDocs 'LauncherDrop.html'))
 Check ($drop.Contains('href="FileLocations.html"')) 'A guide nested in the source tree did not map back to the included locations guide.'

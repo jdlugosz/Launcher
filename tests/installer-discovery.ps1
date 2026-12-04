@@ -311,6 +311,7 @@ try {
     [void](Add-Executable $scenario.LocalDestination 'Launcher-R1.2.exe')
     $helper = Add-Executable $scenario.LocalDestination 'LauncherDrop.exe' 'Verified' 'LauncherDrop'
     $extractor = Add-Executable $scenario.LocalDestination 'LauncherSvgExtractor.exe' 'Verified' 'LauncherSvgExtractor'
+    $browser = Add-Executable $scenario.LocalDestination 'LauncherIconBrowser.exe' 'Verified' 'LauncherIconBrowser'
     $other = Add-Executable (Join-Path $fixtureRoot 'portable-report')
     $foreign = Add-Executable $scenario.PackageDirectory 'LauncherOther.exe' 'Foreign'
     $script:fixtureProcesses = @(
@@ -320,7 +321,8 @@ try {
         [pscustomobject]@{ ProcessId = 204; Name = 'LauncherDrop.exe'; ExecutablePath = $helper; SessionId = 1 },
         [pscustomobject]@{ ProcessId = 205; Name = 'Launcher.exe'; ExecutablePath = $other; SessionId = 1 },
         [pscustomobject]@{ ProcessId = 206; Name = 'LauncherOther.exe'; ExecutablePath = $foreign; SessionId = 1 },
-        [pscustomobject]@{ ProcessId = 207; Name = 'LauncherSvgExtractor.exe'; ExecutablePath = $extractor; SessionId = 1 }
+        [pscustomobject]@{ ProcessId = 207; Name = 'LauncherSvgExtractor.exe'; ExecutablePath = $extractor; SessionId = 1 },
+        [pscustomobject]@{ ProcessId = 208; Name = 'LauncherIconBrowser.exe'; ExecutablePath = $browser; SessionId = 1 }
     )
     $result = Read-Scenario $scenario { $script:fixtureProcesses }
     $report = Format-LauncherDiscovery $result -SelectedDestination $scenario.LocalDestination
@@ -331,11 +333,12 @@ try {
     Check ($report.Contains($ignored + ' Ignored other installation | ' + $machine + ' | PID 203')) 'The other recognized installation must be marked ignored with its full path on the same line.'
     Check ($report.Contains($play + ' Portable currently running | ' + $source + ' | PID 201') -and $report.Contains($play + ' Portable currently running | ' + $other + ' | PID 205')) 'Source and elsewhere running copies must be marked portable.'
     Check ($report.Contains($ignored + ' Ignored companion | ' + $helper + ' | PID 204') -and $report.Contains($ignored + ' Ignored foreign or other program | ' + $foreign + ' | PID 206')) 'Companion and foreign process markers must include accessible text.'
-    foreach ($companion in @($helper, $extractor)) {
-        Check ($report.Contains($ignored + ' Ignored companion | ' + $companion + ' | version')) 'Both installed companions must have the same recognized companion status.'
+    foreach ($companion in @($helper, $extractor, $browser)) {
+        Check ($report.Contains($ignored + ' Ignored companion | ' + $companion + ' | version')) 'Installed tools must have the same recognized companion status.'
     }
     Check ($report.Contains($ignored + ' Ignored companion | ' + $extractor + ' | PID 207')) 'The running SVG Extractor must be labeled as a companion.'
-    foreach ($component in @('LauncherDrop', 'LauncherSvgExtractor')) {
+    Check ($report.Contains($ignored + ' Ignored companion | ' + $browser + ' | PID 208')) 'Running Icon Browser must be labeled as a companion.'
+    foreach ($component in @('LauncherDrop', 'LauncherSvgExtractor', 'LauncherIconBrowser')) {
         foreach ($state in @('Foreign', 'Special', 'Unknown')) {
             $path = Add-Executable (Join-Path $fixtureRoot ($component + '-' + $state)) ($component + '.exe') $state $component
             $identity = Get-LauncherExecutableIdentity $path $reader

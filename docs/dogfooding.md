@@ -35,10 +35,8 @@ is configured. To keep the ZIP as a deliverable, copy it outside the build tree
 and compare the copy's SHA-256 with the package driver's output. Keep the original
 ZIP filename and record the matching package receipt or source commit.
 
-The prerelease build also writes a matching `.IconBrowser.exe` file beside
-the ZIP for desktop use. Leave it beside the staged folder so
-`accept-build.ps1` can install it as `LauncherIconBrowser.exe`. Close the
-installed Icon Browser before accepting a build that includes it.
+The staged payload includes `LauncherIconBrowser.exe`. Close the installed
+Icon Browser before accepting the new build.
 
 In your regular desktop session, run the acceptance script from
 the source checkout. For package `1.1.0.50`, the command is

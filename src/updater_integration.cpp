@@ -45,7 +45,7 @@ constexpr wchar_t updater_key[] = L"Software\\Długosz\\Updater\\Client";
 constexpr wchar_t launcher_portable_page[] = L"https://updates.dlugosz.enterprises/downloads/launcher/";
 constexpr wchar_t updater_information_page[] = LAUNCHER_UPDATER_INFO_URL;
 constexpr UINT milliseconds_per_hour = 60 * 60 * 1000;
-constexpr UINT normal_check_delay = 23 * milliseconds_per_hour + milliseconds_per_hour / 2;
+constexpr UINT normal_check_delay = 24 * milliseconds_per_hour + milliseconds_per_hour / 4;
 constexpr UINT setup_check_delay = 5 * 60 * 1000;
 constexpr ULONGLONG ticks_per_millisecond = 10'000;
 constexpr ULONGLONG ticks_per_hour = milliseconds_per_hour * ticks_per_millisecond;
@@ -409,8 +409,8 @@ ULONGLONG review_reminder(const wchar_t* name) noexcept try {
     return 0;
 }
 
-constexpr UINT retry_delay(ULONGLONG deadline, ULONGLONG now) noexcept {
-    if (deadline <= now || deadline - now > ticks_per_day) { return 0; }
+constexpr UINT timer_delay(ULONGLONG deadline, ULONGLONG now) noexcept {
+    if (deadline <= now || deadline - now > normal_check_ticks) { return 0; }
     return static_cast<UINT>((deadline - now + ticks_per_millisecond - 1) / ticks_per_millisecond);
 }
 
@@ -420,17 +420,18 @@ constexpr ULONGLONG next_update_wake(ULONGLONG feed, ULONGLONG review, ULONGLONG
 }
 
 constexpr ULONGLONG retry_deadline(ULONGLONG retry, ULONGLONG now, bool newly_recorded) noexcept {
-    if (!retry || (retry > now && !retry_delay(retry, now))) { return 0; }
+    if (!retry || (retry > now && retry - now > ticks_per_day)) { return 0; }
     // Older Updaters recorded a 15–30 minute delay. A newly observed failure
     // still gets the full hour. A deadline already due can run on the next tick.
     return newly_recorded && retry > now ? std::max(retry, now + ticks_per_hour) : retry;
 }
 
-static_assert(retry_delay(retry_deadline(ticks_per_hour / 2 + 1, 1, true), 1) == milliseconds_per_hour);
-static_assert(retry_delay(retry_deadline(2 * ticks_per_hour + 1, 1, true), 1) == 2 * milliseconds_per_hour);
-static_assert(retry_delay(retry_deadline(ticks_per_hour / 2 + 1, 1, false), 1) == milliseconds_per_hour / 2);
+static_assert(timer_delay(retry_deadline(ticks_per_hour / 2 + 1, 1, true), 1) == milliseconds_per_hour);
+static_assert(timer_delay(retry_deadline(2 * ticks_per_hour + 1, 1, true), 1) == 2 * milliseconds_per_hour);
+static_assert(timer_delay(retry_deadline(ticks_per_hour / 2 + 1, 1, false), 1) == milliseconds_per_hour / 2);
 static_assert(retry_deadline(ticks_per_day + 2, 1, true) == 0 && retry_deadline(0, 1, true) == 0);
-static_assert(retry_delay(2, 1) == 1);
+static_assert(timer_delay(2, 1) == 1);
+static_assert(normal_check_ticks > ticks_per_day && timer_delay(normal_check_ticks + 1, 1) == normal_check_delay);
 static_assert(next_update_wake(100, 90, 95, 10) == 95);
 static_assert(next_update_wake(100, 90, 120, 10) == 100);
 static_assert(next_update_wake(100, 0, 0, 10) == 100);
@@ -504,7 +505,7 @@ bool AutomaticUpdateSchedule::refresh_retry(ULONGLONG now) noexcept {
 
 void AutomaticUpdateSchedule::schedule_next(HWND window, UINT_PTR timer, ULONGLONG now) const noexcept {
     const auto wake = next_update_wake(feed_wake_, review_reminder(review_reminder_value_), review_retry_after_, now);
-    const auto delay = wake <= now ? 1 : retry_delay(wake, now);
+    const auto delay = wake <= now ? 1 : timer_delay(wake, now);
     SetTimer(window, timer, delay ? delay : normal_check_delay, nullptr);
 }
 
@@ -544,7 +545,7 @@ void AutomaticUpdateSchedule::check(HWND window, UINT_PTR timer, UINT retry_chan
         if (retry_deadline_) { feed_wake_ = retry_deadline_; }
         else if (!first_check) { feed_wake_ = now + normal_check_ticks; }
     }
-    if (feed_wake_ <= now || feed_wake_ - now > ticks_per_day) {
+    if (!timer_delay(feed_wake_, now)) {
         feed_wake_ = now + normal_check_ticks;
         review_retry_after_ = now + review_retry_ticks;
 #if defined(LAUNCHER_USE_JMD_MODULES) && !defined(__INTELLISENSE__)

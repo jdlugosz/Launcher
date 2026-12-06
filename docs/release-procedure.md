@@ -206,8 +206,8 @@ page defined in `src/updater_integration.cpp`. Review both destinations when
 preparing an independent distribution.
 
 Installed Launcher looks for the updater about one second after startup and
-normally invokes it every 23½ hours while it stays open. If the Client is
-missing and automatic checks are enabled, Launcher offers setup once per
+normally invokes it every 24 hours and 15 minutes while it stays open. If the
+Client is missing and automatic checks are enabled, Launcher offers setup once per
 Windows user and install scope. Accepting the embedded bootstrap starts the
 first check as soon as Setup succeeds. Builds without an embedded bootstrap
 offer the download page and look for the installed Client every five minutes

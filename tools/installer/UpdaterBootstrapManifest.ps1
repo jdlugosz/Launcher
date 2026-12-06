@@ -103,3 +103,9 @@ function Confirm-UpdaterBootstrapSetup([IO.Stream] $Setup, $Manifest) {
         throw 'Updater Setup does not match the signed bootstrap manifest.'
     }
 }
+
+function Assert-UpdaterBootstrapCompatibleVersion([version] $Version) {
+    if ($Version -lt [version]'1.0.29') {
+        throw 'Updater Setup does not support the publisher command line.'
+    }
+}

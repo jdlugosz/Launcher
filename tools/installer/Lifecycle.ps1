@@ -307,7 +307,7 @@ function Get-LauncherRecoveryShortcutPlan {
         Path = Join-Path $parent 'Launcher Update History and Recovery.lnk'
         ProgramsFolder = $ProgramsFolder; Parent = $parent; TargetPath = $target
         WorkingDirectory = [IO.Path]::GetDirectoryName($target); InstallDirectory = $Registration.Directory
-        Arguments = 'launcher --recovery --scope ' + $(if ($machine) { 'machine' } else { 'user' })
+        Arguments = 'Dlugosz launcher --recovery --scope ' + $(if ($machine) { 'machine' } else { 'user' })
         Description = 'Review the last ' + $publisher + ' Launcher update'
         MatchIconLocation = ''
     }

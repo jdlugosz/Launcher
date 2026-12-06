@@ -68,6 +68,7 @@ try {
             Receive-UpdaterBootstrapDownload $manifestUrl $download 16KB
             $manifest = Read-UpdaterBootstrapManifest $download.ToArray() $certificate
         } finally { $download.Dispose() }
+        Assert-UpdaterBootstrapCompatibleVersion ([version]$manifest.Version)
         $setupUrl = $manifest.Url
         $publisherSha256 = $manifest.SignerSha256
     }
@@ -91,6 +92,13 @@ try {
     $signer = Get-UpdaterBootstrapSha256 $signature.SignerCertificate.RawData
     if ($signer -ne $publisherSha256) {
         throw 'Updater setup has an unexpected publisher certificate.'
+    }
+    $fileVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($path)
+    $setupVersion = [version]::new($fileVersion.ProductMajorPart, $fileVersion.ProductMinorPart,
+        $fileVersion.ProductBuildPart, $fileVersion.ProductPrivatePart)
+    Assert-UpdaterBootstrapCompatibleVersion $setupVersion
+    if ($manifest -and $setupVersion -ne [version]$manifest.Version) {
+        throw 'Updater Setup version does not match the signed bootstrap manifest.'
     }
 
     $process = Start-Process -FilePath $path -ArgumentList '/norestart', "UpdaterInstallScope=$InstallScope" -Wait -PassThru

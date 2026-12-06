@@ -52,6 +52,7 @@ constexpr ULONGLONG ticks_per_hour = milliseconds_per_hour * ticks_per_milliseco
 constexpr ULONGLONG ticks_per_day = 24 * ticks_per_hour;
 constexpr ULONGLONG normal_check_ticks = normal_check_delay * ticks_per_millisecond;
 constexpr ULONGLONG review_retry_ticks = 5 * ticks_per_hour / 60;
+constexpr std::array<unsigned int, 4> minimum_publisher_client{1, 0, 29, 0};
 
 using Handle = std::unique_ptr<void, decltype(&CloseHandle)>;
 
@@ -72,10 +73,8 @@ constexpr bool version_at_least(std::wstring_view version, const std::array<unsi
     return false;
 }
 
-bool supports_review_commands(bool machine_scope) {
-    return version_at_least(registry_string(machine_scope ? HKEY_LOCAL_MACHINE : HKEY_CURRENT_USER, updater_key, L"Version"),
-        {1, 0, 20, 0});
-}
+static_assert(!version_at_least(L"1.0.28.999", minimum_publisher_client) &&
+    version_at_least(L"1.0.29", minimum_publisher_client));
 
 Handle start_process(const fs::path& executable, std::wstring_view arguments, DWORD flags = 0, wchar_t* environment = nullptr,
         bool grant_foreground = false) {
@@ -95,7 +94,7 @@ Handle start_process(const fs::path& executable, std::wstring_view arguments, DW
 }
 
 Handle start_review_command(const fs::path& executable, bool machine_scope, std::wstring_view option) {
-    auto arguments = std::wstring(L"Launcher ") + std::wstring(option) + L" --scope ";
+    auto arguments = std::wstring(L"Dlugosz Launcher ") + std::wstring(option) + L" --scope ";
     arguments += machine_scope ? L"machine" : L"user";
     return start_process(executable, arguments);
 }
@@ -114,7 +113,7 @@ struct InstallScope {
 
 struct RegisteredUpdater {
     fs::path executable;
-    bool supports_update_check_options = false;
+    bool publisher_cli = false;
 };
 
 fs::path known_folder(REFKNOWNFOLDERID id) {
@@ -158,7 +157,7 @@ RegisteredUpdater registered_updater(const InstallScope& scope) {
             !normal_path(directory, true) || !normal_path(executable, false)) {
         return {};
     }
-    return {executable, version_at_least(version, {1, 0, 2, 0})};
+    return {executable, version_at_least(version, minimum_publisher_client)};
 }
 
 bool elevated_or_unknown() noexcept {
@@ -173,6 +172,7 @@ bool elevated_or_unknown() noexcept {
 #if defined(LAUNCHER_USE_JMD_MODULES) && !defined(__INTELLISENSE__)
 constexpr jmd::UpdaterProduct updater_product{
     .install_directory = L"Launcher",
+    .publisher = L"Dlugosz",
     .suite = L"Launcher",
     .display_name = L"Launcher",
     .portable_page = launcher_portable_page,
@@ -187,6 +187,7 @@ constexpr DWORD bootstrap_cancelled = 3;
 
 struct BootstrapRequest {
     InstallScope scope;
+    bool manual;
     HWND owner = nullptr;
 
     HWND anchor() const noexcept {
@@ -226,10 +227,10 @@ DWORD about_process_id(HWND owner) noexcept {
 }
 
 bool start_updater(const RegisteredUpdater& updater, const InstallScope& scope, bool manual, HWND owner = nullptr) {
-    if (updater.executable.empty() || (!manual && !updater.supports_update_check_options)) { return false; }
-    auto arguments = std::wstring(manual ? L"Launcher --check --scope " : L"Launcher --scope ") + std::wstring(scope.argument);
+    if (!updater.publisher_cli) { return false; }
+    auto arguments = std::wstring(manual ? L"Dlugosz Launcher --check --scope " : L"Dlugosz Launcher --scope ") + std::wstring(scope.argument);
     const auto process_id = manual ? about_process_id(owner) : 0;
-    if (process_id && updater.supports_update_check_options) {
+    if (process_id) {
         arguments += L" --anchor " + std::to_wstring(reinterpret_cast<UINT_PTR>(owner)) + L" " + std::to_wstring(process_id);
     }
     return start_process(updater.executable, arguments, 0, nullptr, process_id && GetForegroundWindow() == owner) != nullptr;
@@ -320,7 +321,7 @@ void CALLBACK finish_bootstrap(PTP_CALLBACK_INSTANCE, void* context) noexcept {
         DWORD status = 1;
         if (process && WaitForSingleObject(process.get(), INFINITE) == WAIT_OBJECT_0 && GetExitCodeProcess(process.get(), &status)) {
             if (status == bootstrap_cancelled ||
-                    (status == 0 && start_updater(registered_updater(request->scope), request->scope, true, request->anchor()))) {
+                    (status == 0 && start_updater(registered_updater(request->scope), request->scope, request->manual, request->anchor()))) {
                 return;
             }
         }
@@ -332,18 +333,20 @@ void CALLBACK finish_bootstrap(PTP_CALLBACK_INSTANCE, void* context) noexcept {
     }
 }
 
-bool offer_bootstrap_setup(HWND owner, InstallScope scope) {
+bool offer_bootstrap_setup(HWND owner, InstallScope scope, bool manual, bool upgrade) {
+    const auto* prompt = upgrade
+        ? L"Launcher needs a newer Shared Updater Client. Download it and open Setup?"
+        : L"Download Shared Updater Client and open its setup program?";
+    const auto* instruction = scope.registry == HKEY_LOCAL_MACHINE ? L" Use \"All users\" in Setup." : L" Use \"Just me\" in Setup.";
+    const auto message = std::wstring(prompt) + instruction;
     if (bootstrap_pending.test_and_set()) { return true; }
-    const auto prompt = scope.registry == HKEY_LOCAL_MACHINE
-        ? L"Download Shared Updater Client and open its setup program? Use \"All users\" in Setup."
-        : L"Download Shared Updater Client and open its setup program? Use \"Just me\" in Setup.";
-    if (MessageBoxW(owner, prompt, L"Launcher",
+    if (MessageBoxW(owner, message.c_str(), L"Launcher",
             MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) {
         bootstrap_pending.clear();
         return true;
     }
     try {
-        auto request = std::unique_ptr<BootstrapRequest>(new BootstrapRequest{std::move(scope)});
+        auto request = std::unique_ptr<BootstrapRequest>(new BootstrapRequest{std::move(scope), manual});
         if (about_process_id(owner) && SetPropW(owner, bootstrap_anchor_property, request.get())) { request->owner = owner; }
         auto* submitted = request.release();
         if (TrySubmitThreadpoolCallback(finish_bootstrap, submitted, nullptr)) { return true; }
@@ -358,14 +361,16 @@ bool offer_bootstrap_setup(HWND owner, InstallScope scope) {
 
 // Returns true when the user is completing setup from the download page.
 bool offer_automatic_bootstrap(HWND owner, const FileLookup& files) {
-    const auto scope = installed_scope(files.installation_scope());
-    if (!scope.registry || elevated_or_unknown() || !registered_updater(scope).executable.empty()) { return false; }
+    auto scope = installed_scope(files.installation_scope());
+    if (!scope.registry || elevated_or_unknown()) { return false; }
+    const auto updater = registered_updater(scope);
+    if (updater.publisher_cli) { return false; }
     const bool machine_scope = scope.registry == HKEY_LOCAL_MACHINE;
     if (!updater_settings::automatic_checks_enabled(HKEY_CURRENT_USER) ||
             !updater_settings::claim_bootstrap_offer(HKEY_CURRENT_USER, machine_scope)) { return false; }
 
     if (LAUNCHER_UPDATER_BOOTSTRAP_ENABLED) {
-        check_for_updates(owner, files);
+        offer_bootstrap_setup(owner, std::move(scope), false, !updater.executable.empty());
         return false;
     }
 
@@ -518,16 +523,17 @@ void AutomaticUpdateSchedule::check(HWND window, UINT_PTR timer, UINT retry_chan
     review_reminder_value_ = nullptr;
     if (files.portable()) { return; }
 #if defined(LAUNCHER_USE_JMD_MODULES) && !defined(__INTELLISENSE__)
-    const auto updater = jmd::find_automatic_updater(files.executable(), updater_product.install_directory);
+    const auto updater = jmd::find_automatic_updater(files.executable(), updater_product);
     const auto machine_scope = updater.machine_scope;
+    const bool updater_ready = !updater.executable.empty();
 #else
     const auto scope = installed_scope(files.installation_scope());
     if (scope.programs.empty() || elevated_or_unknown()) { return; }
     const auto updater = registered_updater(scope);
-    if (!updater.executable.empty() && !updater.supports_update_check_options) { return; }
     const auto machine_scope = scope.registry == HKEY_LOCAL_MACHINE;
+    const bool updater_ready = updater.publisher_cli;
 #endif
-    if (updater.executable.empty()) {
+    if (!updater_ready) {
         if (awaiting_updater_install_ || offer_automatic_bootstrap(window, files)) {
             awaiting_updater_install_ = true;
             SetTimer(window, timer, setup_check_delay, nullptr);
@@ -536,9 +542,7 @@ void AutomaticUpdateSchedule::check(HWND window, UINT_PTR timer, UINT retry_chan
     }
     awaiting_updater_install_ = false;
 
-    if (supports_review_commands(machine_scope)) {
-        review_reminder_value_ = machine_scope ? L"ReviewReminder.AllUsers" : L"ReviewReminder.JustMe";
-    }
+    review_reminder_value_ = machine_scope ? L"ReviewReminder.AllUsers" : L"ReviewReminder.JustMe";
     if (!watch_) {
         auto watch = std::make_unique<Watch>(window, retry_changed_message);
         if (watch->start()) { watch_ = std::move(watch); }
@@ -553,7 +557,7 @@ void AutomaticUpdateSchedule::check(HWND window, UINT_PTR timer, UINT retry_chan
         feed_wake_ = now + normal_check_ticks;
         review_retry_after_ = now + review_retry_ticks;
 #if defined(LAUNCHER_USE_JMD_MODULES) && !defined(__INTELLISENSE__)
-        jmd::start_automatic_update_check(updater, updater_product.suite);
+        (void)jmd::start_automatic_update_check(updater, updater_product);
 #else
         start_updater(updater, scope, false);
 #endif
@@ -588,8 +592,9 @@ void AutomaticUpdateSchedule::stop() noexcept {
 bool check_for_updates(HWND owner, const FileLookup& files) noexcept try {
     if (LAUNCHER_UPDATER_BOOTSTRAP_ENABLED && !files.portable()) {
         auto scope = installed_scope(files.installation_scope());
-        if (scope.registry && !elevated_or_unknown() && registered_updater(scope).executable.empty()) {
-            return offer_bootstrap_setup(owner, std::move(scope));
+        if (scope.registry && !elevated_or_unknown()) {
+            const auto updater = registered_updater(scope);
+            if (!updater.publisher_cli) { return offer_bootstrap_setup(owner, std::move(scope), true, !updater.executable.empty()); }
         }
     }
 #if defined(LAUNCHER_USE_JMD_MODULES) && !defined(__INTELLISENSE__)
@@ -602,7 +607,7 @@ bool check_for_updates(HWND owner, const FileLookup& files) noexcept try {
     const bool elevated = elevated_or_unknown();
     if (elevated && scope.registry == HKEY_CURRENT_USER) { return open_page(owner, updater_information_page); }
     const auto updater = registered_updater(scope);
-    if (!updater.executable.empty()) {
+    if (updater.publisher_cli) {
         return start_updater(updater, scope, true, owner) || open_page(owner, updater_information_page);
     }
 
@@ -615,15 +620,17 @@ bool check_for_updates(HWND owner, const FileLookup& files) noexcept try {
 HANDLE start_review_status_query(const FileLookup& files) noexcept try {
     if (files.portable()) { return nullptr; }
 #if defined(LAUNCHER_USE_JMD_MODULES) && !defined(__INTELLISENSE__)
-    const auto updater = jmd::find_automatic_updater(files.executable(), updater_product.install_directory);
+    const auto updater = jmd::find_automatic_updater(files.executable(), updater_product);
     const auto machine_scope = updater.machine_scope;
+    const bool updater_ready = !updater.executable.empty();
 #else
     const auto scope = installed_scope(files.installation_scope());
     if (scope.programs.empty() || elevated_or_unknown()) { return nullptr; }
     const auto updater = registered_updater(scope);
     const auto machine_scope = scope.registry == HKEY_LOCAL_MACHINE;
+    const bool updater_ready = updater.publisher_cli;
 #endif
-    if (updater.executable.empty() || !supports_review_commands(machine_scope)) { return nullptr; }
+    if (!updater_ready) { return nullptr; }
     return start_review_command(updater.executable, machine_scope, L"--review-status").release();
 } catch (...) {
     return nullptr;

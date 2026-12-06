@@ -206,10 +206,12 @@ page defined in `src/updater_integration.cpp`. Review both destinations when
 preparing an independent distribution.
 
 Installed Launcher looks for the updater about one second after startup and
-normally invokes it every 24 hours and 15 minutes while it stays open. If the
-Client is missing and automatic checks are enabled, Launcher offers setup once per
-Windows user and install scope. Accepting the embedded bootstrap starts the
-first check as soon as Setup succeeds. Builds without an embedded bootstrap
+normally invokes it every 24 hours and 15 minutes while it stays open. Launcher
+requires Updater Client 1.0.29 or later for the publisher command line. If the
+Client is missing or older and automatic checks are enabled, Launcher offers
+setup once per Windows user and install scope. Accepting the embedded bootstrap
+starts the first automatic check as soon as Setup succeeds. The bootstrap verifies
+that Setup supports the publisher command line before launching it. Builds without an embedded bootstrap
 offer the download page and look for the installed Client every five minutes
 after opening it. **About → Check now** remains available after dismissal.
 

@@ -55,6 +55,10 @@ try {
     }
     $first = New-Envelope $manifest $key
     $accepted = Read-UpdaterBootstrapManifest $first $certificate.RawData $now
+    Assert-Rejected { Assert-UpdaterBootstrapCompatibleVersion ([version]$accepted.Version) } 'does not support the publisher'
+    Assert-UpdaterBootstrapCompatibleVersion ([version]'1.0.29')
+    Assert-UpdaterBootstrapCompatibleVersion ([version]'1.0.29.0')
+    Assert-UpdaterBootstrapCompatibleVersion ([version]'1.1.0.0')
     $setupStream = [IO.MemoryStream]::new($setup)
     $wrongSetup = [IO.MemoryStream]::new([byte[]]@(1, 2, 3, 4, 6))
     try {

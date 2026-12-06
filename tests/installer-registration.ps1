@@ -87,7 +87,7 @@ Check (![IO.File]::Exists($oldRecovery.Path) -and
     [IO.File]::ReadAllText($otherProduct) -ceq 'Unrelated publisher shortcut fixture') `
     'Setup must migrate the owned recovery link without touching another product in the publisher folder.'
 $link = Read-LauncherStartMenuShortcut $recovery.Path
-Check ($link.Arguments -ceq 'launcher --recovery --scope user' -and $link.TargetPath -ceq $recovery.TargetPath -and
+Check ($link.Arguments -ceq 'Dlugosz launcher --recovery --scope user' -and $link.TargetPath -ceq $recovery.TargetPath -and
     $link.WorkingDirectory -ceq [IO.Path]::GetDirectoryName($link.TargetPath) -and $link.IconLocation -ceq $icon -and
     ![IO.File]::Exists($link.TargetPath)) `
     'The personal shortcut must retain its exact scope, icon and standard Updater target before Updater is installed.'

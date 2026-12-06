@@ -593,7 +593,7 @@ bool check_for_updates(HWND owner, const FileLookup& files) noexcept try {
         }
     }
 #if defined(LAUNCHER_USE_JMD_MODULES) && !defined(__INTELLISENSE__)
-    return jmd::check_for_updates(updater_product, files.executable(), files.portable(), owner);
+    return jmd::update_request_handled(jmd::check_for_updates(updater_product, files.executable(), files.portable(), owner));
 #else
     if (files.portable()) { return open_page(owner, launcher_portable_page); }
     auto scope = installed_scope(files.installation_scope());

@@ -366,11 +366,12 @@ bool offer_automatic_bootstrap(HWND owner, const FileLookup& files) {
     const auto updater = registered_updater(scope);
     if (updater.publisher_cli) { return false; }
     const bool machine_scope = scope.registry == HKEY_LOCAL_MACHINE;
+    const bool upgrade = !updater.executable.empty();
     if (!updater_settings::automatic_checks_enabled(HKEY_CURRENT_USER) ||
-            !updater_settings::claim_bootstrap_offer(HKEY_CURRENT_USER, machine_scope)) { return false; }
+            !updater_settings::claim_bootstrap_offer(HKEY_CURRENT_USER, machine_scope, upgrade)) { return false; }
 
     if (LAUNCHER_UPDATER_BOOTSTRAP_ENABLED) {
-        offer_bootstrap_setup(owner, std::move(scope), false, !updater.executable.empty());
+        offer_bootstrap_setup(owner, std::move(scope), false, upgrade);
         return false;
     }
 

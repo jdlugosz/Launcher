@@ -79,15 +79,17 @@ inline bool automatic_checks_enabled(HKEY user) {
     return defaults_migrated || registry_dword(user, updater_settings_key, L"CadenceDays").value_or(1) != 0;
 }
 
-inline bool claim_bootstrap_offer(HKEY user, bool machine_scope) noexcept {
-    const auto path = machine_scope
-        ? L"Software\\Długosz\\Updater\\Publishers\\dlugosz\\launcher\\BootstrapOffered.AllUsers"
-        : L"Software\\Długosz\\Updater\\Publishers\\dlugosz\\launcher\\BootstrapOffered.JustMe";
+inline bool claim_bootstrap_offer(HKEY user, bool machine_scope, bool publisher_cli_upgrade = false) noexcept {
+    const auto path = publisher_cli_upgrade
+        ? (machine_scope ? L"Software\\Długosz\\Updater\\Publishers\\dlugosz\\launcher\\PublisherCliUpgradeOffered.AllUsers"
+                         : L"Software\\Długosz\\Updater\\Publishers\\dlugosz\\launcher\\PublisherCliUpgradeOffered.JustMe")
+        : (machine_scope ? L"Software\\Długosz\\Updater\\Publishers\\dlugosz\\launcher\\BootstrapOffered.AllUsers"
+                         : L"Software\\Długosz\\Updater\\Publishers\\dlugosz\\launcher\\BootstrapOffered.JustMe");
     const auto legacy = machine_scope
         ? L"Software\\Długosz\\Updater\\launcher\\BootstrapOffered.AllUsers"
         : L"Software\\Długosz\\Updater\\launcher\\BootstrapOffered.JustMe";
     HKEY key = nullptr;
-    if (RegOpenKeyExW(user, legacy, 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &key) == ERROR_SUCCESS) {
+    if (!publisher_cli_upgrade && RegOpenKeyExW(user, legacy, 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &key) == ERROR_SUCCESS) {
         RegCloseKey(key);
         return false;
     }

@@ -64,6 +64,10 @@ TEST_CASE("Updater setup is offered once per install scope", "[updater-bootstrap
     CHECK_FALSE(claim_bootstrap_offer(registry.key(), true));
     CHECK(claim_bootstrap_offer(registry.key(), false));
     CHECK_FALSE(claim_bootstrap_offer(registry.key(), false));
+    CHECK(claim_bootstrap_offer(registry.key(), true, true));
+    CHECK_FALSE(claim_bootstrap_offer(registry.key(), true, true));
+    CHECK(claim_bootstrap_offer(registry.key(), false, true));
+    CHECK_FALSE(claim_bootstrap_offer(registry.key(), false, true));
 }
 
 TEST_CASE("Updater setup respects the effective automatic check cadence", "[updater-bootstrap]") {

@@ -84,3 +84,22 @@ TEST_CASE("Updater setup respects the effective automatic check cadence", "[upda
     registry.track(launcher_update_state, L"Beta");
     CHECK(automatic_checks_enabled(registry.key()));
 }
+
+TEST_CASE("Updater observes publisher state after migrating legacy preferences", "[updater-bootstrap]") {
+    const TestRegistry registry;
+    registry.cadence(legacy_launcher_update_state, L"CadenceDays", 0);
+    CHECK_FALSE(automatic_checks_enabled(registry.key()));
+    registry.cadence(launcher_update_state, migration_value, 1);
+    CHECK(automatic_checks_enabled(registry.key()));
+
+    HKEY watcher = nullptr;
+    REQUIRE(RegOpenKeyExW(registry.key(), launcher_update_state, 0, KEY_NOTIFY | KEY_WOW64_64KEY, &watcher) == ERROR_SUCCESS);
+    const HANDLE changed = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    REQUIRE(changed != nullptr);
+    CHECK(RegNotifyChangeKeyValue(watcher, FALSE, REG_NOTIFY_CHANGE_LAST_SET, changed, TRUE) == ERROR_SUCCESS);
+    registry.cadence(launcher_update_state, L"LastSuccessfulAutomaticCheckDay", 20);
+    CHECK(WaitForSingleObject(changed, 1000) == WAIT_OBJECT_0);
+    CHECK(launcher_state_dword(registry.key(), L"LastSuccessfulAutomaticCheckDay") == DWORD{20});
+    RegCloseKey(watcher);
+    CloseHandle(changed);
+}

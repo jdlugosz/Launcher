@@ -49,7 +49,8 @@ function Set-LauncherInstallUpdateTrack {
     if ($DistributionKind -eq 'Release') { return }
     $target = if ($DistributionKind -eq 'Beta') { 'beta' } else { 'development' }
     $updaterPath = 'Software\D' + [char]0x0142 + 'ugosz\Updater'
-    $suitePath = $updaterPath + '\launcher'
+    $publisherPath = $updaterPath + '\Publishers\dlugosz'
+    $suitePath = $publisherPath + '\launcher'
     # The wizard calls this in the initiating account after deployment, including
     # when the separate program-file worker ran under another administrator.
     $ownsRoot = $null -eq $CurrentUser
@@ -59,12 +60,24 @@ function Set-LauncherInstallUpdateTrack {
     }
     $suite = $null
     $updater = $null
+    $publisher = $null
     try {
         $literal = [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames
         $suite = $CurrentUser.OpenSubKey($suitePath)
         $track = $null
         if ($suite) { $track = $suite.GetValue('Track', $null, $literal) }
+        if ($null -eq $track -and (!$suite -or $suite.GetValue('PublisherStateMigrated') -ne 1)) {
+            $legacySuite = $CurrentUser.OpenSubKey($updaterPath + '\launcher')
+            if ($legacySuite) {
+                try { $track = $legacySuite.GetValue('Track', $null, $literal) }
+                finally { $legacySuite.Dispose() }
+            }
+        }
         if ($null -eq $track) {
+            $publisher = $CurrentUser.OpenSubKey($publisherPath)
+            if ($publisher) { $track = $publisher.GetValue('Track', $null, $literal) }
+        }
+        if ($null -eq $track -and (!$publisher -or $publisher.GetValue('PublisherStateMigrated') -ne 1)) {
             $updater = $CurrentUser.OpenSubKey($updaterPath)
             if ($updater) { $track = $updater.GetValue('Track', $null, $literal) }
         }
@@ -79,6 +92,7 @@ function Set-LauncherInstallUpdateTrack {
         return $target
     } finally {
         if ($updater) { $updater.Dispose() }
+        if ($publisher) { $publisher.Dispose() }
         if ($suite) { $suite.Dispose() }
         if ($ownsRoot) { $CurrentUser.Dispose() }
     }

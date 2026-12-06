@@ -388,13 +388,17 @@ ULONGLONG automatic_retry() noexcept {
     ULONGLONG retry = 0;
     DWORD bytes = sizeof(retry);
     constexpr DWORD flags = RRF_RT_REG_QWORD | RRF_SUBKEY_WOW6464KEY;
-    return RegGetValueW(HKEY_CURRENT_USER, launcher_update_state, automatic_retry_after, flags, nullptr, &retry, &bytes) == ERROR_SUCCESS &&
-        bytes == sizeof(retry) ? retry : 0;
+    if (RegGetValueW(HKEY_CURRENT_USER, launcher_update_state, automatic_retry_after, flags, nullptr, &retry, &bytes) == ERROR_SUCCESS)
+        return retry;
+    if (updater_settings::launcher_state_migrated(HKEY_CURRENT_USER)) { return 0; }
+    bytes = sizeof(retry);
+    return RegGetValueW(HKEY_CURRENT_USER, updater_settings::legacy_launcher_update_state, automatic_retry_after,
+        flags, nullptr, &retry, &bytes) == ERROR_SUCCESS ? retry : 0;
 }
 
 ULONGLONG review_reminder(const wchar_t* name) noexcept try {
     if (!name) { return 0; }
-    const auto value = registry_string(HKEY_CURRENT_USER, launcher_update_state, name);
+    const auto value = updater_settings::launcher_state_string(HKEY_CURRENT_USER, name);
     const auto separator = value.find(L'|');
     if (separator == value.npos || separator == 0 || separator + 1 == value.size()) { return 0; }
     ULONGLONG deadline = 0;
@@ -626,11 +630,8 @@ HANDLE start_review_status_query(const FileLookup& files) noexcept try {
 }
 
 std::wstring last_automatic_check_text() {
-    constexpr DWORD flags = RRF_RT_REG_DWORD | RRF_SUBKEY_WOW6464KEY;
-    DWORD checked = 0;
-    DWORD bytes = sizeof(checked);
-    if (RegGetValueW(HKEY_CURRENT_USER, launcher_update_state, automatic_check_day, flags, nullptr, &checked, &bytes) != ERROR_SUCCESS ||
-            bytes != sizeof(checked) || checked == 0) {
+    const auto checked = updater_settings::launcher_state_dword(HKEY_CURRENT_USER, automatic_check_day).value_or(0);
+    if (checked == 0) {
         return L"Last checked for updates: never";
     }
     const auto today = current_filetime() / ticks_per_day;

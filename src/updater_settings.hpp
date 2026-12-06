@@ -10,7 +10,10 @@
 namespace launcher::updater_settings {
 
 inline constexpr wchar_t updater_settings_key[] = L"Software\\Długosz\\Updater";
-inline constexpr wchar_t launcher_update_state[] = L"Software\\Długosz\\Updater\\launcher";
+inline constexpr wchar_t dlugosz_update_state[] = L"Software\\Długosz\\Updater\\Publishers\\dlugosz";
+inline constexpr wchar_t launcher_update_state[] = L"Software\\Długosz\\Updater\\Publishers\\dlugosz\\launcher";
+inline constexpr wchar_t legacy_launcher_update_state[] = L"Software\\Długosz\\Updater\\launcher";
+inline constexpr wchar_t migration_value[] = L"PublisherStateMigrated";
 
 inline std::wstring registry_string(HKEY root, const wchar_t* key, const wchar_t* name) {
     constexpr DWORD flags = RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY;
@@ -38,9 +41,27 @@ inline std::optional<DWORD> registry_dword(HKEY root, const wchar_t* key, const 
     return std::nullopt;
 }
 
+inline bool launcher_state_migrated(HKEY user) noexcept {
+    return registry_dword(user, launcher_update_state, migration_value) == DWORD{1};
+}
+
+inline std::wstring launcher_state_string(HKEY user, const wchar_t* name) {
+    auto value = registry_string(user, launcher_update_state, name);
+    if (value.empty() && !launcher_state_migrated(user))
+        value = registry_string(user, legacy_launcher_update_state, name);
+    return value;
+}
+
+inline std::optional<DWORD> launcher_state_dword(HKEY user, const wchar_t* name) noexcept {
+    const auto value = registry_dword(user, launcher_update_state, name);
+    return value || launcher_state_migrated(user) ? value : registry_dword(user, legacy_launcher_update_state, name);
+}
+
 inline bool automatic_checks_enabled(HKEY user) {
-    auto track = registry_string(user, launcher_update_state, L"Track");
-    if (track.empty()) { track = registry_string(user, updater_settings_key, L"Track"); }
+    const bool defaults_migrated = registry_dword(user, dlugosz_update_state, migration_value) == DWORD{1};
+    auto track = launcher_state_string(user, L"Track");
+    if (track.empty()) { track = registry_string(user, dlugosz_update_state, L"Track"); }
+    if (track.empty() && !defaults_migrated) { track = registry_string(user, updater_settings_key, L"Track"); }
     if (track.empty()) { track = L"release"; }
 
     // Match the Client's track-specific, suite-wide, then user-wide lookup.
@@ -52,16 +73,24 @@ inline bool automatic_checks_enabled(HKEY user) {
         track_cadence += hex[character >> 4];
         track_cadence += hex[character & 0xF];
     }
-    if (const auto days = registry_dword(user, launcher_update_state, track_cadence.c_str())) { return *days != 0; }
-    if (const auto days = registry_dword(user, launcher_update_state, L"CadenceDays")) { return *days != 0; }
-    return registry_dword(user, updater_settings_key, L"CadenceDays").value_or(1) != 0;
+    if (const auto days = launcher_state_dword(user, track_cadence.c_str())) { return *days != 0; }
+    if (const auto days = launcher_state_dword(user, L"CadenceDays")) { return *days != 0; }
+    if (const auto days = registry_dword(user, dlugosz_update_state, L"CadenceDays")) { return *days != 0; }
+    return defaults_migrated || registry_dword(user, updater_settings_key, L"CadenceDays").value_or(1) != 0;
 }
 
 inline bool claim_bootstrap_offer(HKEY user, bool machine_scope) noexcept {
     const auto path = machine_scope
+        ? L"Software\\Długosz\\Updater\\Publishers\\dlugosz\\launcher\\BootstrapOffered.AllUsers"
+        : L"Software\\Długosz\\Updater\\Publishers\\dlugosz\\launcher\\BootstrapOffered.JustMe";
+    const auto legacy = machine_scope
         ? L"Software\\Długosz\\Updater\\launcher\\BootstrapOffered.AllUsers"
         : L"Software\\Długosz\\Updater\\launcher\\BootstrapOffered.JustMe";
     HKEY key = nullptr;
+    if (RegOpenKeyExW(user, legacy, 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &key) == ERROR_SUCCESS) {
+        RegCloseKey(key);
+        return false;
+    }
     DWORD disposition = 0;
     // Creating a key atomically lets only one Launcher instance show the offer.
     if (RegCreateKeyExW(user, path, 0, nullptr, REG_OPTION_NON_VOLATILE,

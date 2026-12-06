@@ -216,7 +216,7 @@ $hive = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
     [Microsoft.Win32.RegistryHive]::CurrentUser, [Microsoft.Win32.RegistryView]::Registry64)
 $registryFixture = 'Software\LauncherSetupTrackTest-' + [Guid]::NewGuid().ToString('N')
 $updaterPath = 'Software\D' + [char]0x0142 + 'ugosz\Updater'
-$suitePath = $updaterPath + '\launcher'
+$suitePath = $updaterPath + '\Publishers\dlugosz\launcher'
 $scenarios = @(
     @{ Name = 'fresh-beta'; Kind = 'Beta'; Scope = 'AllUsers'; Expected = 'beta' }
     @{ Name = 'release-to-beta'; Kind = 'Beta'; Track = 'release'; Expected = 'beta' }

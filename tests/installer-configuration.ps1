@@ -10,6 +10,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if (!$InstallerDirectory) { $InstallerDirectory = Join-Path $PSScriptRoot '..\tools\installer' }
 . (Join-Path $InstallerDirectory 'PortableProfile.ps1')
+. (Join-Path $InstallerDirectory 'Discovery.ps1')
 . (Join-Path $InstallerDirectory 'Registration.ps1')
 . (Join-Path $InstallerDirectory 'Worker.ps1')
 

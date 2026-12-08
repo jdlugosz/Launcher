@@ -676,7 +676,7 @@ Check ($packageOnly.PackageVersion -ceq '1.1.0.10' -and $packageOnly.PackageBuil
 # Make two genuine archives with separate in-memory signing keys, but use the
 # production verification, cleanup, repair and archive restore entry points.
 function New-SignedReviewPackage([string]$Version, [string]$Kind, [byte[]]$Certificate,
-    [Security.Cryptography.RSA]$Key, [byte[]]$AdditionalCertificate) {
+    [Security.Cryptography.RSA]$Key, [byte[]]$AdditionalCertificate, [string]$ReuseMain, [switch]$Numbered) {
     $build = 'launcher-fixture-' + $Version.Replace('.', '-')
     $root = Join-Path $run $build
     $payloadRoot = Join-Path $root 'payload'
@@ -685,8 +685,11 @@ function New-SignedReviewPackage([string]$Version, [string]$Kind, [byte[]]$Certi
     $sourcePackage = NewPackage "source-$build"
     Move-Item -LiteralPath $sourcePackage -Destination $package
     $main = Join-Path $package 'Launcher.exe'
-    [LauncherSetup.DeploymentVersionFixture]::Configure($main, $Version, $Kind)
-    [IO.File]::Move($main, (Join-Path $package "Launcher-R$Version.exe"))
+    if ($ReuseMain) { [IO.File]::Copy($ReuseMain, $main, $true) }
+    else { [LauncherSetup.DeploymentVersionFixture]::Configure($main, $Version, $Kind) }
+    $label = if ($Numbered) { Get-LauncherVersionLabel ([Diagnostics.FileVersionInfo]::GetVersionInfo($main)) } else { $Version }
+    $name = "Launcher-R$label.exe"
+    [IO.File]::Move($main, (Join-Path $package $name))
     [IO.File]::AppendAllText((Join-Path $package 'LauncherSvgExtractor.exe'), $build)
     $certPath = Join-Path $package 'ArchiveSigner.cer'
     [IO.File]::WriteAllBytes($certPath, $Certificate)
@@ -698,6 +701,13 @@ function New-SignedReviewPackage([string]$Version, [string]$Kind, [byte[]]$Certi
     WriteText (Join-Path $package 'Launcher.archive.json') (@{
         SchemaVersion = 1; Package = 'launcher'; Build = $build; Platform = 'windows-x64'; Version = $Version
     } | ConvertTo-Json -Compress)
+    if ($Numbered) {
+        $metadata = Join-Path $package 'Launcher.package.json'
+        WriteText $metadata (@{ SchemaVersion = 1; Package = 'launcher'; Build = $build; Version = $Version
+            Executable = $name; Distribution = $Kind } | ConvertTo-Json -Compress)
+        WriteText (Join-Path $package 'Launcher.payload.sha256') ("Launcher Setup payload v1`n" + (Hash $metadata).ToLowerInvariant() + " *Launcher.package.json`n")
+        WriteText (Join-Path $package 'README.txt') "Documentation from package $Version."
+    }
     $zip = Join-Path $root 'package.zip'
     [IO.Compression.ZipFile]::CreateFromDirectory($payloadRoot, $zip)
     $digest = [Security.Cryptography.SHA256]::Create()
@@ -733,6 +743,9 @@ try {
     $releaseCertificate = New-ReviewPublisher 'Launcher isolated release' $releaseKey
     $signedPrevious = New-SignedReviewPackage '1.1.0.70' 'Prerelease' $prereleaseCertificate $prereleaseKey
     $signedRelease = New-SignedReviewPackage '1.2.1' 'Release' $releaseCertificate $releaseKey $prereleaseCertificate
+    $unchangedBase = New-SignedReviewPackage '1.2.0.0' 'Release' $releaseCertificate $releaseKey -Numbered
+    $unchangedPatch = New-SignedReviewPackage '1.2.0.3' 'Release' $releaseCertificate $releaseKey -Numbered `
+        -ReuseMain (Get-LauncherPackageExecutable $unchangedBase.Directory)
 } finally {
     $releaseKey.Dispose()
     $prereleaseKey.Dispose()
@@ -835,6 +848,34 @@ Check ((Hash $accepted.ActiveExecutable) -ceq $older.Sha256 -and
     $releaseRegistration.Values.DisplayVersion.Value -ceq $signedPrevious.Version -and $releaseRegistration.Writes -eq 1 -and
     (Hash $releaseProfile) -ceq $releaseProfileHash -and [IO.File]::Exists($accepted.VersionedExecutable)) 'Archived Revert after Keep cleanup failed to restore the exact prior package and scope.'
 NoStaging $releaseInstall
+
+$sharedInstall = NewInstall 'same-launcher-archive-revert'
+$sharedActivation = @{ InstallDirectory = $sharedInstall; InstallScope = 'CurrentUser'; InstallUserSid = $scopeSid; AfterActivation = {} }
+$baseDeployment = Install-LauncherPayload $unchangedBase.Directory @sharedActivation -UpdaterTransactionId $unchangedBase.TransactionId
+$patchDeployment = Install-LauncherPayload $unchangedPatch.Directory @sharedActivation -UpdaterTransactionId $unchangedPatch.TransactionId
+$sharedManifest = Join-Path $sharedInstall 'Launcher.install-manifest.json'
+$sharedReceipt = Get-Content -LiteralPath $sharedManifest -Raw | ConvertFrom-Json
+Check ($sharedReceipt.LastUpdate.Current.PackageVersion -ceq '1.2.0.3' -and $sharedReceipt.LastUpdate.Previous.PackageVersion -ceq '1.2.0.0' -and
+    $sharedReceipt.LastUpdate.Current.Sha256 -ceq $sharedReceipt.LastUpdate.Previous.Sha256 -and $sharedReceipt.ArchiveHistory.Previous -and
+    !$sharedReceipt.PSObject.Properties['QuickRollback']) 'Identical Launcher bytes must retain distinct signed package identities for archive Revert.'
+$registeredPatch = Get-LauncherRegistrationPlan -Directory $sharedInstall -Scope CurrentUser -UserSid $scopeSid -Version '1.2.0.3'
+foreach ($name in $registeredPatch.Values.Keys) { $releaseRegistration.Values[$name] = [pscustomobject]@{ Value = $registeredPatch.Values[$name] } }
+$sameLauncherArguments = @{ Directory = $sharedInstall; RegistrationScope = $releaseScope; Context = $releaseContext
+    TransactionId = $unchangedPatch.TransactionId.ToString('N'); Store = $releaseStore }
+$sameLauncherArchives = @{ SourceArchive = $unchangedBase.Zip; SourceSignature = $unchangedBase.Signature
+    CurrentArchive = $unchangedPatch.Zip; CurrentSignature = $unchangedPatch.Signature }
+$mainBeforeRevert = Hash $patchDeployment.ActiveExecutable
+. (Join-Path $sharedInstall 'Maintenance.ps1')
+. (Join-Path $sharedInstall 'ArchiveRecovery.ps1')
+. (Join-Path $sharedInstall 'ArchiveRestoreJournal.ps1')
+Invoke-LauncherArchiveRollback @sameLauncherArguments -Archives $sameLauncherArchives -ProcessReader { @() }
+$sharedRestored = Get-Content -LiteralPath $sharedManifest -Raw | ConvertFrom-Json
+Check ($sharedRestored.PackageVersion -ceq '1.2.0.0' -and $sharedRestored.LastRollback.Restored.PackageVersion -ceq '1.2.0.0' -and
+    $releaseRegistration.Values.DisplayVersion.Value -ceq '1.2.0.0' -and (Hash $patchDeployment.ActiveExecutable) -ceq $mainBeforeRevert -and
+    (Hash (Join-Path $sharedInstall 'README.txt')) -ceq (Hash (Join-Path $unchangedBase.Directory 'README.txt')) -and
+    (Hash (Join-Path $sharedInstall 'LauncherSvgExtractor.exe')) -ceq (Hash (Join-Path $unchangedBase.Directory 'LauncherSvgExtractor.exe'))) `
+    'Signed package Revert did not restore the prior companion, documentation and registration without changing Launcher bytes.'
+NoStaging $sharedInstall
 
 [IO.File]::Delete($startupMarkerPath)
 $manifestHash = Hash $scopedManifestPath
@@ -1135,4 +1176,47 @@ WriteText (Join-Path $quickChangedInstall 'Launcher.install-manifest.json') ($qu
 $null = Install-LauncherPayload -PackageDirectory $quickNew @quickParams -QuickRollbackEligible
 $quickMalformedManifest = [IO.File]::ReadAllText((Join-Path $quickChangedInstall 'Launcher.install-manifest.json')) | ConvertFrom-Json
 Check ($null -eq $quickMalformedManifest.PSObject.Properties['QuickRollback']) 'An invalid legacy receipt acquired quick rollback authorization during repair.'
+$versionFixtures = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'fixtures\package-versions.json') -Raw | ConvertFrom-Json
+$legacyPackage = NewPackage 'numbered-legacy'
+$companionPackage = NewPackage 'numbered-companion'
+$documentationPackage = NewPackage 'numbered-documentation'
+$legacyMain = Join-Path $legacyPackage 'Launcher.exe'
+[LauncherSetup.DeploymentVersionFixture]::Configure($legacyMain, $versionFixtures.legacy.launcher, 'Release')
+foreach ($pair in @(@($companionPackage, $versionFixtures.companion), @($documentationPackage, $versionFixtures.documentation))) {
+    $directory, $identity = $pair
+    $main = 'Launcher-R' + $identity.launcher + '.exe'
+    [IO.File]::Delete((Join-Path $directory 'Launcher.exe'))
+    [IO.File]::Copy($legacyMain, (Join-Path $directory $main))
+    [LauncherSetup.DeploymentVersionFixture]::Configure((Join-Path $directory 'LauncherDrop.exe'), $identity.drop, 'Release')
+    $metadataPath = Join-Path $directory 'Launcher.package.json'
+    WriteText $metadataPath ([ordered]@{ SchemaVersion = 1; Package = 'launcher'; Version = $identity.version; Build = $identity.build
+        Executable = $main; Distribution = 'Release' } | ConvertTo-Json)
+    $metadataHash = (Hash $metadataPath).ToLowerInvariant()
+    WriteText (Join-Path $directory 'Launcher.payload.sha256') "Launcher Setup payload v1`n$metadataHash *Launcher.package.json`n"
+}
+[IO.File]::Copy((Join-Path $companionPackage 'LauncherDrop.exe'), (Join-Path $documentationPackage 'LauncherDrop.exe'), $true)
+[IO.File]::AppendAllText((Join-Path $documentationPackage 'README.txt'), 'Updated documentation.')
+foreach ($scope in 'CurrentUser', 'AllUsers') {
+    $install = NewInstall "numbered-$scope"
+    $options = @{ InstallDirectory = $install; InstallScope = $scope; InstallUserSid = $quickSid; AfterActivation = {} }
+    $null = Install-LauncherPayload -PackageDirectory $legacyPackage @options
+    $originalMain = Hash (Join-Path $install 'Launcher.exe')
+    $beforeDrop = Hash (Join-Path $install 'LauncherDrop.exe')
+    $manifestLocation = Join-Path $install 'Launcher.install-manifest.json'
+    $transaction = [Guid]::NewGuid()
+    $null = Install-LauncherPayload -PackageDirectory $companionPackage @options -UpdaterTransactionId $transaction
+    $companion = Get-Content -LiteralPath $manifestLocation -Raw | ConvertFrom-Json
+    $afterDrop = Hash (Join-Path $install 'LauncherDrop.exe')
+    Check ($companion.PackageVersion -ceq $versionFixtures.companion.version -and $companion.PackageBuild -ceq $versionFixtures.companion.build -and
+        $companion.SetupTransaction -ceq $transaction.ToString('N') -and $beforeDrop -cne $afterDrop -and
+        (Hash (Join-Path $install 'Launcher.exe')) -ceq $originalMain) "The companion-only upgrade must retain Launcher bytes and record the full package in $scope."
+    $null = Install-LauncherPayload -PackageDirectory $documentationPackage @options
+    $null = Install-LauncherPayload -PackageDirectory $documentationPackage @options
+    $doc = Get-Content -LiteralPath $manifestLocation -Raw | ConvertFrom-Json
+    Check ($doc.PackageVersion -ceq $versionFixtures.documentation.version -and (Hash (Join-Path $install 'Launcher.exe')) -ceq $originalMain -and
+        (Hash (Join-Path $install 'LauncherDrop.exe')) -ceq $afterDrop -and (Get-Content (Join-Path $install 'README.txt') -Raw) -like '*Updated documentation.*') `
+        "A documentation-only upgrade and repair must preserve the package identity and existing EXEs in $scope."
+}
+WriteText (Join-Path $documentationPackage 'Launcher.package.json') '{}'
+ExpectFailure { Get-LauncherPayload $documentationPackage } 'Setup accepted metadata that disagrees with the verified packing list.'
 Write-Output "Installer deployment checks passed: $script:checks; fixtures: $run"

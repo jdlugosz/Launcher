@@ -71,7 +71,7 @@ function Get-LauncherArchiveJournalPlan([string]$Directory, $Record) {
         } elseif (($after -and $stage -cnotmatch '\Astage-[0-9]{1,3}\z') -or (!$after -and $stage) -or
             ($before -and $after -and $backup -cnotmatch '\Abackup-[0-9]{1,3}\z') -or
             ($before -and !$after -and $backup -cnotmatch '\Aremoved-[0-9]{1,3}\z') -or (!$before -and $backup) -or
-            ($isActive -and (!$before -or !$after -or $before -ceq $after))) {
+            ($isActive -and (!$before -or !$after))) {
             throw 'The archive revert journal has an invalid stage or backup.'
         }
         foreach ($name in @($stage, $backup)) {
@@ -146,7 +146,7 @@ function Write-LauncherArchiveRestoreJournal {
     $record = [pscustomobject]@{
         SchemaVersion = 1; TransactionDirectory = [IO.Path]::GetFileName($transaction)
         TransactionId = $Plan.TransactionId; ManifestHash = $Plan.ManifestHash; AliasKind = $Plan.AliasKind
-        OldVersion = $Plan.Current.Version; NewVersion = $Plan.Previous.Version; Entries = @($rows)
+        OldVersion = Get-LauncherReceiptPackageLabel $Plan.Current; NewVersion = Get-LauncherReceiptPackageLabel $Plan.Previous; Entries = @($rows)
     }
     $validated = Get-LauncherArchiveJournalPlan $install $record
     if (Get-LauncherSetupEntry $validated.Marker) { throw 'An earlier archive revert needs recovery.' }

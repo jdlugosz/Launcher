@@ -56,7 +56,7 @@ function Exit-LauncherInstallationLock($Mutex) {
 }
 
 function Test-LauncherManagedRelativePath([string]$Path) {
-    if ($Path -match '\Aexamples\\Icons\\(?:desktop\.ini|folder\.ico|many-colors\.svg)\z') { return $true }
+    if ($Path -match '\Aexamples\\Icons\\(?:desktop\.ini|folder(?:-icons)?\.ico|many-colors\.svg)\z') { return $true }
     return $Path -match '\A(?:Launcher(?:-R\d+\.\d+(?:\.\d+){0,2})?\.exe|Launcher Setup\.exe|LauncherDrop\.exe|LauncherSvgExtractor\.exe|LauncherIconBrowser\.exe|Launcher\.(?:installed\.)?default\.toml|LICENSE\.txt|THIRD-PARTY-NOTICES\.txt|README\.txt|Install\.(?:ps1|cmd)|Uninstall\.cmd|Maintenance\.ps1|Registration\.ps1|Discovery\.ps1|Deployment\.ps1|Processes\.ps1|Lifecycle\.ps1|Worker\.ps1|Presentation\.ps1|PortableProfile\.ps1|WindowTextQuery\.cs|ArchiveRecovery\.ps1|ArchiveRestoreJournal\.ps1|ArchiveSigner\.cer|docs\\(?:(?:Launcher|LauncherDrop|Installer|SvgExtractor|advanced-icon-catalog)\.(?:md|html)|(?:FileLocations|Configuration|LaunchTargets|Appearance)\.html)|examples\\(?:basic_colors|extra_colors|colors-light|colors-dark|demo_many_colors)\.toml|examples\\demo_many_colors\.cmd)\z'
 }
 
@@ -69,8 +69,27 @@ function Test-LauncherQuickRollbackBuildIdentity($Build) {
     $version = [string](Get-LauncherDiscoveryProperty $Build 'Version')
     $hash = [string](Get-LauncherDiscoveryProperty $Build 'Sha256')
     $number = $null
+    $package = Get-LauncherDiscoveryProperty $Build 'PackageVersion'
+    $archive = Get-LauncherDiscoveryProperty $Build 'ArchiveVersion'
+    if ($package -or $archive) {
+        if ($package -cnotmatch '\A[0-9]{1,5}(?:\.[0-9]{1,5}){3}\z' -or
+            $archive -cnotmatch '\A[0-9]{1,5}(?:\.[0-9]{1,5}){1,3}\z' -or
+            (Get-LauncherFullPackageVersion $archive) -cne $package) { return $false }
+    }
     return $version -cmatch '\A[0-9]+\.[0-9]+(?:\.[0-9]+){0,2}\z' -and
         [version]::TryParse($version, [ref]$number) -and $version -ceq $number.ToString() -and $hash -cmatch '\A[0-9A-F]{64}\z'
+}
+
+function Get-LauncherReceiptPackageLabel($Build) {
+    $value = Get-LauncherDiscoveryProperty $Build 'PackageVersion'
+    if ($value) { return $value }
+    return (Get-LauncherDiscoveryProperty $Build 'Version')
+}
+
+function Get-LauncherReceiptArchiveLabel($Build) {
+    $value = Get-LauncherDiscoveryProperty $Build 'ArchiveVersion'
+    if ($value) { return $value }
+    return (Get-LauncherReceiptPackageLabel $Build)
 }
 
 function Get-LauncherQuickRollbackCompanionHashes($Files, [string]$Version, [string]$Sha256) {
@@ -123,6 +142,35 @@ function Get-LauncherIconsFolderIconName([string]$PackageDirectory) {
     return 'folder-icons.ico'
 }
 
+function Read-LauncherPackageMetadata([string]$Directory, [string]$Executable) {
+    $path = Join-Path $Directory 'Launcher.package.json'
+    $entry = Get-LauncherSetupEntry $path
+    if (!$entry) { return }
+    if ($entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $entry.Length -gt 4KB) {
+        throw 'The package identity must be a small, regular file.'
+    }
+    $packingPath = Join-Path $Directory 'Launcher.payload.sha256'
+    $packingEntry = Get-LauncherSetupEntry $packingPath
+    if (!$packingEntry -or $packingEntry.PSIsContainer -or ($packingEntry.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $packingEntry.Length -gt 16KB) {
+        throw 'The package identity requires a verified payload list.'
+    }
+    $packedHash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+    $records = @(Get-Content -LiteralPath $packingPath | Where-Object { $_ -cmatch ' \*Launcher\.package\.json$' })
+    if ($records.Count -ne 1 -or $records[0] -cne "$packedHash *Launcher.package.json") { throw 'The package identity disagrees with the payload list.' }
+    $manifest = [IO.File]::ReadAllText($path) | ConvertFrom-Json -ErrorAction Stop
+    $version = [string](Get-LauncherDiscoveryProperty $manifest 'Version')
+    if ((Get-LauncherDiscoveryProperty $manifest 'SchemaVersion') -ne 1 -or
+        (Get-LauncherDiscoveryProperty $manifest 'Package') -cne 'launcher' -or
+        (Get-LauncherDiscoveryProperty $manifest 'Executable') -cne $Executable -or
+        (Get-LauncherDiscoveryProperty $manifest 'Distribution') -cnotin @('Release', 'Beta', 'Prerelease', 'Special') -or
+        (Get-LauncherDiscoveryProperty $manifest 'Build') -cnotmatch '\A[a-z0-9][a-z0-9_-]{0,63}\z' -or
+        $version -cnotmatch '\A[0-9]{1,5}(?:\.[0-9]{1,5}){3}\z' -or
+        $version -cne (Get-LauncherFullPackageVersion $version) -or @($version.Split('.') | Where-Object { [int]$_ -gt 65535 }).Count) {
+        throw 'The published package identity is invalid or disagrees with its Launcher executable.'
+    }
+    return $manifest
+}
+
 function Get-LauncherPayload {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$PackageDirectory)
@@ -131,6 +179,7 @@ function Get-LauncherPayload {
     if (!(Test-Path -LiteralPath $package -PathType Container)) { throw "Package directory is missing: $package" }
     $executable = Get-LauncherPackageExecutable -PackageDirectory $package
     $mainName = [IO.Path]::GetFileName($executable)
+    $packageMetadata = Read-LauncherPackageMetadata $package $mainName
     $executables = [ordered]@{ $mainName = 'Launcher'; 'LauncherDrop.exe' = 'LauncherDrop'; 'LauncherSvgExtractor.exe' = 'LauncherSvgExtractor' }
     # Archives made before Icon Browser was bundled remain restorable. A package
     # that lists the browser in its packing list must supply the executable.
@@ -197,10 +246,12 @@ function Get-LauncherPayload {
     if ($version.IsDebug) { throw 'A debug executable cannot be installed.' }
     $kind = Get-LauncherDistributionKind -Metadata $version
     $label = Get-LauncherVersionLabel -Metadata $version
-    $packageVersion = Get-LauncherFullPackageVersion $label
-    $archiveVersionLabel = $label
-    $catalogBuild = ''
+    $packageVersion = if ($packageMetadata) { $packageMetadata.Version } else { Get-LauncherFullPackageVersion $label }
+    if ($packageMetadata -and $packageMetadata.Distribution -cne $kind) { throw 'The executable and package distribution disagree.' }
+    $archiveVersionLabel = if ($packageMetadata) { $packageVersion } else { $label }
+    $catalogBuild = if ($packageMetadata) { $packageMetadata.Build } else { '' }
     if ($archiveEnabled) {
+        $archiveVersion = $null
         $archiveMetadata = Join-Path $package 'Launcher.archive.json'
         $entry = Get-LauncherSetupEntry $archiveMetadata
         if (!$entry.PSIsContainer -and !($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $entry.Length -le 4KB) {
@@ -212,17 +263,23 @@ function Get-LauncherPayload {
                 (Get-LauncherDiscoveryProperty $metadata 'Platform') -ceq 'windows-x64' -and
                 $number -cmatch '\A[0-9]+(?:\.[0-9]+){1,3}\z' -and
                 $build -cmatch '\A[a-z0-9][a-z0-9_-]{0,63}\z') {
-                $packageVersion = Get-LauncherFullPackageVersion $number
+                $archiveVersion = Get-LauncherFullPackageVersion $number
+                if ($packageMetadata -and ($archiveVersion -cne $packageVersion -or $build -cne $catalogBuild)) {
+                    throw 'The package and signed archive identities disagree.'
+                }
+                $packageVersion = $archiveVersion
                 $archiveVersionLabel = $number
                 $catalogBuild = $build
             }
         }
+        if ($packageMetadata -and !$archiveVersion) { throw 'The package archive identity is invalid.' }
     }
     return [pscustomobject]@{
         PackageDirectory = $package; ExecutableIdentity = $identity
         ExecutablePath = $executable; VersionLabel = $label; DistributionKind = $kind
         PackageVersion = $packageVersion; CatalogBuild = $catalogBuild; ArchiveVersionLabel = $archiveVersionLabel
         IsRelease = $kind -eq 'Release'; ReleaseLabel = $label; Files = @($files); ArchiveEnabled = $archiveEnabled
+        NumberedPackage = $null -ne $packageMetadata
     }
 }
 
@@ -523,6 +580,7 @@ function Install-LauncherPayload {
         if ($ArchiveRestore) {
             Assert-LauncherArchiveRestoreManifest $install $ArchiveRestore
             if (!$archiveStage -or $payload.VersionLabel -cne $ArchiveRestore.Previous.Version -or
+                $payload.PackageVersion -cne (Get-LauncherFullPackageVersion (Get-LauncherReceiptPackageLabel $ArchiveRestore.Previous)) -or
                 $payload.Files[0].Sha256 -cne $ArchiveRestore.Previous.Sha256) { throw 'The archived restore payload changed after verification.' }
             foreach ($file in $payload.Files) {
                 if (!$ArchiveRestore.PreviousFiles.ContainsKey($file.RelativePath) -or
@@ -685,6 +743,7 @@ function Install-LauncherPayload {
             }
             $manifestData.PackageVersion = $payload.PackageVersion
             $manifestData.PackageBuild = $payload.CatalogBuild
+            if ($payload.NumberedPackage) { $manifestData.PackageArchiveVersion = $payload.ArchiveVersionLabel }
         } elseif ($manifestEntry) {
             # File-only development updates do not change registration, but must
             # preserve its account/hive context for a later normal uninstall.
@@ -701,22 +760,40 @@ function Install-LauncherPayload {
         $activePlan = $entries | Where-Object IsActive | Select-Object -First 1
         $samePackage = $false
         $committedUpdate = $false
-        if ($InstallScope -and $AfterActivation -and $activePlan.OriginalHash -and $activePlan.OriginalHash -cne $activePlan.Sha256) {
+        if (!$saved -and $manifestEntry) {
+            try { $saved = [IO.File]::ReadAllText($manifestPath) | ConvertFrom-Json } catch { }
+        }
+        $savedPackageVersion = Get-LauncherDiscoveryProperty $saved 'PackageVersion'
+        $savedArchiveVersion = Get-LauncherDiscoveryProperty $saved 'PackageArchiveVersion'
+        $changedMain = $activePlan.OriginalHash -cne $activePlan.Sha256
+        $numberedTransition = $payload.NumberedPackage -and $savedPackageVersion -and $savedPackageVersion -cne $payload.PackageVersion
+        $currentBuild = [ordered]@{ Version = $payload.VersionLabel; Sha256 = $activePlan.Sha256 }
+        if ($payload.NumberedPackage) {
+            $currentBuild.PackageVersion = $payload.PackageVersion
+            $currentBuild.ArchiveVersion = $payload.ArchiveVersionLabel
+        }
+        if ($InstallScope -and $AfterActivation -and $activePlan.OriginalHash -and ($changedMain -or $numberedTransition)) {
             # Read the previous version from the verified backup of the exact
             # active bytes. A retained executable or catalog version is no proof
             # of which build was running here.
-            $previousMetadata = [Diagnostics.FileVersionInfo]::GetVersionInfo($activePlan.Backup)
+            $previousPath = if ($activePlan.Backup) { $activePlan.Backup } else { $active }
+            $previousMetadata = [Diagnostics.FileVersionInfo]::GetVersionInfo($previousPath)
             $previousVersion = $null
             try { $previousVersion = Get-LauncherVersionLabel $previousMetadata }
             catch { Write-Verbose ('The previous executable has no verifiable version for recovery: ' + $_.Exception.Message) }
-            if ($previousVersion -and $previousVersion -cne $payload.VersionLabel) {
+            if ($previousVersion -and ($previousVersion -cne $payload.VersionLabel -or $numberedTransition)) {
+                $previousBuild = [ordered]@{ Version = $previousVersion; Sha256 = $activePlan.OriginalHash }
+                if ($savedArchiveVersion) {
+                    $previousBuild.PackageVersion = $savedPackageVersion
+                    $previousBuild.ArchiveVersion = $savedArchiveVersion
+                }
                 if ($UpdaterTransactionId -eq [Guid]::Empty) { $UpdaterTransactionId = [Guid]::NewGuid() }
                 $manifestData.LastUpdate = [ordered]@{
                     SchemaVersion = 1
                     TransactionId = $UpdaterTransactionId.ToString('N')
                     CommittedUtc = [DateTime]::UtcNow.ToString('O', [Globalization.CultureInfo]::InvariantCulture)
-                    Previous = [ordered]@{ Version = $previousVersion; Sha256 = $activePlan.OriginalHash }
-                    Current = [ordered]@{ Version = $payload.VersionLabel; Sha256 = $activePlan.Sha256 }
+                    Previous = $previousBuild
+                    Current = $currentBuild
                 }
                 $committedUpdate = $true
             }
@@ -726,7 +803,6 @@ function Install-LauncherPayload {
             if (!$saved) {
                 try { $saved = [IO.File]::ReadAllText($manifestPath) | ConvertFrom-Json } catch { }
             }
-            $savedPackageVersion = [string](Get-LauncherDiscoveryProperty $saved 'PackageVersion')
             if (!$savedPackageVersion) { $savedPackageVersion = Get-LauncherFullPackageVersion $payload.VersionLabel }
             $samePackage = $savedPackageVersion -ceq $payload.PackageVersion
             $lastUpdate = Get-LauncherDiscoveryProperty $saved 'LastUpdate'
@@ -759,7 +835,7 @@ function Install-LauncherPayload {
             $committedUpdate = $false
             $manifestData.LastRollback = [ordered]@{
                 SchemaVersion = 1; TransactionId = $ArchiveRestore.TransactionId
-                Restored = [ordered]@{ Version = $payload.VersionLabel; Sha256 = $activePlan.Sha256 }
+                Restored = $currentBuild
             }
             foreach ($relative in $ArchiveRestore.Owned.Keys) {
                 if ($relative -match '\ALauncher(?:-R[0-9.]+)?\.exe\z' -or $relative -in $plans.RelativePath) { continue }
@@ -792,6 +868,7 @@ function Install-LauncherPayload {
         }
         if ($QuickRollbackEligible -and $manifestEntry -and
             (Test-LauncherQuickRollbackBuildIdentity (Get-LauncherDiscoveryProperty $review 'Previous')) -and
+            $review.Previous.Sha256 -cne $review.Current.Sha256 -and $review.Previous.Version -cne $review.Current.Version -and
             (Get-LauncherDiscoveryProperty $review 'TransactionId') -cmatch '\A[0-9a-f]{32}\z' -and
             (Get-LauncherDiscoveryProperty $review 'TransactionId') -cne ('0' * 32) -and
             !(Get-LauncherSetupEntry (Join-Path $install 'examples\demo_many_colors.toml')) -and

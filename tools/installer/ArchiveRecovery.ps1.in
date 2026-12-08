@@ -101,7 +101,8 @@ function Get-LauncherVerifiedArchive {
                     if ($total -gt 256MB) { throw 'The signed Launcher ZIP exceeds the extraction limit.' }
                     if (!$name.StartsWith($root, [StringComparison]::Ordinal) -or $name.EndsWith('/')) { continue }
                     $relative = $name.Substring($root.Length).Replace('/', '\')
-                    if ($relative -cne 'Launcher.archive.json' -and !(Test-LauncherManagedRelativePath $relative)) { continue }
+                    if ($relative -cnotin @('Launcher.archive.json', 'Launcher.package.json', 'Launcher.payload.sha256') -and
+                        !(Test-LauncherManagedRelativePath $relative)) { continue }
                     if ($members.ContainsKey($relative)) { throw 'The signed Launcher ZIP contains ambiguous file names.' }
                     $members.Add($relative, $entry)
                 }
@@ -268,7 +269,7 @@ function Get-LauncherPreviousArchiveIdentity($Saved, $Incoming, $Review, [string
         if ($transaction -cmatch '\A[0-9a-f]{32}\z' -and $transaction -cne ('0' * 32) -and
             (Get-LauncherDiscoveryProperty $history 'TransactionId') -ceq $transaction -and
             (Test-LauncherQuickRollbackBuildIdentity $restored) -and (Test-LauncherQuickRollbackBuildIdentity $installed) -and
-            $restored.Version -cne $installed.Version -and $restored.Sha256 -cne $installed.Sha256 -and
+            (Get-LauncherReceiptPackageLabel $restored) -cne (Get-LauncherReceiptPackageLabel $installed) -and
             $current.Build -ceq $incoming.Build -and $current.Platform -ceq $incoming.Platform -and
             $current.Size -eq $incoming.Size -and $current.Sha256 -ceq $incoming.Sha256 -and
             (Test-LauncherArchiveIdentity $previous) -and $previous.Build -cne $current.Build -and
@@ -318,7 +319,8 @@ function Get-LauncherArchiveRestoreManifest([string]$Directory, $RegistrationSco
         (Get-LauncherDiscoveryProperty $history 'TransactionId') -cne $TransactionId -or
         !(Test-LauncherQuickRollbackBuildIdentity $current) -or !(Test-LauncherQuickRollbackBuildIdentity $previous) -or
         !(Test-LauncherArchiveIdentity $currentArchive) -or !(Test-LauncherArchiveIdentity $previousArchive) -or
-        $currentArchive.Sha256 -ceq $previousArchive.Sha256 -or $current.Version -ceq $previous.Version -or
+        $currentArchive.Sha256 -ceq $previousArchive.Sha256 -or
+        (Get-LauncherFullPackageVersion (Get-LauncherReceiptPackageLabel $current)) -ceq (Get-LauncherFullPackageVersion (Get-LauncherReceiptPackageLabel $previous)) -or
         $aliasKind -cnotin @('HardLink', 'Copy') -or
         (Get-LauncherDiscoveryProperty $manifest 'ActiveVersionedExecutable') -cne "Launcher-R$($current.Version).exe") {
         throw 'This installation has no matching, verified archive revert record.'
@@ -359,7 +361,7 @@ function Assert-LauncherArchiveRestorePackages($Plan, $Current, $Previous) {
 function Remove-LauncherArchiveSourceStage([string]$Directory) {
     # This stage contains only the allowlisted ZIP members created by the
     # verifier, in the root and at most the docs/examples subdirectories.
-    foreach ($path in @((Join-Path $Directory 'docs'), (Join-Path $Directory 'examples'), $Directory)) {
+    foreach ($path in @((Join-Path $Directory 'docs'), (Join-Path $Directory 'examples\Icons'), (Join-Path $Directory 'examples'), $Directory)) {
         if (!(Get-LauncherSetupEntry $path)) { continue }
         try {
             [void](Assert-LauncherSetupDirectory $path)

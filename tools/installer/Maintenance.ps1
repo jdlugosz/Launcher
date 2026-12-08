@@ -284,14 +284,14 @@ function Invoke-LauncherQuickRollback {
             throw 'Close Launcher and its companion tools before quick rollback.'
         }
         $plan = Get-LauncherQuickRollbackPlan $install $RegistrationScope $TransactionId
-        $registrationPlan = Get-LauncherRegistrationPlan -Directory $install -Scope $RegistrationScope.Scope -UserSid $RegistrationScope.UserSid -Version $plan.Previous.Version
+        $registrationPlan = Get-LauncherRegistrationPlan -Directory $install -Scope $RegistrationScope.Scope -UserSid $RegistrationScope.UserSid -Version (Get-LauncherReceiptPackageLabel $plan.Previous)
         $history = Get-LauncherDiscoveryProperty $plan.Manifest 'ArchiveHistory'
         if ((Get-LauncherDiscoveryProperty $history 'TransactionId') -ceq $TransactionId) {
             $registrationPlan.Build = [string](Get-LauncherDiscoveryProperty (Get-LauncherDiscoveryProperty $history 'Previous') 'Build')
         }
         $registration = New-LauncherRegistrationTransaction -Plan $registrationPlan -Context $Context -Store $Store
         $oldValues = $registration.Snapshot.Values
-        Assert-LauncherQuickRollbackRegistration $registrationPlan $registration.Snapshot $plan.Current.Version
+        Assert-LauncherQuickRollbackRegistration $registrationPlan $registration.Snapshot (Get-LauncherReceiptPackageLabel $plan.Current)
         foreach ($name in @('EstimatedSize', 'InstallDate')) {
             if ($oldValues.Contains($name)) { $registrationPlan.Values[$name] = $oldValues[$name].Value }
         }
@@ -321,8 +321,11 @@ function Invoke-LauncherQuickRollback {
         $manifest.Files += [pscustomobject]@{ RelativePath = $plan.PreviousName; Sha256 = $plan.Previous.Sha256 }
         $manifest.ActiveVersionedExecutable = $plan.PreviousName
         $manifest.AliasKind = $aliasKind
-        $manifest | Add-Member -NotePropertyName PackageVersion -NotePropertyValue (Get-LauncherFullPackageVersion $plan.Previous.Version) -Force
+        $manifest | Add-Member -NotePropertyName PackageVersion -NotePropertyValue (Get-LauncherFullPackageVersion (Get-LauncherReceiptPackageLabel $plan.Previous)) -Force
         $manifest | Add-Member -NotePropertyName PackageBuild -NotePropertyValue $registrationPlan.Build -Force
+        if (Get-LauncherDiscoveryProperty $plan.Previous 'PackageVersion') {
+            $manifest | Add-Member -NotePropertyName PackageArchiveVersion -NotePropertyValue (Get-LauncherReceiptArchiveLabel $plan.Previous) -Force
+        } else { $manifest.PSObject.Properties.Remove('PackageArchiveVersion') }
         foreach ($name in @('LastUpdate', 'QuickRollback', 'LastRollback')) { $manifest.PSObject.Properties.Remove($name) }
         $history = Get-LauncherDiscoveryProperty $manifest 'ArchiveHistory'
         if ($history) {
@@ -334,7 +337,7 @@ function Invoke-LauncherQuickRollback {
         }
         $manifest | Add-Member -NotePropertyName LastRollback -NotePropertyValue ([ordered]@{
             SchemaVersion = 1; TransactionId = $TransactionId
-            Restored = [ordered]@{ Version = $plan.Previous.Version; Sha256 = $plan.Previous.Sha256 }
+            Restored = $plan.Previous
         })
         [IO.File]::WriteAllText($manifestStage, ($manifest | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
         $restoredManifestHash = (Get-FileHash -LiteralPath $manifestStage -Algorithm SHA256).Hash
@@ -344,13 +347,13 @@ function Invoke-LauncherQuickRollback {
         }
         $now = Get-LauncherQuickRollbackPlan $install $RegistrationScope $TransactionId
         if ($now.ManifestHash -cne $plan.ManifestHash) { throw 'The installation changed while rollback was prepared.' }
-        Assert-LauncherQuickRollbackRegistration $registrationPlan (& $Store 'Read' $registrationPlan $null) $plan.Current.Version
+        Assert-LauncherQuickRollbackRegistration $registrationPlan (& $Store 'Read' $registrationPlan $null) (Get-LauncherReceiptPackageLabel $plan.Current)
         Move-LauncherSetupFile $activeStage $plan.Active $true
         $aliasPublished = $true
         Assert-LauncherQuickRollbackFile $plan.Active $plan.Previous.Sha256
         Set-LauncherRegistrationTransaction $registration
         $installed = & $Store 'Read' $registrationPlan $null
-        Assert-LauncherQuickRollbackRegistration $registrationPlan $installed $plan.Previous.Version
+        Assert-LauncherQuickRollbackRegistration $registrationPlan $installed (Get-LauncherReceiptPackageLabel $plan.Previous)
         Move-LauncherSetupFile $manifestStage $plan.ManifestPath $true
         $manifestPublished = $true
         Assert-LauncherQuickRollbackFile $plan.ManifestPath $restoredManifestHash
@@ -405,24 +408,24 @@ function Invoke-LauncherArchiveRollback {
         Invoke-LauncherArchiveRestoreRecovery -Directory $Directory -RegistrationScope $RegistrationScope -Context $Context -Store $Store
         $plan = Get-LauncherArchiveRestoreManifest $Directory $RegistrationScope $TransactionId
         $registrationPlan = Get-LauncherRegistrationPlan -Directory $Directory -Scope $RegistrationScope.Scope -UserSid $RegistrationScope.UserSid `
-            -Version $plan.Previous.Version -Build $plan.PreviousArchive.Build
+            -Version (Get-LauncherReceiptPackageLabel $plan.Previous) -Build $plan.PreviousArchive.Build
         $registration = New-LauncherRegistrationTransaction -Plan $registrationPlan -Context $Context -Store $Store
-        Assert-LauncherQuickRollbackRegistration $registrationPlan $registration.Snapshot $plan.Current.Version
+        Assert-LauncherQuickRollbackRegistration $registrationPlan $registration.Snapshot (Get-LauncherReceiptPackageLabel $plan.Current)
         foreach ($name in @('EstimatedSize', 'InstallDate')) {
             if ($registration.Snapshot.Values.Contains($name)) { $registrationPlan.Values[$name] = $registration.Snapshot.Values[$name].Value }
         }
         $staging = Join-Path $Directory ('.launcher-restore-source-' + [Guid]::NewGuid().ToString('N'))
         [void][IO.Directory]::CreateDirectory($staging)
         $current = Get-LauncherVerifiedArchive -Archive $Archives.CurrentArchive -Signature $Archives.CurrentSignature `
-            -Version $plan.Current.Version -ExpectedIdentity $plan.CurrentArchive
+            -Version (Get-LauncherReceiptArchiveLabel $plan.Current) -ExpectedIdentity $plan.CurrentArchive
         $previous = Get-LauncherVerifiedArchive -Archive $Archives.SourceArchive -Signature $Archives.SourceSignature `
-            -Version $plan.Previous.Version -ExpectedIdentity $plan.PreviousArchive -ExtractDirectory $staging
+            -Version (Get-LauncherReceiptArchiveLabel $plan.Previous) -ExpectedIdentity $plan.PreviousArchive -ExtractDirectory $staging
         Assert-LauncherArchiveRestorePackages $plan $current $previous
         $plan | Add-Member -NotePropertyName PreviousFiles -NotePropertyValue $previous.Files
 
         $beforeCommit = {
             Assert-LauncherArchiveRestoreManifest $Directory $plan
-            Assert-LauncherQuickRollbackRegistration $registrationPlan (& $Store 'Read' $registrationPlan $null) $plan.Current.Version
+            Assert-LauncherQuickRollbackRegistration $registrationPlan (& $Store 'Read' $registrationPlan $null) (Get-LauncherReceiptPackageLabel $plan.Current)
             $metadata = { param($Path) [Diagnostics.FileVersionInfo]::GetVersionInfo($Path) }
             if (@((Get-LauncherMaintenanceProcessDiscovery $Directory $ProcessReader $metadata).Processes).Count) {
                 throw 'Close Launcher and its companion tools before restoring an archived version.'
@@ -430,7 +433,7 @@ function Invoke-LauncherArchiveRollback {
         }
         $afterActivation = {
             Set-LauncherRegistrationTransaction $registration | Out-Null
-            Assert-LauncherQuickRollbackRegistration $registrationPlan (& $Store 'Read' $registrationPlan $null) $plan.Previous.Version
+            Assert-LauncherQuickRollbackRegistration $registrationPlan (& $Store 'Read' $registrationPlan $null) (Get-LauncherReceiptPackageLabel $plan.Previous)
         }
         $null = Install-LauncherPayload -PackageDirectory $staging -InstallDirectory $Directory -InstallScope $RegistrationScope.Scope `
             -InstallUserSid $RegistrationScope.UserSid -BeforeCommit $beforeCommit -AfterActivation $afterActivation -ArchiveRestore $plan
@@ -463,14 +466,14 @@ function Remove-LauncherAcceptedReleaseFallback {
         }
         $plan = Get-LauncherArchiveRestoreManifest $Directory $RegistrationScope $TransactionId
         $registration = Get-LauncherRegistrationPlan -Directory $Directory -Scope $RegistrationScope.Scope -UserSid $RegistrationScope.UserSid
-        Assert-LauncherQuickRollbackRegistration $registration (& $Store 'Read' $registration $null) $plan.Current.Version
+        Assert-LauncherQuickRollbackRegistration $registration (& $Store 'Read' $registration $null) (Get-LauncherReceiptPackageLabel $plan.Current)
         $active = Join-Path $Directory 'Launcher.exe'
         $metadata = [Diagnostics.FileVersionInfo]::GetVersionInfo($active)
         if ((Get-LauncherDistributionKind $metadata) -cne 'Release') {
             throw 'Only an accepted Launcher Release can remove its retained executable.'
         }
         $incoming = Get-LauncherExactVersion $metadata -RequireFixed
-        if ([version]$plan.Previous.Version -ge $incoming) { return }
+        if ($plan.Previous.Sha256 -ceq $plan.Current.Sha256 -or [version]$plan.Previous.Version -ge $incoming) { return }
 
         $candidates = @(Get-LauncherSupersededExecutables -Directory $Directory -IncomingVersion $incoming |
             Where-Object { $_.Sha256 -ceq $plan.Previous.Sha256 -and [IO.Path]::GetFileName($_.Path) -ine 'Launcher-WIP.exe' })
@@ -480,9 +483,9 @@ function Remove-LauncherAcceptedReleaseFallback {
         if (!$retained) { throw 'The retained Launcher executable could not be matched to the update receipt.' }
 
         $current = Get-LauncherVerifiedArchive -Archive $Archives.CurrentArchive -Signature $Archives.CurrentSignature `
-            -Version $plan.Current.Version -ExpectedIdentity $plan.CurrentArchive
+            -Version (Get-LauncherReceiptArchiveLabel $plan.Current) -ExpectedIdentity $plan.CurrentArchive
         $previous = Get-LauncherVerifiedArchive -Archive $Archives.SourceArchive -Signature $Archives.SourceSignature `
-            -Version $plan.Previous.Version -ExpectedIdentity $plan.PreviousArchive
+            -Version (Get-LauncherReceiptArchiveLabel $plan.Previous) -ExpectedIdentity $plan.PreviousArchive
         Assert-LauncherArchiveRestorePackages $plan $current $previous
 
         # Apply the same ownership policy as archive Revert. Installed managed
@@ -495,7 +498,7 @@ function Remove-LauncherAcceptedReleaseFallback {
             }
         }
         foreach ($relative in $previous.Files.Keys) {
-            if ($relative -in @('Launcher.archive.json', 'Launcher.exe')) { continue }
+            if ($relative -in @('Launcher.archive.json', 'Launcher.package.json', 'Launcher.payload.sha256', 'Launcher.exe')) { continue }
             $path = Join-Path $Directory $relative
             [void](Assert-LauncherSetupDirectory ([IO.Path]::GetDirectoryName($path)))
             $entry = Get-LauncherSetupEntry $path
@@ -508,7 +511,7 @@ function Remove-LauncherAcceptedReleaseFallback {
             }
         }
         Assert-LauncherArchiveRestoreManifest $Directory $plan
-        Assert-LauncherQuickRollbackRegistration $registration (& $Store 'Read' $registration $null) $plan.Current.Version
+        Assert-LauncherQuickRollbackRegistration $registration (& $Store 'Read' $registration $null) (Get-LauncherReceiptPackageLabel $plan.Current)
         Remove-LauncherVerifiedExecutable $retained $plan.Previous.Sha256
         # LastUpdate and ArchiveHistory still identify both signed packages.
         # Quick rollback checks the retained file before it can be offered.
@@ -526,12 +529,12 @@ function Start-LauncherReviewRollback {
         Assert-LauncherRegistrationContext -Scope $RegistrationScope.Scope -UserSid $RegistrationScope.UserSid -Context $Context
     }
     $registration = Get-LauncherRegistrationPlan -Directory $Directory -Scope $RegistrationScope.Scope -UserSid $RegistrationScope.UserSid
-    Assert-LauncherQuickRollbackRegistration $registration (Invoke-LauncherRegistrationStore 'Read' $registration $null) $review.Current.Version
+    Assert-LauncherQuickRollbackRegistration $registration (Invoke-LauncherRegistrationStore 'Read' $registration $null) (Get-LauncherReceiptPackageLabel $review.Current)
     if ($Archives) {
         $current = Get-LauncherVerifiedArchive -Archive $Archives.CurrentArchive -Signature $Archives.CurrentSignature `
-            -Version $review.Current.Version -ExpectedIdentity $review.CurrentArchive
+            -Version (Get-LauncherReceiptArchiveLabel $review.Current) -ExpectedIdentity $review.CurrentArchive
         $previous = Get-LauncherVerifiedArchive -Archive $Archives.SourceArchive -Signature $Archives.SourceSignature `
-            -Version $review.Previous.Version -ExpectedIdentity $review.PreviousArchive
+            -Version (Get-LauncherReceiptArchiveLabel $review.Previous) -ExpectedIdentity $review.PreviousArchive
         Assert-LauncherArchiveRestorePackages $review $current $previous
     }
     $session = [Diagnostics.Process]::GetCurrentProcess().SessionId

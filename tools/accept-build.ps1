@@ -15,6 +15,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 . (Join-Path $PSScriptRoot 'installed-launcher.ps1')
 . (Join-Path $PSScriptRoot 'installer\Lifecycle.ps1')
+. (Join-Path $PSScriptRoot 'package-state.ps1')
 if (!$SourceDirectory) { $SourceDirectory = Join-Path (Split-Path -Parent $PSScriptRoot) 'build\windows-x64\Release' }
 $install = [IO.Path]::GetFullPath($InstallDirectory).TrimEnd('\')
 $source = [IO.Path]::GetFullPath($SourceDirectory)
@@ -85,7 +86,16 @@ try {
     if (!$NoStart -and $ConfigurationPath -and $restartPlan.Count -gt 1) {
         throw 'Several Launcher instances are running. Omit -ConfigurationPath to preserve each instance configuration.'
     }
-    $published = Publish-LauncherDevelopmentVersion $sourceExe $install
+    $version = Get-LauncherExactVersion ([Diagnostics.FileVersionInfo]::GetVersionInfo($sourceExe))
+    $context = Get-LauncherHandoffContext $sourceExe $version
+    if ($context) {
+        $published = Publish-LauncherDevelopmentVersion $sourceExe $install $context.Hash -Publish {
+            param($executable, $destination, $hash)
+            Publish-LauncherHandoff $context.StateDirectory $version $executable $destination $hash
+        }
+    } else {
+        $published = Publish-LauncherDevelopmentVersion $sourceExe $install
+    }
     $null = Stop-LauncherInstallationProcesses -Discovery (Get-AcceptanceDiscovery) @restartContext `
         -RestartInstances $restartPlan -StoppedProcessIds $stoppedIds
     Assert-LauncherInstallationStopped -Discovery (Get-AcceptanceDiscovery) @restartContext

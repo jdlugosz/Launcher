@@ -280,8 +280,8 @@ system DLLs remain runtime dependencies.
 
 ## Dogfooding
 
-Use [Dogfooding Launcher](dogfooding.md) to package a checked numbered
-prerelease, put it into daily use, and verify the running build.
+Use [Dogfooding Launcher](dogfooding.md) to put a checked build into daily use
+and verify the running executable.
 
 ## Building a release
 

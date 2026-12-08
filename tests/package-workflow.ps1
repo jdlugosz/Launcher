@@ -28,25 +28,34 @@ try {
     $blocked = $false
     try { $other = Open-LauncherPackageState $state; $other.Dispose() } catch { $blocked = $_.Exception.Message -like '*state lock*' }
     Check $blocked 'Concurrent packaging must fail before reserving another number.'
-    $one = New-LauncherPackageReservation $state '1.1.0' 'Prerelease' 'fixture'
-    Check ($one.Revision -eq 1) 'First reservation must use revision one.'
-    Check ((Get-Content -LiteralPath $one.Path -Raw | ConvertFrom-Json).Status -eq 'Reserved') 'Reservation must be durable before compilation.'
-    $one.Receipt.Status = 'Failed'
-    Write-LauncherPackageReceipt $one.Path $one.Receipt
-    $special = New-LauncherPackageReservation $state '1.2.3' 'Special' 'fixture'
-    Check ($special.Revision -eq 0 -and $special.Receipt.Version -eq '1.2.3.0') 'A special update uses the source patch number without a prerelease counter.'
-    $two = New-LauncherPackageReservation $state '1.1.0' 'Beta' 'fixture'
-    Check ($two.Revision -eq 2 -and $two.Receipt.Kind -ceq 'Beta') 'Beta must advance the same counter as evaluation builds.'
-    Remove-Item -LiteralPath (Join-Path $state '1.1.0\counter.json')
-    $three = New-LauncherPackageReservation $state '1.1.0' 'Prerelease' 'fixture'
-    Check ($three.Revision -eq 3) 'A Beta reservation must prevent number reuse even without the high-water counter.'
-    $otherSeries = New-LauncherPackageReservation $state '1.2.3' 'Prerelease' 'fixture'
-    Check ($otherSeries.Revision -eq 1) 'A changed source version has its own counter.'
-    $lostReceipt = New-LauncherPackageReservation $state '9.9.9' 'Prerelease' 'fixture'
-    Remove-Item -LiteralPath $lostReceipt.Path
-    $afterLoss = New-LauncherPackageReservation $state '9.9.9' 'Prerelease' 'fixture'
-    Check ($afterLoss.Revision -eq 2) 'The durable high-water counter must prevent reuse even if the latest receipt is lost.'
+    $dogfood = Get-LauncherVersionReceipts $state '1.2.0'
+    Set-LauncherPackageHighWater $dogfood 56
+    Check ((Get-LauncherNextPackageRevision $dogfood) -eq 57 -and
+        (Get-LauncherNextPackageRevision $dogfood) -eq 57) 'Repeated in-tree builds must get the same pending number.'
 } finally { $held.Dispose() }
+
+$candidateExe = Join-Path $root 'tested.exe'
+$issuedExe = Join-Path $root 'installed.exe'
+[IO.File]::WriteAllText($candidateExe, 'original tested bytes')
+$hash = (Get-FileHash -LiteralPath $candidateExe -Algorithm SHA256).Hash
+$failed = $false
+try { Publish-LauncherHandoff $state ([version]'1.2.0.57') $candidateExe (Join-Path $root 'absent\file.exe') $hash }
+catch { $failed = $true }
+Check ($failed -and (Get-LauncherNextPackageRevision $dogfood) -eq 57) 'A failed copy must leave the number pending.'
+Publish-LauncherHandoff $state ([version]'1.2.0.57') $candidateExe $issuedExe $hash
+Publish-LauncherHandoff $state ([version]'1.2.0.57') $candidateExe $issuedExe $hash
+Check ((Get-LauncherNextPackageRevision $dogfood) -eq 58 -and (Get-FileHash -LiteralPath $issuedExe).Hash -ceq $hash) 'A successful handoff must advance exactly once and preserve the tested bytes.'
+$rejected = $false
+try { Publish-LauncherHandoff $state ([version]'1.2.0.57') $candidateExe $issuedExe ('B' * 64) }
+catch { $rejected = $_.Exception.Message -like '*already been issued*' }
+Check $rejected 'A handoff must reject new bytes under an issued number.'
+$counter = Join-Path $dogfood 'counter.json'
+$receipt = Join-Path $dogfood 'prerelease-57.json'
+Remove-Item -LiteralPath $counter
+Check ((Get-LauncherNextPackageRevision $dogfood) -eq 58) 'The handoff receipt prevents reuse if the high-water counter is lost.'
+Set-LauncherPackageHighWater $dogfood 57
+Remove-Item -LiteralPath $receipt
+Check ((Get-LauncherNextPackageRevision $dogfood) -eq 58) 'The high-water counter prevents reuse if a handoff receipt is lost.'
 
 $fixture = Join-Path $root 'source'
 $callingBuild = Join-Path $fixture 'build\calling'
@@ -78,8 +87,7 @@ if ($arguments[0] -eq '-S') {
         !(Test-Path -LiteralPath $expectedTemp -PathType Container)) {
         throw 'Package tools must inherit a temporary directory inside the source build folder.'
     }
-    $receipt = Join-Path $fixtureRoot ".git\launcher-packages\1.1.0\prerelease-$revision.json"
-    if (!(Test-Path -LiteralPath $receipt -PathType Leaf)) { throw 'The revision was not reserved before configuration.' }
+    if ($arguments -cnotcontains '-DLAUNCHER_PACKAGE_CANDIDATE=ON') { throw 'Packaging must build an unissued candidate.' }
     [void][IO.Directory]::CreateDirectory($build)
     Set-Content -LiteralPath (Join-Path $build 'configured.txt') -Value $arguments
     $sourceVersion = [regex]::Match((Get-Content -LiteralPath (Join-Path $fixtureRoot 'CMakeLists.txt') -Raw), 'VERSION ([0-9.]+)').Groups[1].Value
@@ -99,7 +107,10 @@ if ($arguments[0] -eq '-S') {
     $display = (Get-Content -LiteralPath (Join-Path $build 'display.txt') -Raw).Trim()
     $output = Join-Path $build 'shipping\Release'
     [void][IO.Directory]::CreateDirectory($output)
-    Set-Content -LiteralPath (Join-Path $output "Launcher-R$display-windows-x64.zip") -Value "unique package $display"
+    $stage = Join-Path $output "Launcher-R$display-windows-x64"
+    [void][IO.Directory]::CreateDirectory($stage)
+    Set-Content -LiteralPath (Join-Path $stage "Launcher-R$display.exe") -Value "unique executable $display"
+    Set-Content -LiteralPath "$stage.zip" -Value "unique package $display"
 } else { throw 'Unexpected packaging command.' }
 $global:LASTEXITCODE = 0
 '@ | Set-Content -LiteralPath $mock
@@ -108,9 +119,11 @@ $callerTemp = $env:TEMP, $env:TMP, $env:TMPDIR -join "`n"
 & $driver -Kind Prerelease -SourceDirectory $fixture -CallingBuildDirectory $callingBuild -CMake $mock
 Check (($env:TEMP, $env:TMP, $env:TMPDIR -join "`n") -ceq $callerTemp) 'Packaging must restore the caller temporary directory after success.'
 $durable = Join-Path $fixture '.git\launcher-packages\1.1.0'
-$first = Get-Content -LiteralPath (Join-Path $durable 'prerelease-1.json') -Raw | ConvertFrom-Json
-Check ($first.Status -eq 'Complete' -and $first.Version -eq '1.1.0.1') 'The driver must complete its reserved four-part version.'
-Check ($first.Sha256 -ceq (Get-FileHash -LiteralPath $first.Archive -Algorithm SHA256).Hash) 'The durable receipt must identify the exact archive bytes.'
+$receipts = Get-LauncherVersionReceipts (Split-Path -Parent $durable) '1.1.0'
+$firstPath = Join-Path $fixture 'build\packages\Prerelease-1.1.0.1\shipping\Release\Launcher-R1.1.0.1-windows-x64.handoff.json'
+$first = Get-Content -LiteralPath $firstPath -Raw | ConvertFrom-Json
+Check ($first.Status -eq 'Checked' -and $first.Version -eq '1.1.0.1' -and (Get-LauncherNextPackageRevision $receipts) -eq 1) 'A checked package in the build tree must leave its number pending.'
+Check ($first.Sha256 -ceq (Get-FileHash -LiteralPath $first.Archive -Algorithm SHA256).Hash) 'A checked candidate must identify its exact archive bytes.'
 Check ($first.IconBrowserVersion -ceq '1.0.0.1') 'The receipt must record the bundled Icon Browser version.'
 $firstHash = $first.Sha256
 Set-Content -LiteralPath (Join-Path $fixture 'fail-next') -Value 'fail'
@@ -118,12 +131,12 @@ $failed = $false
 try { & $driver -Kind Prerelease -SourceDirectory $fixture -CallingBuildDirectory $callingBuild -CMake $mock } catch { $failed = $_.Exception.Message -like '*Intentional configure failure*' }
 Check $failed 'An underlying packaging error must propagate.'
 Check (($env:TEMP, $env:TMP, $env:TMPDIR -join "`n") -ceq $callerTemp) 'Packaging must restore the caller temporary directory after failure.'
-$failure = Get-Content -LiteralPath (Join-Path $durable 'prerelease-2.json') -Raw | ConvertFrom-Json
-Check ($failure.Status -eq 'Failed') 'Failed packaging must keep its receipt and consume its number.'
+$failure = Get-Content -LiteralPath $firstPath -Raw | ConvertFrom-Json
+Check ($failure.Status -eq 'Failed' -and (Get-LauncherNextPackageRevision $receipts) -eq 1) 'A failed build must leave its Launcher number pending.'
 Remove-Item -LiteralPath (Join-Path $fixture 'fail-next')
 & $driver -Kind Prerelease -SourceDirectory $fixture -CallingBuildDirectory $callingBuild -CMake $mock
-$third = Get-Content -LiteralPath (Join-Path $durable 'prerelease-3.json') -Raw | ConvertFrom-Json
-Check ($third.Status -eq 'Complete' -and $third.Version -eq '1.1.0.3') 'The next package must skip the failed reservation.'
+$third = Get-Content -LiteralPath $firstPath -Raw | ConvertFrom-Json
+Check ($third.Status -eq 'Checked' -and $third.Version -eq '1.1.0.1') 'The retry must use the same Launcher number.'
 Check ($first.SetupVersion -ceq '1.5.0.11' -and $failure.SetupVersion -ceq '1.5.0.12' -and $third.SetupVersion -ceq '1.5.0.13') 'Setup needs its own durable sequence, including failed attempts.'
 Check ($third.DropVersion -ceq $first.DropVersion -and $third.ExtractorVersion -ceq $first.ExtractorVersion) 'Unchanged companion versions must survive Launcher package increments.'
 $configured = Get-Content -LiteralPath (Join-Path $third.BuildDirectory 'configured.txt')
@@ -131,8 +144,17 @@ foreach ($componentOption in @('-DLAUNCHER_DISTRIBUTION_KIND=Prerelease', '-DLAU
         '-DLAUNCHER_DROP_VERSION=1.3.0.4', '-DLAUNCHER_EXTRACTOR_VERSION=1.2.0.5', '-DLAUNCHER_ICON_BROWSER_VERSION=1.0.0.1')) {
     Check ($configured -ccontains $componentOption) "The isolated build did not receive $componentOption."
 }
-Check ($firstHash -ceq (Get-FileHash -LiteralPath $first.Archive -Algorithm SHA256).Hash) 'A later package must not replace any prior archive.'
-Check ($third.BuildDirectory -ne $first.BuildDirectory -and $third.BuildDirectory -ne $callingBuild) 'Each package needs its own compilation tree.'
+Check ($firstHash -ceq $third.Sha256) 'Unchanged fixture bytes should retain their hash on retry.'
+Check ($third.BuildDirectory -eq $first.BuildDirectory -and $third.BuildDirectory -ne $callingBuild) 'Retries must reuse the isolated candidate compilation tree.'
+$export = Join-Path $repository 'tools\export-launcher-build.ps1'
+$handoff = Join-Path $root 'handoff'
+[void][IO.Directory]::CreateDirectory($handoff)
+$published = & $export -SourcePath $third.Archive -DestinationDirectory $handoff
+$null = & $export -SourcePath $third.Archive -DestinationDirectory $handoff
+$issued = Get-Content -LiteralPath (Join-Path $durable 'prerelease-1.json') -Raw | ConvertFrom-Json
+Check ($issued.Status -ceq 'Issued' -and $issued.ExecutableSha256 -ceq $third.ExecutableSha256 -and
+    $issued.ArchiveSha256 -ceq (Get-FileHash -LiteralPath $published -Algorithm SHA256).Hash -and
+    (Get-LauncherNextPackageRevision $receipts) -eq 2) 'ZIP handoff must bind both hashes and advance exactly once.'
 
 $mockCTest = Join-Path $root 'mock-ctest.ps1'
 @'
@@ -147,16 +169,26 @@ foreach ($option in @('-DLAUNCHER_DISTRIBUTION_KIND=Beta', '-DBUILD_TESTING=ON',
 }
 $display = (Get-Content -LiteralPath (Join-Path $build 'display.txt') -Raw).Trim()
 if (!(Test-Path -LiteralPath (Join-Path $build "shipping\Release\Launcher-R$display-windows-x64.zip"))) { throw 'Beta tested before building the candidate.' }
-$global:LASTEXITCODE = if ($display -eq '1.1.0.4') { 7 } else { 0 }
+$source = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $build))
+$global:LASTEXITCODE = if (Test-Path -LiteralPath (Join-Path $source 'fail-beta')) { 7 } else { 0 }
 '@ | Set-Content -LiteralPath $mockCTest
 $failed = $false
+Set-Content -LiteralPath (Join-Path $fixture 'fail-beta') -Value 'fail'
 try { & $driver -Kind Beta -SourceDirectory $fixture -CallingBuildDirectory $callingBuild -CMake $mock -CTest $mockCTest } catch { $failed = $_.Exception.Message -like '*Package command failed (7)*' }
 Check $failed 'A failed Beta CTest run must fail the distribution.'
-$failedBeta = Get-Content -LiteralPath (Join-Path $durable 'prerelease-4.json') -Raw | ConvertFrom-Json
-Check ($failedBeta.Status -ceq 'Failed' -and $failedBeta.Kind -ceq 'Beta' -and !$failedBeta.Archive) 'An unverified Beta must leave a failed reservation without a publishable archive path.'
+$betaPath = Join-Path $fixture 'build\packages\Beta-1.1.0.2\shipping\Release\Launcher-R1.1.0.2-windows-x64.handoff.json'
+$failedBeta = Get-Content -LiteralPath $betaPath -Raw | ConvertFrom-Json
+Check ($failedBeta.Status -ceq 'Failed' -and $failedBeta.Kind -ceq 'Beta' -and !$failedBeta.Archive -and
+    (Get-LauncherNextPackageRevision $receipts) -eq 2) 'An unverified Beta keeps its number and cannot be handed off.'
+$rejected = $false
+$failedZip = Join-Path (Split-Path -Parent $betaPath) 'Launcher-R1.1.0.2-windows-x64.zip'
+try { $null = & $export -SourcePath $failedZip -DestinationDirectory $handoff }
+catch { $rejected = $_.Exception.Message -like 'Package must pass its checks*' }
+Check ($rejected -and (Get-LauncherNextPackageRevision $receipts) -eq 2) 'The archive left by a failed Beta test must be blocked at export.'
+Remove-Item -LiteralPath (Join-Path $fixture 'fail-beta')
 & $driver -Kind Beta -SourceDirectory $fixture -CallingBuildDirectory $callingBuild -CMake $mock -CTest $mockCTest
-$beta = Get-Content -LiteralPath (Join-Path $durable 'prerelease-5.json') -Raw | ConvertFrom-Json
-Check ($beta.Status -ceq 'Complete' -and $beta.Kind -ceq 'Beta' -and $beta.Version -ceq '1.1.0.5') 'Beta must complete only after full CTest passes.'
+$beta = Get-Content -LiteralPath $betaPath -Raw | ConvertFrom-Json
+Check ($beta.Status -ceq 'Checked' -and $beta.Kind -ceq 'Beta' -and $beta.Version -ceq '1.1.0.2') 'Beta must complete only after full CTest passes.'
 
 # The real release gate must reject this odd development version before any
 # release reservation is created. This test never creates or signs a tag.
@@ -169,7 +201,8 @@ Add-Content -LiteralPath (Join-Path $callingBuild 'CMakeCache.txt') -Value @(
     'LAUNCHER_SIGN_PACKING_LIST_SCRIPT:FILEPATH=fixture-signer.ps1',
     'LAUNCHER_PACKING_LIST_SIGNING_CERTIFICATE:FILEPATH=fixture.cer')
 & $driver -Kind Prerelease -SourceDirectory $fixture -CallingBuildDirectory $callingBuild -CMake $mock
-$signedList = Get-Content -LiteralPath (Join-Path $durable 'prerelease-6.json') -Raw | ConvertFrom-Json
+$signedPath = Join-Path $fixture 'build\packages\Prerelease-1.1.0.2\shipping\Release\Launcher-R1.1.0.2-windows-x64.handoff.json'
+$signedList = Get-Content -LiteralPath $signedPath -Raw | ConvertFrom-Json
 Check ($signedList.SetupVersion -ceq '1.5.0.10') 'The signed packing-list package must keep the selected Setup version.'
 $signedConfiguration = Get-Content -LiteralPath (Join-Path $signedList.BuildDirectory 'configured.txt')
 Check ($signedConfiguration -ccontains '-DLAUNCHER_SIGN_PACKING_LIST_SCRIPT=fixture-signer.ps1' -and
@@ -177,15 +210,13 @@ Check ($signedConfiguration -ccontains '-DLAUNCHER_SIGN_PACKING_LIST_SCRIPT=fixt
 
 Set-Content -LiteralPath (Join-Path $fixture 'CMakeLists.txt') -Value 'project(Launcher VERSION 1.2.3 LANGUAGES NONE)'
 Set-Content -LiteralPath (Join-Path $fixture 'vcpkg.json') -Value '{"version-semver":"1.2.3"}'
-# Special updates retain a patch version and get unique output directories.
-# The mock checks the appropriate kind-specific reservation before configure.
-(Get-Content -LiteralPath $mock -Raw).Replace('".git\launcher-packages\1.1.0\prerelease-$revision.json"', '".git\launcher-packages\1.2.3"').Replace('if (!(Test-Path -LiteralPath $receipt -PathType Leaf))', 'if (@(Get-ChildItem -LiteralPath $receipt -Filter ''special-*.json'').Count -eq 0)') | Set-Content -LiteralPath $mock
+# Special updates retain their source patch version in the ZIP label.
 & $driver -Kind Prerelease -DistributionKind Special -SourceDirectory $fixture -CallingBuildDirectory $callingBuild -CMake $mock
-$specialReceipts = Join-Path $fixture '.git\launcher-packages\1.2.3'
-$firstSpecial = Get-Content -LiteralPath @(Get-ChildItem -LiteralPath $specialReceipts -Filter 'special-*.json')[0].FullName -Raw | ConvertFrom-Json
+$specialPath = Join-Path $fixture 'build\packages\Special-1.2.3\shipping\Release\Launcher-R1.2.3-windows-x64.handoff.json'
+$firstSpecial = Get-Content -LiteralPath $specialPath -Raw | ConvertFrom-Json
 Check ($firstSpecial.Version -eq '1.2.3.0' -and $firstSpecial.Kind -eq 'Special') 'Special driver output must keep the patch version and explicit kind.'
 Check ((Split-Path -Leaf $firstSpecial.Archive) -eq 'Launcher-R1.2.3-windows-x64.zip') 'A special update filename must use three components.'
-& $driver -Kind Prerelease -DistributionKind Special -SourceDirectory $fixture -CallingBuildDirectory $callingBuild -CMake $mock
-Check (@(Get-ChildItem -LiteralPath $specialReceipts -Filter 'special-*.json').Count -eq 2) 'Repeated special packages need distinct permanent receipts.'
-Check ($firstSpecial.Sha256 -ceq (Get-FileHash -LiteralPath $firstSpecial.Archive -Algorithm SHA256).Hash) 'Another special package must preserve the older output.'
+$null = & $export -SourcePath $firstSpecial.Archive -DestinationDirectory $handoff
+$specialReceipt = Join-Path (Split-Path -Parent $durable) '1.2.3\issued-zero.json'
+Check ((Get-Content -LiteralPath $specialReceipt -Raw | ConvertFrom-Json).Version -ceq '1.2.3.0') 'A special handoff must bind revision zero to its exact bytes.'
 Write-Output "Package workflow passed: $script:checks checks. Evidence: $root"

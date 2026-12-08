@@ -19,44 +19,43 @@ For a per-user installation, select **Just me** in [Setup](installer.md) and
 pass its directory with `-InstallDirectory`. The usual path is
 `%LOCALAPPDATA%\Programs\Długosz\Launcher`.
 
-Build a checked numbered prerelease from the initialized x64 developer terminal.
-This is the local package for the Development track. For a full rebuild, use
-the clean build and full test sequence in [Build and test Launcher](build.md#build-from-the-command-line)
-before running the package target.
+Build and test in the standard Windows build tree. Configure the preset once
+when migrating an existing tree. Rebuilds keep the pending revision until the
+build leaves the tree through acceptance.
 
 ```powershell
-cmake --build --preset release --target LauncherPackagePrerelease
+cmake --preset windows-x64
+cmake --build --preset release
+ctest --preset release
 ```
 
-The package driver prints the path to the checked ZIP. Use the staged payload
-folder next to that ZIP, with the same name minus `.zip`. It contains the exact
-checked executable and companion files, including signed copies when EXE signing
-is configured. To keep the ZIP as a deliverable, copy it outside the build tree
-and compare the copy's SHA-256 with the package driver's output. Keep the original
-ZIP filename and record the matching package receipt or source commit.
-
-The staged payload includes `LauncherIconBrowser.exe`. Close the installed
-Icon Browser before accepting the new build.
-
-In your regular desktop session, run the acceptance script from
-the source checkout. For package `1.1.0.50`, the command is
+Close the installed Icon Browser before accepting the new build. In your regular
+desktop session, run the acceptance script from the source checkout.
 
 ```powershell
-.\tools\accept-build.ps1 -SourceDirectory '.\build\packages\Prerelease-1.1.0.50\shipping\Release\Launcher-R1.1.0.50-windows-x64'
+.\tools\accept-build.ps1
 ```
 
 For a per-user installation, add
 `-InstallDirectory "$env:LOCALAPPDATA\Programs\Długosz\Launcher"`. Double-check
 the installation path before replacing the active build.
 
-The script publishes the checked executable under its own
+The script copies the checked executable from `build\windows-x64\Release` under its own
 `Launcher-R<version>.exe` name. It verifies the SHA-256 hash, stages a hard
 link, and atomically replaces the `Launcher.exe` directory entry. Older
 numbered executables remain runnable under their original names. Use those
 files for rollback or comparison. Development acceptance creates no
 `Launcher.*.backup.exe` copy of the active executable. If an existing version
-has different bytes, reserve another build number. Reaccepting identical bytes
-uses the existing numbered executable.
+has different bytes, build the pending revision before accepting it. Reaccepting
+identical bytes uses the existing numbered executable. The first handoff records
+the version and hash under Git's common directory, outside the tracked source.
+The next build picks up the next revision automatically. Acceptance itself
+performs no build. For a separately checked ZIP, pass its staged payload folder
+with `-SourceDirectory`.
+
+For a loose copy to share, give the tested EXE to
+`tools/export-launcher-build.ps1` with an outside destination directory. The
+export records the same handoff as a dogfood install.
 
 Acceptance saves the restart arguments for every affected running instance
 before requesting a graceful close. It waits for each process to exit, then
@@ -121,11 +120,10 @@ uninstall registration, Setup's recovery receipt, or your chosen update track.
 Verify the active hard link and running images directly. Use Setup or Shared
 Updater when testing their registration and recovery workflow.
 
-The ordinary development build has revision zero. Accepting it over a numbered
-prerelease of the same source version would make the updater consider the older
-package an upgrade. The acceptance script refuses that replacement. Automatic
-updates can stay enabled. See the [release procedure](release-procedure.md#packaging-entry-points)
-for how prerelease and Beta packages reserve increasing numbers.
+The preset uses the same durable sequence as numbered prerelease and Beta
+packages. Custom build contexts with numbering disabled can still produce
+revision-zero builds. The acceptance script refuses to replace a numbered build
+of that same source version with revision zero.
 
 ## Compare or switch back to a retained build
 

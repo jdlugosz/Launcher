@@ -1,0 +1,52 @@
+# Launcher (development tools) - tools/export-launcher-build.ps1
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string] $SourcePath,
+    [Parameter(Mandatory)][string] $DestinationDirectory
+)
+
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'installed-launcher.ps1')
+. (Join-Path $PSScriptRoot 'package-state.ps1')
+$source = [IO.Path]::GetFullPath($SourcePath)
+$entry = Get-LauncherEntry $source
+if (!$entry -or $entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw "A regular build artifact is required: $source"
+}
+$destination = [IO.Path]::GetFullPath($DestinationDirectory).TrimEnd('\', '/')
+Assert-LauncherDirectory $destination
+
+$candidate = $null
+$archiveHash = ''
+if ($entry.Extension -ieq '.zip') {
+    $stage = Join-Path $entry.DirectoryName $entry.BaseName
+    $candidate = Get-LauncherCheckedPackage $stage
+    if (!$candidate) { throw 'Use a ZIP checked by the distribution target before exporting it.' }
+    $version = [version]$candidate.Version
+    $context = $candidate
+    $executableHash = $candidate.ExecutableSha256
+    $archiveHash = $candidate.Sha256
+} else {
+    if ($entry.Name -ine 'Launcher.exe' -and $entry.Name -inotmatch '\ALauncher-R[0-9]+(?:\.[0-9]+){1,3}\.exe\z') {
+        throw 'Select the built Launcher executable or a checked Launcher package ZIP.'
+    }
+    Assert-LauncherNormalBuild $source
+    $version = Get-LauncherExactVersion ([Diagnostics.FileVersionInfo]::GetVersionInfo($source))
+    $context = Get-LauncherHandoffContext $source $version
+    if (!$context) { throw 'Use the build context that produced this executable.' }
+    $executableHash = if ($context.Hash) { $context.Hash } else { (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash }
+}
+
+$build = [IO.Path]::GetFullPath($context.BuildDirectory).TrimEnd('\', '/')
+$sourceTree = $build
+for ($ancestor = $build; $ancestor; $ancestor = [IO.Path]::GetDirectoryName($ancestor)) {
+    if ([IO.Path]::GetFileName($ancestor) -ieq 'build') { $sourceTree = $ancestor; break }
+}
+if (($destination + '\').StartsWith($sourceTree + '\', [StringComparison]::OrdinalIgnoreCase)) {
+    throw 'Use an outside destination for handoff. Build-tree copies keep the pending number.'
+}
+$output = Join-Path $destination $entry.Name
+Publish-LauncherHandoff $context.StateDirectory $version $source $output $executableHash $archiveHash $candidate
+Write-Output $output

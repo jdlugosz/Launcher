@@ -14,6 +14,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 . (Join-Path $PSScriptRoot 'installed-launcher.ps1')
 . (Join-Path $PSScriptRoot 'installer\Discovery.ps1')
+. (Join-Path $PSScriptRoot 'package-state.ps1')
 $install = [IO.Path]::GetFullPath($InstallDirectory).TrimEnd('\')
 $source = [IO.Path]::GetFullPath($SourceDirectory)
 Assert-LauncherDirectory $install
@@ -23,7 +24,14 @@ $sourceExe = Find-LauncherSourceExecutable $source
 Assert-LauncherNormalBuild $sourceExe
 $label = Get-LauncherReleaseLabel $sourceExe
 $release = Join-Path $install "Launcher-R$label.exe"
-$hash = Copy-LauncherImmutable $sourceExe $release
+$version = Get-LauncherExactVersion ([Diagnostics.FileVersionInfo]::GetVersionInfo($sourceExe))
+$context = Get-LauncherHandoffContext $sourceExe $version
+if ($context) {
+    $hash = if ($context.Hash) { $context.Hash } else { (Get-FileHash -LiteralPath $sourceExe -Algorithm SHA256).Hash }
+    Publish-LauncherHandoff $context.StateDirectory $version $sourceExe $release $hash
+} else {
+    $hash = Copy-LauncherImmutable $sourceExe $release
+}
 $active = Join-Path $install 'Launcher.exe'
 $activeHash = $null
 if (Test-Path -LiteralPath $active -PathType Leaf) {

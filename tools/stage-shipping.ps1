@@ -17,7 +17,8 @@ param(
     [switch] $ReleasePackage,
     [string] $Version,
     [string] $Git,
-    [string] $ArchiveBuildId
+    [string] $ArchiveBuildId,
+    [switch] $Candidate
 )
 
 $ErrorActionPreference = 'Stop'
@@ -249,9 +250,10 @@ if ($licenseName -ceq 'Release.txt' -and !$PackingListSignerSha256) {
 $license = Join-Path $repository ('licenses\' + $licenseName)
 Assert-NoReparseAncestors $output
 [void][IO.Directory]::CreateDirectory($output)
-# Ordinary revision-zero checks may refresh their generated local payload. A
-# numbered or final distribution is immutable once its archive exists.
-$immutable = $ReleasePackage -or ([Version]$displayVersion).Revision -gt 0 -or $distributionComment -ceq 'Launcher distribution: Special'
+# Managed candidates can refresh their local staging. Handoff records bind
+# the exact bytes that are copied out of the build tree.
+$immutable = !$Candidate -and ($ReleasePackage -or ([Version]$displayVersion).Revision -gt 0 -or
+    $distributionComment -ceq 'Launcher distribution: Special')
 if ($immutable -and (Test-Path -LiteralPath $archive)) {
     throw "This distribution archive already exists and will not be replaced: $archive. Run the package driver to reserve another output."
 }

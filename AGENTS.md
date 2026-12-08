@@ -8,8 +8,8 @@ checks. Use the [Launcher release procedure](docs/release-procedure.md) for
 packaging, signing, and publication.
 
 Read [Dogfooding Launcher](docs/dogfooding.md)
-before delivering a Launcher build to the desktop installation. Use a checked,
-newly numbered prerelease and the repository's `tools/accept-build.ps1`.
+before delivering a Launcher build to the desktop installation. Use the checked
+build already on disk and the repository's `tools/accept-build.ps1`.
 In `C:\Program Files\Długosz\Launcher`, `Launcher-R<version>.exe` is the
 retained build and `Launcher.exe` is its hard link. Switch only the hard-link
 entry. Keep earlier numbered files for comparison and rollback, and never

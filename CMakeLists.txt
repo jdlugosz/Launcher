@@ -34,7 +34,10 @@ endif()
 
 project(Launcher VERSION 1.1.0 LANGUAGES CXX RC)
 
-set(LAUNCHER_PACKAGE_REVISION "0" CACHE STRING "Reserved fourth version component; zero for ordinary development builds")
+set(LAUNCHER_PACKAGE_REVISION "0" CACHE STRING "Explicit fourth version component; zero selects the default")
+option(LAUNCHER_PACKAGE_CANDIDATE "Prepare a package under the build tree for a separate handoff" OFF)
+option(LAUNCHER_DEVELOPMENT_NUMBERING "Stamp the pending dogfood revision in the developer build" OFF)
+set(LAUNCHER_DEVELOPMENT_STATE_DIRECTORY "" CACHE PATH "Override the durable development numbering directory")
 set(LAUNCHER_DROP_VERSION "1.1.0.54" CACHE STRING "Independent Launcher Drop file version")
 set(LAUNCHER_EXTRACTOR_VERSION "1.1.0.42" CACHE STRING "Independent SVG Extractor file version")
 set(LAUNCHER_ICON_BROWSER_VERSION "1.0.0.2" CACHE STRING "Independent Launcher Icon Browser file version")
@@ -74,6 +77,30 @@ if(LAUNCHER_SIGN_EXE_SCRIPT OR LAUNCHER_SIGNED_EXE_DIRECTORY)
     set(LAUNCHER_SIGNED_BUILD_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/signed")
     set(LAUNCHER_SIGNED_CHECK_ARGUMENTS -SignedExecutableDirectory "${LAUNCHER_SIGNED_BUILD_DIRECTORY}")
 endif()
+find_program(LAUNCHER_INSTALLER_POWERSHELL NAMES powershell.exe
+    PATHS "$ENV{SystemRoot}/System32/WindowsPowerShell/v1.0" NO_DEFAULT_PATH REQUIRED)
+set(launcher_development_context "${CMAKE_CURRENT_BINARY_DIR}/Launcher.development-version")
+if(LAUNCHER_DEVELOPMENT_NUMBERING AND LAUNCHER_PACKAGE_REVISION STREQUAL "0" AND
+   LAUNCHER_DISTRIBUTION_KIND STREQUAL "Prerelease" AND NOT LAUNCHER_VERSION_TEST_HOOKS AND NOT LAUNCHER_BUILD_INSTRUMENTATION)
+    set(launcher_development_state "${LAUNCHER_DEVELOPMENT_STATE_DIRECTORY}")
+    if(NOT launcher_development_state)
+        find_package(Git REQUIRED)
+        execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${CMAKE_CURRENT_SOURCE_DIR}" rev-parse --path-format=absolute --git-common-dir
+            OUTPUT_VARIABLE launcher_git_common OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+        set(launcher_development_state "${launcher_git_common}/launcher-packages")
+    endif()
+    execute_process(COMMAND "${LAUNCHER_INSTALLER_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
+        -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/get-development-revision.ps1"
+        -StateDirectory "${launcher_development_state}" -SourceVersion "${PROJECT_VERSION}"
+        OUTPUT_VARIABLE LAUNCHER_PACKAGE_REVISION OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${launcher_development_state}/${PROJECT_VERSION}/counter.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/get-development-revision.ps1"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/package-state.ps1")
+    file(GENERATE OUTPUT "${launcher_development_context}" CONTENT "${PROJECT_VERSION}\n${launcher_development_state}\n")
+else()
+    file(REMOVE "${launcher_development_context}")
+endif()
 if(NOT LAUNCHER_PACKAGE_REVISION MATCHES "^(0|[1-9][0-9]*)$" OR LAUNCHER_PACKAGE_REVISION GREATER 65535)
     message(FATAL_ERROR "LAUNCHER_PACKAGE_REVISION must be an integer from 0 to 65535.")
 endif()
@@ -82,10 +109,10 @@ if(launcher_final_release)
         message(FATAL_ERROR "Final release packages require a zero fourth version component.")
     endif()
 elseif(LAUNCHER_DISTRIBUTION_KIND STREQUAL "Beta" AND LAUNCHER_PACKAGE_REVISION EQUAL 0)
-    message(FATAL_ERROR "Beta packages require a numbered version reserved by LauncherPackageBeta.")
+        message(FATAL_ERROR "Beta packages require a numbered candidate from LauncherPackageBeta.")
 endif()
-# The source and vcpkg keep three components; numbered packages reserve the
-# fourth before resource compilation in their own build tree.
+# The source and vcpkg keep three components. The fourth is stamped in the
+# build and issued only when the executable is handed off.
 set(LAUNCHER_BINARY_VERSION "${PROJECT_VERSION}.${LAUNCHER_PACKAGE_REVISION}")
 if(LAUNCHER_SIGN_EXE_SCRIPT)
     set(launcher_stamp_signed_version "${LAUNCHER_BINARY_VERSION}")
@@ -111,8 +138,6 @@ else()
     endif()
 endif()
 set(LAUNCHER_GENERATED_RESOURCES "${CMAKE_CURRENT_BINARY_DIR}/generated-resources")
-find_program(LAUNCHER_INSTALLER_POWERSHELL NAMES powershell.exe
-    PATHS "$ENV{SystemRoot}/System32/WindowsPowerShell/v1.0" NO_DEFAULT_PATH REQUIRED)
 set(LAUNCHER_ARCHIVE_BUILD_ID "" CACHE STRING "Catalog build ID embedded in the signed Launcher ZIP")
 set(LAUNCHER_ARCHIVE_SIGNING_CERTIFICATE "" CACHE FILEPATH "DER public certificate for signed Launcher ZIPs")
 set(LAUNCHER_ARCHIVE_ADDITIONAL_SIGNING_CERTIFICATE "" CACHE FILEPATH "Additional DER public certificate for Launcher ZIP recovery")
@@ -1024,11 +1049,17 @@ if(NOT LAUNCHER_VERSION_TEST_HOOKS AND LAUNCHER_BUILD_INSTRUMENTATION STREQUAL "
     if(LAUNCHER_SIGN_EXE_SCRIPT)
         function(launcher_signed_executable output source target filename version)
             set(signed "${LAUNCHER_SIGNED_BUILD_DIRECTORY}/${filename}")
+            set(store "${LAUNCHER_SIGNED_EXE_DIRECTORY}")
+            set(candidate_argument "")
+            if(filename STREQUAL "Launcher.exe" AND (LAUNCHER_PACKAGE_CANDIDATE OR launcher_development_state))
+                set(store "${CMAKE_CURRENT_BINARY_DIR}/signing-candidates")
+                set(candidate_argument -Candidate)
+            endif()
             add_custom_command(OUTPUT "${signed}"
                 COMMAND "${LAUNCHER_POWERSHELL_EXECUTABLE}" -NoProfile -ExecutionPolicy Bypass
                     -File "${PROJECT_SOURCE_DIR}/tools/sign-executable.ps1"
                     -Source "${source}" -Output "${signed}" -Version "${version}"
-                    -Signer "${LAUNCHER_SIGN_EXE_SCRIPT}" -Store "${LAUNCHER_SIGNED_EXE_DIRECTORY}" -Configuration "$<CONFIG>"
+                    -Signer "${LAUNCHER_SIGN_EXE_SCRIPT}" -Store "${store}" -Configuration "$<CONFIG>" ${candidate_argument}
                 DEPENDS "${source}" ${target} "${LAUNCHER_SIGN_EXE_SCRIPT}"
                     "${PROJECT_SOURCE_DIR}/tools/sign-executable.ps1"
                 COMMENT "Preparing signed ${filename}" VERBATIM)
@@ -1112,11 +1143,15 @@ if(LAUNCHER_VERSION_TEST_HOOKS OR NOT LAUNCHER_BUILD_INSTRUMENTATION STREQUAL ""
 else()
     set(component_versions -DropVersion "${LAUNCHER_DROP_VERSION}" -SetupVersion "${LAUNCHER_SETUP_VERSION}"
         -ExtractorVersion "${LAUNCHER_EXTRACTOR_VERSION}" -IconBrowserVersion "${LAUNCHER_ICON_BROWSER_VERSION}")
+    set(stage_candidate_argument "")
+    if(LAUNCHER_PACKAGE_CANDIDATE OR launcher_development_state)
+        set(stage_candidate_argument -Candidate)
+    endif()
     add_custom_target(LauncherStage
         COMMAND "${LAUNCHER_POWERSHELL_EXECUTABLE}" -NoProfile -ExecutionPolicy Bypass
             -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/stage-shipping.ps1" -Action Stage
             -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}" -Configuration "$<CONFIG>"
-            -PackageName "${LAUNCHER_PACKAGE_NAME}" -CMake "${CMAKE_COMMAND}"
+            -PackageName "${LAUNCHER_PACKAGE_NAME}" -CMake "${CMAKE_COMMAND}" ${stage_candidate_argument}
             ${LAUNCHER_RELEASE_PACKAGE_ARGUMENTS} ${LAUNCHER_ARCHIVE_PACKAGE_ARGUMENTS} ${component_versions}
             ${LAUNCHER_SIGNED_CHECK_ARGUMENTS} ${LAUNCHER_PACKING_CHECK_ARGUMENTS}
         DEPENDS ${setup_payload_target} LauncherPackingList
@@ -1125,7 +1160,7 @@ else()
         COMMAND "${LAUNCHER_POWERSHELL_EXECUTABLE}" -NoProfile -ExecutionPolicy Bypass
             -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/stage-shipping.ps1" -Action Zip
             -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}" -Configuration "$<CONFIG>"
-            -PackageName "${LAUNCHER_PACKAGE_NAME}" -CMake "${CMAKE_COMMAND}"
+            -PackageName "${LAUNCHER_PACKAGE_NAME}" -CMake "${CMAKE_COMMAND}" ${stage_candidate_argument}
             ${LAUNCHER_RELEASE_PACKAGE_ARGUMENTS} ${LAUNCHER_ARCHIVE_PACKAGE_ARGUMENTS} ${component_versions}
             ${LAUNCHER_SIGNED_CHECK_ARGUMENTS} ${LAUNCHER_PACKING_CHECK_ARGUMENTS}
         DEPENDS LauncherStage

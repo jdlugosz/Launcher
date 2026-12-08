@@ -128,11 +128,14 @@ function Get-LauncherOptionalCompanionFiles([string]$SourceDirectory) {
     }
 }
 
-function Publish-LauncherDevelopmentVersion([string] $Source, [string] $Directory) {
+function Publish-LauncherDevelopmentVersion([string] $Source, [string] $Directory, [string] $ExpectedHash,
+    [scriptblock] $Publish) {
     $label = Get-LauncherExecutableVersionLabel $Source
     $destination = Join-Path $Directory "Launcher-R$label.exe"
     $hash = (Get-FileHash -LiteralPath $Source -Algorithm SHA256).Hash
+    if ($ExpectedHash -and $hash -cne $ExpectedHash) { throw 'The tested Launcher executable changed before acceptance.' }
     $existing = Get-LauncherEntry $destination
+    $legacyAlias = $null
     if ($existing) {
         if ($existing.PSIsContainer -or ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
             throw "The numbered Launcher executable must be a regular file: $destination"
@@ -147,15 +150,20 @@ function Publish-LauncherDevelopmentVersion([string] $Source, [string] $Director
             if ((Get-FileHash -LiteralPath $active -Algorithm SHA256).Hash -ne $hash) {
                 throw "Active Launcher version $label has different bytes. Build a new numbered prerelease."
             }
-            New-LauncherReleaseLink $destination $active -RequireHardLink
+            $legacyAlias = $active
         }
     }
-    $null = Copy-LauncherImmutable $Source $destination
+    if ($Publish) { & $Publish $Source $destination $hash | Out-Null }
+    else {
+        if ($legacyAlias) { New-LauncherReleaseLink $destination $legacyAlias -RequireHardLink }
+        $null = Copy-LauncherImmutable $Source $destination $hash
+    }
     return [pscustomobject]@{ Path = $destination; Label = $label; Hash = $hash }
 }
 
-function Copy-LauncherImmutable([string] $Source, [string] $Destination) {
+function Copy-LauncherImmutable([string] $Source, [string] $Destination, [string] $ExpectedHash) {
     $hash = (Get-FileHash -LiteralPath $Source -Algorithm SHA256).Hash
+    if ($ExpectedHash -and $hash -cne $ExpectedHash) { throw 'The source file changed before it could be copied.' }
     $existing = Get-LauncherEntry $Destination
     if ($existing) {
         if ($existing.PSIsContainer -or ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint) -or

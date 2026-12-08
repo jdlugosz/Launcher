@@ -71,29 +71,40 @@ if (!$StateDirectory) {
     $StateDirectory = Join-Path $common 'launcher-packages'
 }
 $stateLock = Open-LauncherPackageState $StateDirectory
-$reservation = $null
+$candidate = $null
+$candidatePath = $null
 try {
-    $reservation = New-LauncherPackageReservation $StateDirectory $version $actualKind $commit
-    $receipt = $reservation.Receipt
+    $revision = if ($actualKind -in @('Prerelease', 'Beta')) {
+        Get-LauncherNextPackageRevision (Get-LauncherVersionReceipts $StateDirectory $version)
+    } else { 0 }
+    $candidate = [ordered]@{
+        Schema = 1; Status = 'Building'; Version = "$version.$revision"
+        Kind = $actualKind; Commit = $commit; StateDirectory = [IO.Path]::GetFullPath($StateDirectory)
+        BuildDirectory = ''; Archive = ''; Sha256 = ''; ExecutableSha256 = ''
+    }
     # In signed mode Setup is bound to the packing-list signer rather than to this package.
     $setupVersion = if ($cache['LAUNCHER_SIGN_PACKING_LIST_SCRIPT']) { $cache.LAUNCHER_SETUP_VERSION }
         else { New-LauncherSetupVersion $StateDirectory ([version]$cache.LAUNCHER_SETUP_VERSION) }
-    $receipt.SetupVersion = $setupVersion
-    $receipt.DropVersion = $cache.LAUNCHER_DROP_VERSION
-    $receipt.ExtractorVersion = $cache.LAUNCHER_EXTRACTOR_VERSION
-    $receipt.IconBrowserVersion = $cache.LAUNCHER_ICON_BROWSER_VERSION
+    $candidate.SetupVersion = $setupVersion
+    $candidate.DropVersion = $cache.LAUNCHER_DROP_VERSION
+    $candidate.ExtractorVersion = $cache.LAUNCHER_EXTRACTOR_VERSION
+    $candidate.IconBrowserVersion = $cache.LAUNCHER_ICON_BROWSER_VERSION
     $display = "$(([Version]$version).Major).$(([Version]$version).Minor)"
-    if ($reservation.Revision -gt 0) { $display = "$version.$($reservation.Revision)" }
+    if ($revision -gt 0) { $display = "$version.$revision" }
     elseif (([Version]$version).Build -ne 0) { $display += ".$(([Version]$version).Build)" }
     $buildName = "$actualKind-$display"
-    if ($reservation.Revision -eq 0) { $buildName += '-' + [Guid]::NewGuid().ToString('N') }
     $build = Join-Path $source ('build\packages\' + $buildName)
-    if (Test-Path -LiteralPath $build) { throw "Reserved package build directory already exists; no output will be replaced: $build" }
-    $receipt.BuildDirectory = $build
-    Write-LauncherPackageReceipt $reservation.Path $receipt
-    Write-Output "Reserved $actualKind $($receipt.Version); receipt: $($reservation.Path)"
+    $output = Join-Path $build 'shipping\Release'
+    $stage = Join-Path $output "Launcher-R$display-windows-x64"
+    $archive = "$stage.zip"
+    $candidate.BuildDirectory = $build
+    $candidatePath = "$stage.handoff.json"
+    [void][IO.Directory]::CreateDirectory($output)
+    Write-LauncherPackageReceipt $candidatePath $candidate -Create:(!(Test-Path -LiteralPath $candidatePath))
+    Write-Output "Preparing $actualKind $($candidate.Version); no number is issued during the build."
     $arguments = @('-S', $source, '-B', $build, '-G', 'Ninja Multi-Config', '-DCMAKE_CONFIGURATION_TYPES=Release', '-DCMAKE_DEFAULT_BUILD_TYPE=Release',
-        "-DBUILD_TESTING=$buildTesting", "-DLAUNCHER_PACKAGE_REVISION=$($reservation.Revision)", "-DLAUNCHER_SETUP_VERSION=$setupVersion",
+        "-DBUILD_TESTING=$buildTesting", "-DLAUNCHER_PACKAGE_REVISION=$revision", "-DLAUNCHER_SETUP_VERSION=$setupVersion",
+        '-DLAUNCHER_PACKAGE_CANDIDATE=ON',
         '-DLAUNCHER_BUILD_INSTRUMENTATION=', '-DLAUNCHER_VERSION_TEST_HOOKS=OFF')
     foreach ($name in @('CMAKE_CXX_COMPILER', 'CMAKE_MAKE_PROGRAM', 'CMAKE_TOOLCHAIN_FILE', 'VCPKG_TARGET_TRIPLET', 'VCPKG_HOST_TRIPLET',
         'VCPKG_INSTALLED_DIR', 'VCPKG_EXECUTABLE', 'VCPKG_MANIFEST_FEATURES', 'LAUNCHER_USE_STD_MODULE',
@@ -114,20 +125,21 @@ try {
     if ($actualKind -eq 'Beta') {
         Invoke-PackageTool $CTest @('--test-dir', $build, '-C', 'Release', '--output-on-failure', '--no-tests=error')
     }
-    $archive = Join-Path $build "shipping\Release\Launcher-R$display-windows-x64.zip"
     if (!(Test-Path -LiteralPath $archive -PathType Leaf)) { throw "Checked package archive is missing: $archive" }
-    $receipt.Status = 'Complete'
-    $receipt.Archive = $archive
-    $receipt.Sha256 = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
-    $receipt.CompletedUtc = [DateTime]::UtcNow.ToString('o')
-    Write-LauncherPackageReceipt $reservation.Path $receipt
+    $candidate.Status = 'Checked'
+    $candidate.Archive = $archive
+    $candidate.Sha256 = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+    $candidate.ExecutableSha256 = (Get-FileHash -LiteralPath (Join-Path $stage "Launcher-R$display.exe") -Algorithm SHA256).Hash
+    $candidate.CompletedUtc = [DateTime]::UtcNow.ToString('o')
+    Write-LauncherPackageReceipt $candidatePath $candidate
     Write-Output "Checked $actualKind ZIP: $archive"
-    Write-Output "SHA-256: $($receipt.Sha256)"
+    Write-Output "SHA-256: $($candidate.Sha256)"
+    Write-Output "Handoff record: $candidatePath"
 } catch {
-    if ($reservation) {
-        $reservation.Receipt.Status = 'Failed'
-        $reservation.Receipt.Failure = $_.Exception.Message
-        try { Write-LauncherPackageReceipt $reservation.Path $reservation.Receipt } catch { Write-Warning "Could not update the permanent reservation receipt: $_" }
+    if ($candidatePath -and (Test-Path -LiteralPath $candidatePath)) {
+        $candidate.Status = 'Failed'
+        $candidate.Failure = $_.Exception.Message
+        try { Write-LauncherPackageReceipt $candidatePath $candidate } catch { Write-Warning "Could not update the candidate record: $_" }
     }
     throw
 } finally { $stateLock.Dispose() }

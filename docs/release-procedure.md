@@ -50,8 +50,8 @@ repository root for a first package:
 cmake --build --preset release --target LauncherPackagePrerelease
 ```
 
-Wait for `Checked Prerelease ZIP` and `SHA-256` in the output. The driver prints
-the reservation receipt path at the start. On success, the ZIP and its extracted
+Wait for `Checked Prerelease ZIP`, `SHA-256`, and the handoff record in the
+output. On success, the ZIP and its extracted
 stage are siblings under `build/packages/Prerelease-<version>/shipping/Release`.
 The ZIP contains `Install.cmd`, `Portable.txt`, and the versioned payload folder.
 Extract the complete ZIP and start with the [Setup guide](installer.md). A
@@ -77,23 +77,28 @@ The explicit distribution targets are `LauncherPackagePrerelease`,
 `-Kind Prerelease|Beta|Release`.
 These names distinguish distribution type from the optimized `Release` compiler
 configuration used by all three. They call `tools/package-distribution.ps1`, which
-reserves the identity before building in a separate tree under `build/packages`.
+uses the pending number in a separate tree under `build/packages`. Retrying
+the same candidate reuses that tree and number.
 The driver uses the checkout's `build/tmp` for temporary files during the build,
 staging, and installer checks. It prints the completed ZIP path and SHA-256.
 The invoking Ninja build tree is not reconfigured recursively. The source's
 three-part version stays in CMake and vcpkg. Numbered prerelease and Beta packages
-share the reservation sequence for the fourth File version component.
+share the handoff sequence for the fourth File version component.
 Launcher.exe carries the package's Git provenance. The signed ZIP identifies
 the precise files that ship together.
 
-The counter and reservation receipts live in `launcher-packages` under Git's
-common directory, shared by linked worktrees and independent of build cleanup.
-Reservations are serialized and never reused, including failed attempts. Back up
-that directory when moving the packaging role to another machine. The direct
-driver accepts `-StateDirectory` for a separately preserved/shared state location.
-A failed package leaves a failed receipt. Fix the reported error and rerun the
-target to reserve a fresh numbered build. Give the build environment access to
-the Git common directory, vcpkg, and the signed EXE store if configured.
+Use the export command to copy the checked ZIP to an existing directory outside
+the build tree. For a standalone build, pass the compiled Launcher EXE instead.
+
+```powershell
+.\tools\export-launcher-build.ps1 -SourcePath $checkedZip -DestinationDirectory $handoffFolder
+```
+
+The copy issues the number and records its exact bytes. An identical repeat
+uses the existing record. Failed builds and checks leave the number pending.
+Back up `launcher-packages` in Git's common directory when moving the
+packaging role to another machine. Linked worktrees share those records. The
+direct driver accepts `-StateDirectory` for a separately preserved location.
 A special update uses `-Kind Prerelease -DistributionKind Special` with an explicit
 third-component source version; it uses evaluation terms and retains the old EXE.
 
@@ -108,7 +113,7 @@ identifies the executable's major and minor series.
 
 | Executable | File version source |
 | --- | --- |
-| `Launcher.exe` | The package version reserved by the driver. The staged copy is named `Launcher-R<version>.exe`. |
+| `Launcher.exe` | The current package candidate's version. The staged copy is named `Launcher-R<version>.exe`, and its number is issued at handoff. |
 | `LauncherDrop.exe` | `LAUNCHER_DROP_VERSION` in the calling CMake build. |
 | `LauncherSvgExtractor.exe` | `LAUNCHER_EXTRACTOR_VERSION` in the calling CMake build. |
 | `LauncherIconBrowser.exe` | `LAUNCHER_ICON_BROWSER_VERSION` in the calling CMake build. |
@@ -225,8 +230,8 @@ server.
    shipping checks, including the relevant native and installer scenarios.
    See [Build and test Launcher](build.md#automated-checks).
 2. Use `LauncherPackagePrerelease` for evaluation packages. Numbered package
-   identities have a fourth component, such as `1.1.0.8`. The driver reserves
-   the identity before compiling the binaries that carry it.
+   identities have a fourth component, such as `1.1.0.8`. The build carries
+   that pending number until the first handoff.
 3. For the official public Beta track, build the numbered package using
    `cmake --build --preset release --target LauncherPackageBeta`. The target
    runs the full Release test suite and shipping checks against that numbered
@@ -353,7 +358,7 @@ maintenance verifies both ZIPs again before removing the retained executable.
 from the signed archives. Setup preserves equal or newer versions and personal
 settings.
 Confirm the downloaded-layout license and build details, retain its SHA-256,
-and preserve the verified ZIP outside the regenerable staging directory before
+and export the verified ZIP with `tools/export-launcher-build.ps1` before
 publishing it. Publish the intended commit and signed tag together under the
 authorized repository/release workflow. Packaging does not create tags, push
 commits, or publish releases on its own.

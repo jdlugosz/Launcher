@@ -8,6 +8,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 $repository = Split-Path -Parent $PSScriptRoot
 . (Join-Path $repository 'tools\installed-launcher.ps1')
+. (Join-Path $repository 'tools\package-state.ps1')
 $run = Join-Path ([IO.Path]::GetFullPath($OutputDirectory)) ([Guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($run)
 $script:checks = 0
@@ -184,6 +185,29 @@ Check ((Hash $firstNumbered) -eq $numberedHash) 'Switching the alias changed an 
 Check ((Get-Item -LiteralPath $numberedActive).LinkType -eq 'HardLink') 'Development acceptance did not install a hard link.'
 Check ((Hash $numberedActive) -eq (Hash $thirdNumberedResult.VersionedExecutable)) 'The active alias does not match the new numbered executable.'
 Check (@(Get-ChildItem -LiteralPath $numberedCase.Install -Filter '*.backup.exe' -File).Count -eq 0) 'Development acceptance left an active-executable backup.'
+
+$managed = Join-Path $run 'managed-context\build\windows-x64'
+[void][IO.Directory]::CreateDirectory($managed)
+$managedSource = Join-Path $managed 'Release'
+Copy-Item -LiteralPath (NewRelease '1.1.0.57' 'TestedDevelopmentHandoff' 'Launcher distribution: Prerelease') -Destination $managedSource -Recurse
+$managedState = Join-Path $run 'handoff-state'
+$stateLock = Open-LauncherPackageState $managedState
+try {
+    $managedReceipts = Get-LauncherVersionReceipts $managedState '1.1.0'
+    Set-LauncherPackageHighWater $managedReceipts 56
+} finally { $stateLock.Dispose() }
+[IO.File]::WriteAllLines((Join-Path $managed 'Launcher.development-version'), @('1.1.0', $managedState))
+$managedExe = Join-Path $managedSource 'Launcher.exe'
+$managedHash = Hash $managedExe
+$managedWriteTime = (Get-Item -LiteralPath $managedExe).LastWriteTimeUtc
+$managedCase = NewCase 'managed-acceptance'
+$null = AcceptBuild $managedCase $managedSource
+Check ((Hash (Join-Path $managedCase.Install 'Launcher.exe')) -ceq $managedHash -and
+    (Get-Item -LiteralPath $managedExe).LastWriteTimeUtc -eq $managedWriteTime) 'Dogfood must hand off the actual tested executable without a rebuild.'
+Check ((Get-LauncherNextPackageRevision $managedReceipts) -eq 58) 'Dogfood must advance the pending number.'
+$loose = NewCase 'managed-loose-export'
+$looseExe = & (Join-Path $repository 'tools\export-launcher-build.ps1') -SourcePath $managedExe -DestinationDirectory $loose.Install
+Check ((Hash $looseExe) -ceq $managedHash -and (Get-LauncherNextPackageRevision $managedReceipts) -eq 58) 'An identical loose export must reuse the dogfood handoff record.'
 
 foreach ($marker in @(@{ Name = 'SpecialBuild'; Flag = 0x20 }, @{ Name = 'PrivateBuild'; Flag = 0x08 })) {
     $specialSource = NewSpecialRelease $marker.Name $marker.Flag
@@ -715,7 +739,7 @@ $restartActive = Join-Path $restartCase.Install 'Launcher.exe'
 $restartHash = Hash $restartActive
 $testTools = Join-Path $run 'acceptance test tools'
 [void][IO.Directory]::CreateDirectory($testTools)
-foreach ($name in @('accept-build.ps1', 'installed-launcher.ps1', 'installer')) {
+foreach ($name in @('accept-build.ps1', 'installed-launcher.ps1', 'package-state.ps1', 'installer')) {
     Copy-Item -LiteralPath (Join-Path $repository "tools\$name") -Destination $testTools -Recurse
 }
 WriteText (Join-Path $testTools 'start-desktop-launcher.ps1') @'

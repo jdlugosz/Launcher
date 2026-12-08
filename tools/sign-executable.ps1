@@ -8,7 +8,8 @@ param(
     [Parameter(Mandatory)][version] $Version,
     [Parameter(Mandatory)][string] $Signer,
     [Parameter(Mandatory)][string] $Store,
-    [ValidateSet('Release')][string] $Configuration = 'Release'
+    [ValidateSet('Release')][string] $Configuration = 'Release',
+    [switch] $Candidate
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -41,7 +42,8 @@ if ($Version.Revision -lt 0 -or (Get-BinaryVersion $sourcePath) -ne $Version) {
 $unsignedHash = Get-Sha256 $sourcePath
 $versions = Join-Path ([IO.Path]::GetFullPath($Store)) ([IO.Path]::GetFileNameWithoutExtension($name))
 [void][IO.Directory]::CreateDirectory($versions)
-$entry = Join-Path $versions $Version.ToString()
+$key = if ($Candidate) { "$Version-$unsignedHash" } else { $Version.ToString() }
+$entry = Join-Path $versions $key
 $storedExe = Join-Path $entry $name
 $lock = [IO.File]::Open($entry + '.lock', [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::Write, [IO.FileShare]::None)
 $temporary = $null

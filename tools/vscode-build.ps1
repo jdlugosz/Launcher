@@ -11,7 +11,8 @@ $launcherProject = Split-Path -Parent $PSScriptRoot
 Push-Location -LiteralPath $launcherProject
 try {
     $launcherCache = Join-Path $launcherProject 'build\windows-x64\CMakeCache.txt'
-    if ($Action -eq 'Configure' -or !(Test-Path -LiteralPath $launcherCache)) {
+    if ($Action -eq 'Configure' -or !(Test-Path -LiteralPath $launcherCache) -or
+        !(Select-String -LiteralPath $launcherCache -Pattern '^LAUNCHER_DEVELOPMENT_NUMBERING:BOOL=' -Quiet)) {
         & cmake.exe --preset windows-x64
         if ($LASTEXITCODE -ne 0) { throw 'Launcher CMake configuration failed.' }
     }

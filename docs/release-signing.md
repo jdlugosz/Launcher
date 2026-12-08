@@ -6,7 +6,7 @@
 Start with the [release procedure](release-procedure.md) to choose a package.
 A local prerelease can use the unsigned defaults. A Beta or Release requires
 a signed Setup packing list. An official download also uses Authenticode on
-all four EXEs and a detached signature on the final ZIP when offered through
+all shipped EXEs and a detached signature on the final ZIP when offered through
 Shared Updater.
 
 Use signing identities you control for your own packages. The release tag

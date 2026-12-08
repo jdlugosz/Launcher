@@ -82,20 +82,21 @@ the same candidate reuses that tree and number.
 The driver uses the checkout's `build/tmp` for temporary files during the build,
 staging, and installer checks. It prints the completed ZIP path and SHA-256.
 The invoking Ninja build tree is not reconfigured recursively. The source's
-three-part version stays in CMake and vcpkg. Numbered prerelease and Beta packages
-share the handoff sequence for the fourth File version component.
-Launcher.exe carries the package's Git provenance. The signed ZIP identifies
-the precise files that ship together.
+three-part version stays in CMake and vcpkg. Numbered Prerelease and Beta
+packages share the package sequence. Each executable uses its own File Version
+sequence. The signed ZIP identifies the exact files that ship together, and
+each reused executable retains the Git provenance of its original build.
 
 Use the export command to copy the checked ZIP to an existing directory outside
-the build tree. For a standalone build, pass the compiled Launcher EXE instead.
+the build tree. For a standalone handoff, pass the compiled suite executable.
 
 ```powershell
 .\tools\export-launcher-build.ps1 -SourcePath $checkedZip -DestinationDirectory $handoffFolder
 ```
 
-The copy issues the number and records its exact bytes. An identical repeat
-uses the existing record. Failed builds and checks leave the number pending.
+The copy issues the executable or package number and records the exact hashes.
+An identical repeat uses the existing record. Failed builds and checks leave
+the numbers pending.
 Back up `launcher-packages` in Git's common directory when moving the
 packaging role to another machine. Linked worktrees share those records. The
 direct driver accepts `-StateDirectory` for a separately preserved location.
@@ -108,23 +109,16 @@ development to the next version.
 
 ## Executable versions and signing
 
-Each shipped executable has its own File version. The native Product version
-identifies the executable's major and minor series.
+Each shipped executable has an independent four-part File Version. Its Product
+Version is the full version of its origin package. The checked handoff record
+lists each executable's File Version and SHA-256. The retained Launcher EXE is
+named using its File Version, with trailing zero build components omitted.
 
-| Executable | File version source |
-| --- | --- |
-| `Launcher.exe` | The current package candidate's version. The staged copy is named `Launcher-R<version>.exe`, and its number is issued at handoff. |
-| `LauncherDrop.exe` | `LAUNCHER_DROP_VERSION` in the calling CMake build. |
-| `LauncherSvgExtractor.exe` | `LAUNCHER_EXTRACTOR_VERSION` in the calling CMake build. |
-| `LauncherIconBrowser.exe` | `LAUNCHER_ICON_BROWSER_VERSION` in the calling CMake build. |
-| `Launcher Setup.exe` | `LAUNCHER_SETUP_VERSION` with a signed packing list. The package driver reserves a version for each unsigned development package. |
-
-Use four numeric components for the component version settings. Advance Drop,
-Extractor, and Icon Browser separately when their effective build inputs change. These
-include shared code and, where embedded in the executable, distribution
-metadata. Reuse the same component version across Launcher packages that ship
-the same component bytes. Advance Setup when its own inputs change, for example
-when changing its trusted packing list certificate.
+Select `-Rebuild` for every executable affected by changed inputs, including
+shared code, embedded distribution metadata, and signing changes. Reuse the
+issued bytes of each unchanged executable. Rebuild Setup when changing its
+packing-list signer. See [Version numbering](version-numbering.md) for context
+prefixes and recovery of an issued record.
 
 To enable Authenticode signing for Release builds, set `LAUNCHER_SIGN_EXE_SCRIPT` to the
 path to a local PowerShell script. The script receives the executable path as
@@ -378,11 +372,10 @@ commits, or publish releases on its own.
 The publisher needs access to the download host and the catalog repository.
 The Client and Server guides below live in sibling source checkouts.
 
-1. From the checked payload folder, read `Launcher.archive.json` if archive
-   recovery is enabled. Keep its `Build`, `Version`, and `Platform` for the
-   catalog. Use the version text in the inner directory and EXE names, including
-   its exact component count. For example, `Launcher-R1.2-windows-x64` uses
-   `1.2` in the feed, even though the EXE's numeric File version is `1.2.0.0`.
+1. Read `Launcher.archive.json` in the checked payload folder. Use its `Build`,
+   `Version`, and `Platform` in the catalog. Keep the exact version label from
+   that record, including the original short label for historical archives.
+   The executable name follows its File Version independently.
 2. [Sign and verify the completed ZIP](release-signing.md#sign-the-zip-for-shared-updater).
    For the official **archive signatures**, Development uses the self-signed
    Development key, Release uses the Certum key, and Beta may use either.
@@ -393,8 +386,9 @@ The Client and Server guides below live in sibling source checkouts.
 3. Put the ZIP, `.zip.sig`, and build information at their final HTTPS URLs.
    Attach or link the matching source for public Beta and Release. Add the
    `launcher` installer build and its `windows-x64` ZIP artifact to the catalog,
-   using the version, build ID, byte count, and SHA-256 you recorded. For
-   Launcher’s current package layout leave `requires` unset. Assign the intended
+   using the version, build ID, byte count, and SHA-256 you recorded. Set
+   `requires = ["launcher-package-version"]` when the ZIP contains
+   `Launcher.package.json`. Assign the intended
    `development`, `beta`, or `release` track separately from the build entry.
    See [Launcher Setup and recovery](../../Shared-Updater-Client/INTEGRATION.md#launcher-setup-and-recovery)
    for the client handoff.

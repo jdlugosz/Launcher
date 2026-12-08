@@ -197,9 +197,31 @@ function Get-LauncherPayload {
     if ($version.IsDebug) { throw 'A debug executable cannot be installed.' }
     $kind = Get-LauncherDistributionKind -Metadata $version
     $label = Get-LauncherVersionLabel -Metadata $version
+    $packageVersion = Get-LauncherFullPackageVersion $label
+    $archiveVersionLabel = $label
+    $catalogBuild = ''
+    if ($archiveEnabled) {
+        $archiveMetadata = Join-Path $package 'Launcher.archive.json'
+        $entry = Get-LauncherSetupEntry $archiveMetadata
+        if (!$entry.PSIsContainer -and !($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $entry.Length -le 4KB) {
+            $metadata = [IO.File]::ReadAllText($archiveMetadata) | ConvertFrom-Json -ErrorAction Stop
+            $build = [string](Get-LauncherDiscoveryProperty $metadata 'Build')
+            $number = [string](Get-LauncherDiscoveryProperty $metadata 'Version')
+            if ((Get-LauncherDiscoveryProperty $metadata 'SchemaVersion') -eq 1 -and
+                (Get-LauncherDiscoveryProperty $metadata 'Package') -ceq 'launcher' -and
+                (Get-LauncherDiscoveryProperty $metadata 'Platform') -ceq 'windows-x64' -and
+                $number -cmatch '\A[0-9]+(?:\.[0-9]+){1,3}\z' -and
+                $build -cmatch '\A[a-z0-9][a-z0-9_-]{0,63}\z') {
+                $packageVersion = Get-LauncherFullPackageVersion $number
+                $archiveVersionLabel = $number
+                $catalogBuild = $build
+            }
+        }
+    }
     return [pscustomobject]@{
         PackageDirectory = $package; ExecutableIdentity = $identity
         ExecutablePath = $executable; VersionLabel = $label; DistributionKind = $kind
+        PackageVersion = $packageVersion; CatalogBuild = $catalogBuild; ArchiveVersionLabel = $archiveVersionLabel
         IsRelease = $kind -eq 'Release'; ReleaseLabel = $label; Files = @($files); ArchiveEnabled = $archiveEnabled
     }
 }
@@ -658,6 +680,11 @@ function Install-LauncherPayload {
             $manifestData.InstallScope = $InstallScope
             $manifestData.InstallUserSid = if ($InstallScope -eq 'CurrentUser') { $InstallUserSid } else { '' }
             $manifestData.SetupGeneration = [Guid]::NewGuid().ToString('N')
+            if ($UpdaterTransactionId -ne [Guid]::Empty) {
+                $manifestData.SetupTransaction = $UpdaterTransactionId.ToString('N')
+            }
+            $manifestData.PackageVersion = $payload.PackageVersion
+            $manifestData.PackageBuild = $payload.CatalogBuild
         } elseif ($manifestEntry) {
             # File-only development updates do not change registration, but must
             # preserve its account/hive context for a later normal uninstall.
@@ -672,6 +699,7 @@ function Install-LauncherPayload {
             if ((Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256 -ErrorAction Stop).Hash -ne $manifestOriginal) { throw 'The installation context changed while preparing its update.' }
         }
         $activePlan = $entries | Where-Object IsActive | Select-Object -First 1
+        $samePackage = $false
         $committedUpdate = $false
         if ($InstallScope -and $AfterActivation -and $activePlan.OriginalHash -and $activePlan.OriginalHash -cne $activePlan.Sha256) {
             # Read the previous version from the verified backup of the exact
@@ -698,9 +726,12 @@ function Install-LauncherPayload {
             if (!$saved) {
                 try { $saved = [IO.File]::ReadAllText($manifestPath) | ConvertFrom-Json } catch { }
             }
+            $savedPackageVersion = [string](Get-LauncherDiscoveryProperty $saved 'PackageVersion')
+            if (!$savedPackageVersion) { $savedPackageVersion = Get-LauncherFullPackageVersion $payload.VersionLabel }
+            $samePackage = $savedPackageVersion -ceq $payload.PackageVersion
             $lastUpdate = Get-LauncherDiscoveryProperty $saved 'LastUpdate'
             $currentReceipt = Get-LauncherDiscoveryProperty $lastUpdate 'Current'
-            if ((Get-LauncherDiscoveryProperty $lastUpdate 'SchemaVersion') -eq 1 -and
+            if ($samePackage -and (Get-LauncherDiscoveryProperty $lastUpdate 'SchemaVersion') -eq 1 -and
                 (Get-LauncherDiscoveryProperty $saved 'InstallScope') -ceq $manifestData.InstallScope -and
                 [string](Get-LauncherDiscoveryProperty $saved 'InstallUserSid') -ceq $manifestData.InstallUserSid -and
                 (Get-LauncherDiscoveryProperty $currentReceipt 'Version') -ceq $payload.VersionLabel -and
@@ -709,7 +740,7 @@ function Install-LauncherPayload {
             }
             $lastRollback = Get-LauncherDiscoveryProperty $saved 'LastRollback'
             $restored = Get-LauncherDiscoveryProperty $lastRollback 'Restored'
-            if (!$manifestData.Contains('LastUpdate') -and (Get-LauncherDiscoveryProperty $lastRollback 'SchemaVersion') -eq 1 -and
+            if ($samePackage -and !$manifestData.Contains('LastUpdate') -and (Get-LauncherDiscoveryProperty $lastRollback 'SchemaVersion') -eq 1 -and
                 (Get-LauncherDiscoveryProperty $lastRollback 'TransactionId') -cmatch '\A[0-9a-f]{32}\z' -and
                 (Get-LauncherDiscoveryProperty $saved 'InstallScope') -ceq $manifestData.InstallScope -and
                 [string](Get-LauncherDiscoveryProperty $saved 'InstallUserSid') -ceq $manifestData.InstallUserSid -and
@@ -719,7 +750,7 @@ function Install-LauncherPayload {
             }
         }
         $review = [pscustomobject]$manifestData['LastUpdate']
-        if (!$archiveIdentity -and !$ArchiveRestore -and $InstallScope -and $AfterActivation -and $payload.ArchiveEnabled -and
+        if (!$archiveIdentity -and !$ArchiveRestore -and $InstallScope -and $AfterActivation -and $payload.ArchiveEnabled -and $samePackage -and
             $activePlan.OriginalHash -ceq $activePlan.Sha256) {
             $archiveIdentity = Get-LauncherRepairArchiveIdentity $saved $manifestData $payload.VersionLabel $activePlan.Sha256
         }
@@ -929,10 +960,12 @@ function Install-LauncherPayload {
             }
         } } finally { Exit-LauncherInstallationLock $lock }
     }
+    $previousArchiveIdentity = if ($manifestData.Contains('ArchiveHistory')) { $manifestData['ArchiveHistory']['Previous'] }
     return [pscustomobject]@{
         ActiveExecutable = Join-Path $install 'Launcher.exe'; PreviousExecutable = $previous
         ReleaseExecutable = $releasePath; VersionedExecutable = $releasePath; Sha256 = $payload.Files[0].Sha256
         AliasKind = $aliasKind; LastUpdate = $manifestData['LastUpdate']; CommittedUpdate = $committedUpdate
+        ArchiveIdentity = $archiveIdentity; PreviousArchiveIdentity = $previousArchiveIdentity
         ActivatedNewBuild = !$activePlan.OriginalHash -or $committedUpdate
         CleanupWarnings = @($cleanupWarnings); DistributionKind = $payload.DistributionKind
         FilesInstalled = @($entries | Where-Object { $_.Published }).Count; IsRelease = $payload.IsRelease

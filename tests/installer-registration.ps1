@@ -9,7 +9,8 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if (!$InstallerDirectory) { $InstallerDirectory = Join-Path $PSScriptRoot '..\tools\installer' }
 . (Join-Path $InstallerDirectory 'Maintenance.ps1')
-# This test must never use the native registry, even after a fixture mistake.
+$sandboxedRegistrationStore = ${function:Invoke-LauncherRegistrationStore}
+# Only the dedicated fixture below may supply a temporary native registry root.
 function Invoke-LauncherRegistrationStore { throw 'Native registration is disabled in this test.' }
 $script:checks = 0
 function Check([bool]$Condition, [string]$Message) { $script:checks++; if (!$Condition) { throw $Message } }
@@ -57,6 +58,12 @@ Check ($personal.Values.UninstallString.Contains('WindowsPowerShell\v1.0\powersh
     $personal.Values.UninstallString.Contains('-InstallDirectory "' + $directory + '" -Scope CurrentUser -Interactive') -and
     !$personal.Values.UninstallString.Contains('cmd.exe')) 'Uninstall does not quote the exact percent-containing path without cmd expansion.'
 Check ($machine.Values.UninstallString.EndsWith('-Scope AllUsers -Interactive')) 'The machine entry lost its uninstall scope or interactive feedback.'
+$suite = Get-LauncherSuiteRegistrationPlan (Get-LauncherRegistrationPlan -Directory $directory -Scope AllUsers `
+    -Version '1.2' -PackageVersion '1.2.0.3' -Build 'launcher-release-1-2-0-3')
+Check ($suite.SubKey.EndsWith('\Updater\Publishers\dlugosz\Suites\launcher') -and
+    $suite.Scope -ceq 'AllUsers' -and $suite.Values.Package -ceq 'launcher' -and $suite.Values.Version -ceq '1.2.0.3' -and
+    $suite.Values.Build -ceq 'launcher-release-1-2-0-3' -and $suite.Values.ExecutablePath -ceq (Join-Path $directory 'Launcher.exe')) `
+    'The suite registration must carry the full independent package version, build, scope and executable.'
 $menu = Join-Path $root 'Start menu\Programs'
 $programRoot = Join-Path $root 'Local Programs'
 [void][IO.Directory]::CreateDirectory($menu)
@@ -211,6 +218,44 @@ foreach ($blockedOperation in @('AssertWritable', 'Read')) {
 }
 
 if ($PackageDirectory) {
+    $hive = [Microsoft.Win32.RegistryKey]::OpenBaseKey('CurrentUser', 'Registry64')
+    $testKey = 'Software\LauncherRegistrationTest.' + [Guid]::NewGuid().ToString('N')
+    $registryRoot = $null
+    try {
+        $registryRoot = $hive.CreateSubKey($testKey)
+        $registryRoot.CreateSubKey('Software').Dispose()
+        $nativeStore = {
+            param($Operation, $Plan, $Snapshot)
+            & $sandboxedRegistrationStore $Operation $Plan $Snapshot -RegistryRoot $registryRoot
+        }.GetNewClosure()
+        $nativeInstall = Join-Path $root 'native registration payload'
+        [void][IO.Directory]::CreateDirectory($nativeInstall)
+        [IO.File]::Copy((Get-LauncherPackageExecutable $PackageDirectory), (Join-Path $nativeInstall 'Launcher.exe'))
+        $numbered = Get-LauncherRegistrationPlan -Directory $nativeInstall -Scope CurrentUser -UserSid $sid `
+            -Version '1.2' -PackageVersion '1.2.0.3' -Build 'launcher-release-1-2-0-3'
+        $fresh = New-LauncherRegistrationTransaction $numbered -Context $ordinary -Store $nativeStore
+        Check (!$fresh.Snapshot.Exists -and !$fresh.Snapshot.Suite.Exists) 'A fresh test hive already had Launcher registrations.'
+        Set-LauncherRegistrationTransaction $fresh
+        $registered = & $nativeStore 'Read' $numbered $null
+        Check ($registered.Values.DisplayVersion.Value -ceq '1.2' -and $registered.Suite.Values.Version.Value -ceq '1.2.0.3' -and
+            $registered.Suite.Values.Build.Value -ceq 'launcher-release-1-2-0-3' -and $registered.Suite.Values.ExecutableFileVersion.Value) `
+            'The native store did not write both registrations.'
+        $next = Get-LauncherRegistrationPlan -Directory $nativeInstall -Scope CurrentUser -UserSid $sid -Version '1.2.0.4'
+        $update = New-LauncherRegistrationTransaction $next -Context $ordinary -Store $nativeStore
+        Set-LauncherRegistrationTransaction $update
+        Check ((& $nativeStore 'Read' $next $null).Suite.Values.Version.Value -ceq '1.2.0.4') 'An update did not refresh the suite registration.'
+        Restore-LauncherRegistrationTransaction $update
+        $restored = & $nativeStore 'Read' $numbered $null
+        Check ($restored.Values.DisplayVersion.Value -ceq '1.2' -and $restored.Suite.Values.Version.Value -ceq '1.2.0.3') 'Rollback did not restore both registrations.'
+        $uninstall = New-LauncherRegistrationTransaction $numbered -Context $ordinary -Store $nativeStore
+        Remove-LauncherRegistrationTransaction $uninstall
+        $removed = & $nativeStore 'Read' $numbered $null
+        Check (!$removed.Exists -and !$removed.Suite.Exists) 'Uninstall left a registration behind.'
+    } finally {
+        if ($registryRoot) { $registryRoot.Dispose() }
+        $hive.DeleteSubKeyTree($testKey, $false)
+        $hive.Dispose()
+    }
     $realInstall = Join-Path $root 'registered payload'
     $installed = Install-LauncherPayload -PackageDirectory $PackageDirectory -InstallDirectory $realInstall -InstallScope CurrentUser -InstallUserSid $sid
     $originalHash = Hash $installed.ActiveExecutable
@@ -256,4 +301,4 @@ if ($PackageDirectory) {
     $repairedScope = Get-LauncherMaintenanceRegistrationScope -Directory $realInstall
     Check ($repairedScope.Scope -eq 'CurrentUser' -and $repairedScope.UserSid -eq $sid) 'Registered repair lost its original account/hive context.'
 }
-Write-Output "Installer registration passed: $script:checks checks; native HKLM/HKCU were never accessed. Fixtures: $root"
+Write-Output "Installer registration passed: $script:checks checks. Fixtures: $root"

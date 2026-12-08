@@ -144,7 +144,7 @@ function Get-LauncherVerifiedArchive {
     } finally { $algorithm.Dispose() }
 }
 
-function Get-LauncherInstallArchiveIdentity($Payload, [Guid]$TransactionId) {
+function Get-LauncherInstallArchiveIdentity($Payload, [Guid]$TransactionId, [ref]$SourceFiles) {
     $directory = [IO.Path]::GetDirectoryName($Payload.PackageDirectory)
     $parent = [IO.Path]::GetDirectoryName($directory)
     if (!$parent) { return }
@@ -174,13 +174,60 @@ function Get-LauncherInstallArchiveIdentity($Payload, [Guid]$TransactionId) {
         if (!$archive) { return }
         $signature = $archive + '.sig'
     }
-    $verified = Get-LauncherVerifiedArchive -Archive $archive -Signature $signature -Version $Payload.VersionLabel -ExpectedIdentity $expected
+    $verified = Get-LauncherVerifiedArchive -Archive $archive -Signature $signature -Version $Payload.ArchiveVersionLabel -ExpectedIdentity $expected
     foreach ($file in $Payload.Files) {
         if (!$verified.Files.ContainsKey($file.RelativePath) -or $verified.Files[$file.RelativePath] -cne $file.Sha256) {
             throw 'Extracted Launcher Setup files differ from the authenticated archive.'
         }
     }
+    if ($SourceFiles) { $SourceFiles.Value = @{ Zip = $archive; Signature = $signature } }
     return $verified.Identity
+}
+
+function Save-LauncherInstallArchive {
+    param($Payload, $ExpectedIdentity, [string]$CacheDirectory, $PreviousIdentity)
+
+    $source = $null
+    $identity = Get-LauncherInstallArchiveIdentity $Payload ([Guid]::Empty) ([ref]$source)
+    if (!$identity -or $identity.Sha256 -cne $ExpectedIdentity.Sha256) { return }
+    $cache = Assert-LauncherSetupDirectory $CacheDirectory
+    [void][IO.Directory]::CreateDirectory($cache)
+    $lock = [IO.File]::Open((Join-Path $cache 'cache.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    try {
+        $destination = Join-Path $cache $identity.Sha256
+        [void](Assert-LauncherSetupDirectory $destination)
+        if (![IO.Directory]::Exists($destination)) {
+            $stage = Join-Path $cache ('.stage-' + [Guid]::NewGuid().ToString('N'))
+            [void][IO.Directory]::CreateDirectory($stage)
+            try {
+                [IO.File]::Copy($source.Zip, (Join-Path $stage 'package.zip'))
+                [IO.File]::Copy($source.Signature, (Join-Path $stage 'package.sig'))
+                $null = Get-LauncherVerifiedArchive -Archive (Join-Path $stage 'package.zip') `
+                    -Signature (Join-Path $stage 'package.sig') -Version $Payload.ArchiveVersionLabel -ExpectedIdentity $identity
+                [IO.Directory]::Move($stage, $destination)
+            } finally {
+                if ([IO.Directory]::Exists($stage)) {
+                    [IO.File]::Delete((Join-Path $stage 'package.zip'))
+                    [IO.File]::Delete((Join-Path $stage 'package.sig'))
+                    [IO.Directory]::Delete($stage)
+                }
+            }
+        }
+        [IO.Directory]::SetLastWriteTimeUtc($destination, [DateTime]::UtcNow)
+        $old = Get-ChildItem -LiteralPath $cache -Directory | Where-Object {
+            $_.Name -cmatch '\A[0-9A-F]{64}\z' -and $_.Name -cne $identity.Sha256 -and !($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
+        }
+        if (Test-LauncherArchiveIdentity $PreviousIdentity) {
+            $old = @($old | Where-Object Name -CNE $PreviousIdentity.Sha256)
+        } else {
+            $old = @($old | Sort-Object LastWriteTimeUtc -Descending | Select-Object -Skip 1)
+        }
+        foreach ($entry in $old) {
+            [IO.File]::Delete((Join-Path $entry.FullName 'package.zip'))
+            [IO.File]::Delete((Join-Path $entry.FullName 'package.sig'))
+            [IO.Directory]::Delete($entry.FullName)
+        }
+    } finally { $lock.Dispose() }
 }
 
 function Get-LauncherSavedArchiveIdentity($Saved, $Incoming) {
@@ -337,9 +384,15 @@ function Invoke-LauncherArchiveRestoreRecovery {
         $current = if ($snapshot.Values.Contains('DisplayVersion')) { [string]$snapshot.Values['DisplayVersion'].Value } else { '' }
         if ($current -cnotin @($OldVersion, $NewVersion)) { throw 'Launcher registration changed after the interrupted archived revert.' }
         Assert-LauncherQuickRollbackRegistration $registration $snapshot $current
-        if (!$Apply -or $current -ceq $OldVersion) { return }
+        if (!$Apply) { return }
+        $suite = Get-LauncherDiscoveryProperty $snapshot 'Suite'
+        $suiteVersion = if ($suite -and $suite.Values.Contains('Version')) { $suite.Values['Version'].Value }
+        if ($current -ceq $OldVersion -and (!$suiteVersion -or $suiteVersion -ceq (Get-LauncherFullPackageVersion $OldVersion))) { return }
+        $manifest = [IO.File]::ReadAllText((Join-Path $Directory 'Launcher.install-manifest.json')) | ConvertFrom-Json -ErrorAction Stop
+        $archive = Get-LauncherDiscoveryProperty (Get-LauncherDiscoveryProperty $manifest 'ArchiveHistory') 'Current'
+        $registration.Build = [string](Get-LauncherDiscoveryProperty $archive 'Build')
         $change = New-LauncherRegistrationTransaction -Plan $registration -Context $Context -Store $Store
-        Assert-LauncherQuickRollbackRegistration $registration $change.Snapshot $NewVersion
+        Assert-LauncherQuickRollbackRegistration $registration $change.Snapshot $current
         foreach ($name in @('EstimatedSize', 'InstallDate')) {
             if ($change.Snapshot.Values.Contains($name)) { $registration.Values[$name] = $change.Snapshot.Values[$name].Value }
         }

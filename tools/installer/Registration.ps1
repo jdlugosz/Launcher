@@ -1,8 +1,8 @@
 # Launcher (support tools) - tools/installer/Registration.ps1
 # <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
 #
-# Creates and updates the Windows Programs and Features registration and can
-# restore its previous values if a file transaction fails. Current-user
+# Updates both Programs and Features and the Updater suite registration.
+# Restores their previous values if a file transaction fails. Current-user
 # operations use the initiating account. Machine-wide changes use the elevated
 # file worker.
 
@@ -135,7 +135,8 @@ function Get-LauncherUninstallCommand([string]$Directory, [string]$Scope) {
 function Get-LauncherRegistrationPlan {
     param([Parameter(Mandatory)][string]$Directory,
         [Parameter(Mandatory)][ValidateSet('AllUsers', 'CurrentUser')][string]$Scope,
-        [string]$UserSid, [string]$Version = '', [int]$EstimatedSize = 0)
+        [string]$UserSid, [string]$Version = '', [int]$EstimatedSize = 0,
+        [string]$PackageVersion = '', [string]$Build = '')
     $install = [IO.Path]::GetFullPath($Directory).TrimEnd('\', '/')
     if ($install -ieq [IO.Path]::GetPathRoot($install).TrimEnd('\', '/') -or $install.Contains('"') -or
         $install.Contains([string][char]0) -or $install.Contains("`r") -or $install.Contains("`n")) {
@@ -157,6 +158,30 @@ function Get-LauncherRegistrationPlan {
     [pscustomobject]@{
         Directory = $install; Scope = $Scope; UserSid = $UserSid
         SubKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\Dlugosz.Launcher'
+        Values = $values; PackageVersion = $PackageVersion; Build = $Build
+    }
+}
+
+function Get-LauncherFullPackageVersion([string]$Version) {
+    $number = [version]$Version
+    return [version]::new($number.Major, $number.Minor, [Math]::Max(0, $number.Build), [Math]::Max(0, $number.Revision)).ToString()
+}
+
+function Get-LauncherSuiteRegistrationPlan($Plan) {
+    $executable = Join-Path $Plan.Directory 'Launcher.exe'
+    $values = [ordered]@{
+        LauncherRegistrationIdentity = $Plan.Values.LauncherRegistrationIdentity
+        Package = 'launcher'; ExecutablePath = $executable
+    }
+    $number = if ($Plan.PackageVersion) { $Plan.PackageVersion } else { $Plan.Values.DisplayVersion }
+    if ($number) {
+        $values.Version = Get-LauncherFullPackageVersion $number
+        $values.Build = if ($Plan.Build) { $Plan.Build } else { 'launcher-local-' + $values.Version.Replace('.', '-') }
+        if ($values.Build -cnotmatch '\A[a-z0-9][a-z0-9_-]{0,63}\z') { throw 'Invalid Launcher catalog build identifier.' }
+    }
+    [pscustomobject]@{
+        Scope = $Plan.Scope; UserSid = $Plan.UserSid
+        SubKey = 'Software\D' + [char]0x0142 + 'ugosz\Updater\Publishers\dlugosz\Suites\launcher'
         Values = $values
     }
 }
@@ -188,10 +213,37 @@ function Assert-LauncherQuickRollbackRegistration {
 }
 
 function Invoke-LauncherRegistrationStore {
-    param([ValidateSet('Read', 'AssertWritable', 'Write', 'Restore', 'Remove')][string]$Operation, $Plan, $Snapshot)
+    param([ValidateSet('Read', 'AssertWritable', 'Write', 'Restore', 'Remove')][string]$Operation, $Plan, $Snapshot,
+        [Microsoft.Win32.RegistryKey]$RegistryRoot)
     Assert-LauncherRegistrationContext -Scope $Plan.Scope -UserSid $Plan.UserSid -ReadOnly:($Operation -eq 'Read')
     $hive = if ($Plan.Scope -eq 'AllUsers') { [Microsoft.Win32.RegistryHive]::LocalMachine } else { [Microsoft.Win32.RegistryHive]::CurrentUser }
-    $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, [Microsoft.Win32.RegistryView]::Registry64)
+    $ownsRoot = $null -eq $RegistryRoot
+    if ($ownsRoot) { $RegistryRoot = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, [Microsoft.Win32.RegistryView]::Registry64) }
+    try {
+        $suite = Get-LauncherSuiteRegistrationPlan $Plan
+        if ($Operation -eq 'Read') {
+            $before = Invoke-LauncherRegistrationKey 'Read' $Plan $RegistryRoot
+            $before | Add-Member -NotePropertyName Suite -NotePropertyValue (Invoke-LauncherRegistrationKey 'Read' $suite $RegistryRoot)
+            return $before
+        }
+        if ($Operation -eq 'Write') {
+            $metadata = [Diagnostics.FileVersionInfo]::GetVersionInfo($suite.Values.ExecutablePath)
+            $suite.Values.ExecutableFileVersion = (Get-LauncherExactVersion $metadata -RequireFixed).ToString()
+        }
+        $suiteBefore = if ($Snapshot) { $Snapshot.Suite }
+        try { Invoke-LauncherRegistrationKey $Operation $suite $RegistryRoot $suiteBefore }
+        finally {
+            # Attempt both restores even if one key is inaccessible.
+            if ($Operation -eq 'Restore') { Invoke-LauncherRegistrationKey $Operation $Plan $RegistryRoot $Snapshot }
+        }
+        if ($Operation -ne 'Restore') { Invoke-LauncherRegistrationKey $Operation $Plan $RegistryRoot }
+    } finally {
+        if ($ownsRoot) { $RegistryRoot.Dispose() }
+    }
+}
+
+function Invoke-LauncherRegistrationKey {
+    param([string]$Operation, $Plan, [Microsoft.Win32.RegistryKey]$Base, $Snapshot)
     $key = $null
     try {
         $key = $base.OpenSubKey($Plan.SubKey, $Operation -ne 'Read')
@@ -211,13 +263,13 @@ function Invoke-LauncherRegistrationStore {
         if ($Operation -eq 'Read') { return $before }
         if ($Operation -eq 'AssertWritable') {
             if (!$key) {
-                $parentPath = 'Software\Microsoft\Windows\CurrentVersion\Uninstall'
+                $parentPath = $Plan.SubKey.Substring(0, $Plan.SubKey.LastIndexOf('\'))
                 $parent = $null
                 while ($parentPath -and !$parent) {
                     $parent = $base.OpenSubKey($parentPath, $true)
                     $parentPath = if ($parentPath.Contains('\')) { $parentPath.Substring(0, $parentPath.LastIndexOf('\')) } else { '' }
                 }
-                if (!$parent) { throw 'The Windows uninstall registration parent key is unavailable.' }
+                if (!$parent) { throw 'The Launcher registration parent key is unavailable.' }
                 $parent.Dispose()
             }
             return
@@ -243,7 +295,6 @@ function Invoke-LauncherRegistrationStore {
         $key.Flush()
     } finally {
         if ($key) { $key.Dispose() }
-        $base.Dispose()
     }
 }
 

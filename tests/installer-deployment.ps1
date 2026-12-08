@@ -662,6 +662,17 @@ $null = Install-LauncherPayload $archiveRepairPackage @registered
 $repaired = [IO.File]::ReadAllText($archiveManifestPath) | ConvertFrom-Json
 Check ($repaired.LastUpdate.TransactionId -ceq $markerText -and !$repaired.PSObject.Properties['ArchiveHistory']) 'A repair with different managed bytes retained unrelated archive evidence.'
 
+$unchangedMainHash = Hash (Join-Path $archiveRepairInstall 'Launcher.exe')
+WriteText (Join-Path $archiveRepairPackage 'Launcher.archive.json') (@{
+    SchemaVersion = 1; Package = 'launcher'; Build = 'launcher-fixture-1-1-0-10'; Platform = 'windows-x64'; Version = '1.1.0.10'
+} | ConvertTo-Json -Compress)
+WriteText (Join-Path $archiveRepairPackage 'docs\Launcher.md') 'Updated documentation.'
+$null = Install-LauncherPayload $archiveRepairPackage @registered
+$packageOnly = [IO.File]::ReadAllText($archiveManifestPath) | ConvertFrom-Json
+Check ($packageOnly.PackageVersion -ceq '1.1.0.10' -and $packageOnly.PackageBuild -ceq 'launcher-fixture-1-1-0-10' -and
+    (Hash (Join-Path $archiveRepairInstall 'Launcher.exe')) -ceq $unchangedMainHash -and
+    !$packageOnly.PSObject.Properties['LastUpdate']) 'A package-only change must record its own version without altering Launcher.exe or carrying obsolete recovery evidence.'
+
 # Make two genuine archives with separate in-memory signing keys, but use the
 # production verification, cleanup, repair and archive restore entry points.
 function New-SignedReviewPackage([string]$Version, [string]$Kind, [byte[]]$Certificate,
@@ -759,6 +770,28 @@ $releaseStore = {
 . (Join-Path $releaseInstall 'Maintenance.ps1')
 . (Join-Path $releaseInstall 'ArchiveRecovery.ps1')
 . (Join-Path $releaseInstall 'ArchiveRestoreJournal.ps1')
+$manualCache = Join-Path $run 'signed-installer-cache'
+$olderCache = Join-Path $manualCache ('A' * 64)
+$previousCache = Join-Path $manualCache ('B' * 64)
+foreach ($entry in @($olderCache, $previousCache)) {
+    WriteText (Join-Path $entry 'package.zip') 'Earlier archive fixture'
+    WriteText (Join-Path $entry 'package.sig') 'Earlier signature fixture'
+}
+[IO.Directory]::SetLastWriteTimeUtc($olderCache, [DateTime]::UtcNow.AddDays(-2))
+[IO.Directory]::SetLastWriteTimeUtc($previousCache, [DateTime]::UtcNow.AddDays(-1))
+$outer = Split-Path -Parent $signedRelease.Directory
+$manualZip = Join-Path $outer ((Split-Path -Leaf $signedRelease.Directory) + '.zip')
+[IO.File]::Copy($signedRelease.Zip, $manualZip)
+[IO.File]::Copy($signedRelease.Signature, ($manualZip + '.sig'))
+$archiveMarker = Join-Path $outer '.launcher-updater-archive.json'
+[IO.File]::Move($archiveMarker, ($archiveMarker + '.saved'))
+try { Save-LauncherInstallArchive (Get-LauncherPayload $signedRelease.Directory) $accepted.ArchiveIdentity $manualCache }
+finally { [IO.File]::Move(($archiveMarker + '.saved'), $archiveMarker) }
+$retainedZip = Join-Path $manualCache ($accepted.ArchiveIdentity.Sha256 + '\package.zip')
+Check ((Hash $retainedZip) -ceq (Hash $signedRelease.Zip) -and
+    (Hash (Join-Path (Split-Path -Parent $retainedZip) 'package.sig')) -ceq (Hash $signedRelease.Signature) -and
+    [IO.Directory]::Exists($previousCache) -and ![IO.Directory]::Exists($olderCache)) `
+    'Standalone Setup must retain the exact signed ZIP and only one older installer.'
 $releaseArchives = @{ SourceArchive = $signedPrevious.Zip; SourceSignature = $signedPrevious.Signature
     CurrentArchive = $signedRelease.Zip; CurrentSignature = $signedRelease.Signature }
 $releaseArguments = @{ Directory = $releaseInstall; RegistrationScope = $releaseScope; Context = $releaseContext

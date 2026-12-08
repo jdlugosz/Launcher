@@ -581,6 +581,19 @@ function Complete-Installation {
     Clear-InstallWorker
     $script:finishLabel.Text = 'Launcher is installed in:' + "`r`n" + $script:installRequest.DestinationDirectory
     $script:finishDetails.Text = ''
+    $archive = Get-LauncherDiscoveryProperty $Result.Deployment 'ArchiveIdentity'
+    if ($archive -and (ConvertTo-LauncherUpdaterTransactionId $script:installRequest.UpdaterTransactionId) -eq [Guid]::Empty) {
+        # Use the initiating user's AppData even when an administrator ran the worker.
+        try {
+            $local = [Environment]::GetFolderPath('LocalApplicationData')
+            if ($local) {
+                $cache = Join-Path $local ('D' + [char]0x0142 + 'ugosz\Updater\Archives\dlugosz\launcher')
+                . (Join-Path $script:packageDirectory 'ArchiveRecovery.ps1')
+                Save-LauncherInstallArchive (Get-LauncherPayload $script:packageDirectory) $archive $cache `
+                    (Get-LauncherDiscoveryProperty $Result.Deployment 'PreviousArchiveIdentity')
+            }
+        } catch { Write-Verbose ('Could not retain the Launcher installer ZIP: ' + $_.Exception.Message) }
+    }
     if ($Result.Deployment -and $null -ne $Result.Deployment.PSObject.Properties['CleanupWarnings']) {
         foreach ($warning in @($Result.Deployment.CleanupWarnings)) {
             $script:finishLabel.Text += "`r`n`r`nWARNING: " + $warning

@@ -285,6 +285,10 @@ function Invoke-LauncherQuickRollback {
         }
         $plan = Get-LauncherQuickRollbackPlan $install $RegistrationScope $TransactionId
         $registrationPlan = Get-LauncherRegistrationPlan -Directory $install -Scope $RegistrationScope.Scope -UserSid $RegistrationScope.UserSid -Version $plan.Previous.Version
+        $history = Get-LauncherDiscoveryProperty $plan.Manifest 'ArchiveHistory'
+        if ((Get-LauncherDiscoveryProperty $history 'TransactionId') -ceq $TransactionId) {
+            $registrationPlan.Build = [string](Get-LauncherDiscoveryProperty (Get-LauncherDiscoveryProperty $history 'Previous') 'Build')
+        }
         $registration = New-LauncherRegistrationTransaction -Plan $registrationPlan -Context $Context -Store $Store
         $oldValues = $registration.Snapshot.Values
         Assert-LauncherQuickRollbackRegistration $registrationPlan $registration.Snapshot $plan.Current.Version
@@ -317,6 +321,8 @@ function Invoke-LauncherQuickRollback {
         $manifest.Files += [pscustomobject]@{ RelativePath = $plan.PreviousName; Sha256 = $plan.Previous.Sha256 }
         $manifest.ActiveVersionedExecutable = $plan.PreviousName
         $manifest.AliasKind = $aliasKind
+        $manifest | Add-Member -NotePropertyName PackageVersion -NotePropertyValue (Get-LauncherFullPackageVersion $plan.Previous.Version) -Force
+        $manifest | Add-Member -NotePropertyName PackageBuild -NotePropertyValue $registrationPlan.Build -Force
         foreach ($name in @('LastUpdate', 'QuickRollback', 'LastRollback')) { $manifest.PSObject.Properties.Remove($name) }
         $history = Get-LauncherDiscoveryProperty $manifest 'ArchiveHistory'
         if ($history) {
@@ -398,7 +404,8 @@ function Invoke-LauncherArchiveRollback {
     try {
         Invoke-LauncherArchiveRestoreRecovery -Directory $Directory -RegistrationScope $RegistrationScope -Context $Context -Store $Store
         $plan = Get-LauncherArchiveRestoreManifest $Directory $RegistrationScope $TransactionId
-        $registrationPlan = Get-LauncherRegistrationPlan -Directory $Directory -Scope $RegistrationScope.Scope -UserSid $RegistrationScope.UserSid -Version $plan.Previous.Version
+        $registrationPlan = Get-LauncherRegistrationPlan -Directory $Directory -Scope $RegistrationScope.Scope -UserSid $RegistrationScope.UserSid `
+            -Version $plan.Previous.Version -Build $plan.PreviousArchive.Build
         $registration = New-LauncherRegistrationTransaction -Plan $registrationPlan -Context $Context -Store $Store
         Assert-LauncherQuickRollbackRegistration $registrationPlan $registration.Snapshot $plan.Current.Version
         foreach ($name in @('EstimatedSize', 'InstallDate')) {
@@ -690,6 +697,9 @@ function Invoke-LauncherRegisteredMaintenance {
     $plan = Get-LauncherRegistrationPlan -Directory $Directory -Scope $RegistrationScope.Scope -UserSid $RegistrationScope.UserSid
     if ($Action -eq 'Repair') {
         $payload = Get-LauncherPayload $SourceDirectory
+        $plan.Values.DisplayVersion = $payload.VersionLabel
+        $plan.PackageVersion = $payload.PackageVersion
+        $plan.Build = $payload.CatalogBuild
         $bytes = 0L
         foreach ($file in @($payload.Files)) { $bytes += [IO.FileInfo]::new($file.SourcePath).Length }
         $plan.Values.EstimatedSize = [int][Math]::Min([int]::MaxValue, [Math]::Ceiling($bytes / 1024.0))
@@ -706,8 +716,10 @@ function Invoke-LauncherRegisteredMaintenance {
     $register = {
         param($Active, $Sha256)
         if ($Sha256 -and (Get-FileHash -LiteralPath $Active -Algorithm SHA256).Hash -ne $Sha256) { throw 'Rollback activation failed verification.' }
-        $metadata = [Diagnostics.FileVersionInfo]::GetVersionInfo($Active)
-        $plan.Values.DisplayVersion = & $versionLabel $metadata
+        if ($Action -eq 'Rollback') {
+            $metadata = [Diagnostics.FileVersionInfo]::GetVersionInfo($Active)
+            $plan.Values.DisplayVersion = & $versionLabel $metadata
+        }
         & $publishRegistration $transaction
     }.GetNewClosure()
     try {

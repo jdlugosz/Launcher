@@ -328,7 +328,9 @@ function Invoke-LauncherInstallWorker {
             $bytes = 0L
             foreach ($file in @($Payload.Files)) { $bytes += [IO.FileInfo]::new($file.SourcePath).Length }
             $registration = Get-LauncherRegistrationPlan -Directory $Plan.DestinationDirectory -Scope $Plan.Scope -UserSid $Plan.UserSid `
-                -Version $Payload.VersionLabel -EstimatedSize ([int][Math]::Min([int]::MaxValue, [Math]::Ceiling($bytes / 1024.0)))
+                -Version $Payload.VersionLabel -PackageVersion (Get-LauncherDiscoveryProperty $Payload 'PackageVersion') `
+                -Build (Get-LauncherDiscoveryProperty $Payload 'CatalogBuild') `
+                -EstimatedSize ([int][Math]::Min([int]::MaxValue, [Math]::Ceiling($bytes / 1024.0)))
             New-LauncherRegistrationTransaction -Plan $registration -Context $WorkerContext
         },
         [scriptblock]$RegistrationWrite = { param($Transaction) Set-LauncherRegistrationTransaction $Transaction },

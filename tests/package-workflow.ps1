@@ -62,6 +62,7 @@ try {
     $fileContext = Get-LauncherFileContext $state
     Check ($fileContext.Prefix -eq 0) 'An existing ledger must retain its unprefixed context.'
     Check ((Get-LauncherFileRevision $state Main ([version]'1.2.0.0') $fileContext) -ceq '1.2.0.58') 'File numbering must continue beyond legacy issues.'
+    Check ((Get-LauncherFileRevision $state Extractor ([version]'1.1.0.42') $fileContext) -ceq '1.1.0.43') 'Migration cannot reuse a historical companion version that predates the ledger.'
 } finally { $lock.Dispose() }
 $assigned = Join-Path $root 'assigned'
 $lock = Open-LauncherPackageState $assigned
@@ -189,7 +190,7 @@ $firstPath = Join-Path $fixture 'build\packages\Prerelease-1.1.0.1\shipping\Rele
 $first = Get-Content -LiteralPath $firstPath -Raw | ConvertFrom-Json
 Check ($first.Status -eq 'Checked' -and $first.Version -eq '1.1.0.1' -and (Get-LauncherNextPackageRevision $receipts) -eq 1) 'A checked package in the build tree must leave its number pending.'
 Check ($first.Sha256 -ceq (Get-FileHash -LiteralPath $first.Archive -Algorithm SHA256).Hash) 'A checked candidate must identify its exact archive bytes.'
-Check ($first.Files.IconBrowser.Version -ceq '1.0.0.1') 'The receipt must record the bundled Icon Browser version.'
+Check ($first.Files.IconBrowser.Version -ceq '1.0.0.3') 'The receipt must record the Icon Browser version beyond the migration floor.'
 $firstHash = $first.Sha256
 Set-Content -LiteralPath (Join-Path $fixture 'fail-next') -Value 'fail'
 $failed = $false
@@ -206,7 +207,7 @@ Check ($first.Files.Setup.Version -ceq '1.5.0.10' -and $failure.Files.Setup.Vers
 Check ($third.Files.Drop.Version -ceq $first.Files.Drop.Version -and $third.Files.Extractor.Version -ceq $first.Files.Extractor.Version) 'Companions must retain their pending versions while building the package.'
 $configured = Get-Content -LiteralPath (Join-Path $third.BuildDirectory 'configured.txt')
 foreach ($componentOption in @('-DLAUNCHER_DISTRIBUTION_KIND=Prerelease', '-DLAUNCHER_SETUP_VERSION=1.5.0.10',
-        '-DLAUNCHER_DROP_VERSION=1.3.0.4', '-DLAUNCHER_EXTRACTOR_VERSION=1.2.0.5', '-DLAUNCHER_ICON_BROWSER_VERSION=1.0.0.1')) {
+        '-DLAUNCHER_DROP_VERSION=1.3.0.4', '-DLAUNCHER_EXTRACTOR_VERSION=1.2.0.5', '-DLAUNCHER_ICON_BROWSER_VERSION=1.0.0.3')) {
     Check ($configured -ccontains $componentOption) "The isolated build did not receive $componentOption."
 }
 Check ($firstHash -ceq $third.Sha256) 'Unchanged fixture bytes should retain their hash on retry.'

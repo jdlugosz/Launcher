@@ -8,6 +8,13 @@ $LauncherNumberedFiles = [ordered]@{
     IconBrowser = 'LauncherIconBrowser.exe'; Setup = 'Launcher Setup.exe'
 }
 
+# These were the last source-managed component versions before the ledger.
+# Preserve those identities even when there is no older per-file receipt.
+$LauncherLegacyFileHighWater = @{
+    Drop = [version]'1.1.0.54'; Extractor = [version]'1.1.0.42'
+    IconBrowser = [version]'1.0.0.2'; Setup = [version]'1.1.0.55'
+}
+
 function Get-LauncherNumberedComponent([string]$Name) {
     if ($Name -imatch '\ALauncher-R[0-9]+(?:\.[0-9]+){1,3}\.exe\z') { return 'Main' }
     foreach ($component in $LauncherNumberedFiles.Keys) {
@@ -66,6 +73,10 @@ function Get-LauncherFileRevision([string]$State, [string]$Component, [version]$
     $minor = if ($Context.Prefix) { 100 * $Context.Prefix + $Context.Variation } else { $Minimum.Minor }
     $series = "$($Minimum.Major).$minor.$($Minimum.Build)"
     $last = if ($Context.Prefix) { -1 } else { $Minimum.Revision - 1 }
+    if (!$Context.Prefix -and $LauncherLegacyFileHighWater.ContainsKey($Component)) {
+        $legacyFile = $LauncherLegacyFileHighWater[$Component]
+        if ($legacyFile.ToString(3) -ceq $series) { $last = [Math]::Max($last, $legacyFile.Revision) }
+    }
     if (!$Context.Prefix -and $Component -ceq 'Main') {
         $legacy = Join-Path $State $series
         if (Test-Path -LiteralPath $legacy -PathType Container) {

@@ -12,6 +12,9 @@ foreach(name IN ITEMS Worker.ps1 Maintenance.ps1 Discovery.ps1 Deployment.ps1 Li
                       Processes.ps1 WindowTextQuery.cs Install.ps1 Install.cmd Uninstall.cmd Presentation.ps1 PortableProfile.ps1)
     list(APPEND packing_inputs "${CMAKE_CURRENT_SOURCE_DIR}/${name}")
 endforeach()
+if(LAUNCHER_MAIN_FILE_VERSION)
+    list(APPEND packing_inputs "${LAUNCHER_GENERATED_RESOURCES}/Launcher.package.json")
+endif()
 set(packing_example "${PROJECT_SOURCE_DIR}/examples/demo_many_colors.cmd")
 if(LAUNCHER_ARCHIVE_BUILD_ID)
     list(APPEND packing_inputs "${LAUNCHER_GENERATED_RESOURCES}/ArchiveRecovery.ps1"

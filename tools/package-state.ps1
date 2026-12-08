@@ -77,6 +77,9 @@ function Get-LauncherNextPackageRevision([string] $Receipts) {
         if ($file.Name -notmatch '^prerelease-([1-9][0-9]*)\.json$') { throw "Unrecognized package reservation: $($file.Name)" }
         $revision = [Math]::Max($revision, [int]$Matches[1])
     }
+    foreach ($file in Get-ChildItem -LiteralPath $Receipts -Filter 'package-*.json' -File) {
+        if ($file.Name -cmatch '^package-([0-9]+)\.json$') { $revision = [Math]::Max($revision, [int]$Matches[1]) }
+    }
     if ($revision -ge 65535) { throw 'The fourth version component is exhausted; advance the source version.' }
     return $revision + 1
 }
@@ -90,7 +93,7 @@ function Get-LauncherCheckedPackage([string]$Stage) {
     $path = "$Stage.handoff.json"
     if (!(Test-Path -LiteralPath $path -PathType Leaf)) { return }
     $candidate = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
-    if ($candidate.Schema -ne 1 -or $candidate.Status -cne 'Checked' -or $candidate.Archive -ine "$Stage.zip" -or
+    if ($candidate.Schema -notin 1, 2 -or $candidate.Status -cne 'Checked' -or $candidate.Archive -ine "$Stage.zip" -or
         $candidate.Sha256 -cnotmatch '\A[0-9A-F]{64}\z' -or $candidate.ExecutableSha256 -cnotmatch '\A[0-9A-F]{64}\z') {
         throw "Package must pass its checks before handoff: $path"
     }

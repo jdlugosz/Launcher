@@ -18,6 +18,10 @@ param(
     [string] $Version,
     [string] $Git,
     [string] $ArchiveBuildId,
+    [string] $MainVersion,
+    [string] $OriginPackageVersion,
+    [string] $DistributionKind,
+    [string] $ReusedFileDirectory,
     [switch] $Candidate
 )
 
@@ -28,9 +32,10 @@ Set-StrictMode -Version 2.0
 if ($Configuration -ne 'Release') { throw 'Shipping targets require the Release configuration.' }
 if ($PackageName -notmatch '^Launcher-R([0-9]+\.[0-9]+(?:\.[0-9]+){0,2})-windows-x64$') { throw 'Invalid shipping package name.' }
 $displayVersion = $Matches[1]
-$mainName = "Launcher-R$displayVersion.exe"
+if (!$MainVersion) { $MainVersion = $displayVersion }
+$mainName = "Launcher-R$MainVersion.exe"
 $executableVersions = [ordered]@{
-    $mainName = $displayVersion
+    $mainName = $MainVersion
     'LauncherDrop.exe' = $DropVersion
     'LauncherSvgExtractor.exe' = $ExtractorVersion
     'LauncherIconBrowser.exe' = $IconBrowserVersion
@@ -52,7 +57,16 @@ $output = Join-Path $build ('shipping\' + $Configuration)
 $stage = Join-Path $output $PackageName
 $archive = Join-Path $output ($PackageName + '.zip')
 
-function Assert-ShippingExecutable([string] $File, [string] $VersionLabel) {
+function Get-ShippingExecutableSource([string] $Name) {
+    $sourceName = if ($Name -ceq $mainName) { 'Launcher.exe' } else { $Name }
+    if ($ReusedFileDirectory) {
+        $reused = Join-Path $ReusedFileDirectory $sourceName
+        if (Test-Path -LiteralPath $reused -PathType Leaf) { return $reused }
+    }
+    return Join-Path $binaryDirectory $sourceName
+}
+
+function Assert-ShippingExecutable([string] $File, [string] $VersionLabel, [bool] $Reused) {
     Assert-LauncherNormalBuild $File
     $metadata = [Diagnostics.FileVersionInfo]::GetVersionInfo($File)
     if ($metadata.IsDebug) { throw "Debug executable cannot be shipped: $File" }
@@ -61,9 +75,15 @@ function Assert-ShippingExecutable([string] $File, [string] $VersionLabel) {
     if ($metadata.FileVersion -cne $VersionLabel -or (Get-LauncherExactVersion $metadata -RequireFixed) -ne $fixed) {
         throw "Executable file version does not match its selected version ($VersionLabel): $File"
     }
-    if ($metadata.ProductVersion -cne "$($expected.Major).$($expected.Minor)" -or
-        $metadata.ProductMajorPart -ne $expected.Major -or $metadata.ProductMinorPart -ne $expected.Minor -or
-        $metadata.ProductBuildPart -ne 0 -or $metadata.ProductPrivatePart -ne 0) {
+    $origin = [version]::new($metadata.ProductMajorPart, $metadata.ProductMinorPart, $metadata.ProductBuildPart, $metadata.ProductPrivatePart)
+    if ($OriginPackageVersion) {
+        if ($metadata.ProductVersion -cnotin @($origin.ToString(), $origin.ToString(2)) -or
+            (!$Reused -and ($metadata.ProductVersion -cne $OriginPackageVersion -or $origin -ne [version]$OriginPackageVersion)) -or
+            ($Reused -and $origin -gt [version]$OriginPackageVersion)) {
+            throw "Executable origin does not match its selected package: $File"
+        }
+    } elseif ($metadata.ProductVersion -cne "$($expected.Major).$($expected.Minor)" -or
+        $origin -ne [version]::new($expected.Major, $expected.Minor, 0, 0)) {
         throw "Executable product version does not match its selected series: $File"
     }
     if ($metadata.Comments -cnotin @('Launcher distribution: Prerelease', 'Launcher distribution: Beta', 'Launcher distribution: Release', 'Launcher distribution: Special')) {
@@ -76,6 +96,7 @@ function Assert-ShippingExecutable([string] $File, [string] $VersionLabel) {
     } elseif ($metadata.Comments -ceq 'Launcher distribution: Release') {
         throw 'Final-release executables require the explicit release package gates.'
     }
+    if ($DistributionKind -and $metadata.Comments -cne "Launcher distribution: $DistributionKind") { throw "Executable belongs to another distribution: $File" }
     if ($SignedExecutableDirectory) {
         $signature = Get-AuthenticodeSignature -LiteralPath $File
         if ($signature.Status -ne 'Valid') { throw "Shipping executable signature is $($signature.Status): $File" }
@@ -140,6 +161,12 @@ function Assert-CleanPayload([string] $Directory) {
     $packingFiles = @('Launcher.payload.sha256')
     if ($PackingListSignerSha256) { $packingFiles += 'Launcher.payload.p7s' }
     $required += $packingFiles
+    if ($OriginPackageVersion) {
+        $required += 'Launcher.package.json'
+        $manifest = Get-Content -LiteralPath (Join-Path $Directory 'Launcher.package.json') -Raw | ConvertFrom-Json
+        if ($manifest.SchemaVersion -ne 1 -or $manifest.Package -cne 'launcher' -or $manifest.Version -cne $OriginPackageVersion -or
+            $manifest.Executable -cne $mainName -or $manifest.Distribution -cne $DistributionKind) { throw 'The package identity manifest disagrees with the selected package.' }
+    }
     if ($ArchiveBuildId) {
         $required += @('ArchiveRecovery.ps1', 'ArchiveRestoreJournal.ps1', 'ArchiveSigner.cer', 'Launcher.archive.json')
         $metadata = Get-Content -LiteralPath (Join-Path $Directory 'Launcher.archive.json') -Raw | ConvertFrom-Json
@@ -170,6 +197,7 @@ function Assert-CleanPayload([string] $Directory) {
     $records = Get-Content -LiteralPath $list | Select-Object -Skip 1
     $expected = @($required | Where-Object { $_ -cmatch '\.(?:exe|ps1|cmd|cs)$' -and $_ -cne 'Launcher Setup.exe' })
     $expected += $iconFiles
+    if ($OriginPackageVersion) { $expected += 'Launcher.package.json' }
     if ($ArchiveBuildId) { $expected += @('ArchiveSigner.cer', 'Launcher.archive.json') }
     foreach ($record in $records) {
         if ($record -cnotmatch '\A([0-9a-f]{64}) \*(.+)\z') { throw 'Malformed shipping packing list record.' }
@@ -183,7 +211,9 @@ function Assert-CleanPayload([string] $Directory) {
     if ($expected.Count) { throw "Shipping packing list is missing: $($expected -join ', ')" }
     foreach ($name in $executableVersions.Keys) {
         $file = Join-Path $Directory $name
-        if ((Assert-ShippingExecutable $file $executableVersions[$name]) -cne $distributionComment) {
+        $original = Get-ShippingExecutableSource $name
+        if ((Get-FileHash -LiteralPath $file).Hash -cne (Get-FileHash -LiteralPath $original).Hash -or
+            (Assert-ShippingExecutable $file $executableVersions[$name] ($original -like "$ReusedFileDirectory\*")) -cne $distributionComment) {
             throw "Staged executable distribution differs from Launcher: $file"
         }
     }
@@ -193,7 +223,7 @@ function Assert-CleanPayload([string] $Directory) {
 }
 
 function Get-ZipEntryPointFiles {
-    $contents = Get-LauncherZipEntryPointContents -PackageName $PackageName
+    $contents = Get-LauncherZipEntryPointContents -PackageName $PackageName -MainName $mainName
     $encoding = [Text.UTF8Encoding]::new($false)
     $algorithm = [Security.Cryptography.SHA256]::Create()
     try {
@@ -237,9 +267,8 @@ function Assert-ArchiveFiles([string] $Path, $Expected) {
 # recorded from compiler/linker flags rather than just the CMake scenario option.
 $distributionComment = ''
 foreach ($name in $executableVersions.Keys) {
-    $sourceName = if ($name -ceq $mainName) { 'Launcher.exe' } else { $name }
-    $file = Join-Path $binaryDirectory $sourceName
-    $kind = Assert-ShippingExecutable $file $executableVersions[$name]
+    $file = Get-ShippingExecutableSource $name
+    $kind = Assert-ShippingExecutable $file $executableVersions[$name] ($file -like "$ReusedFileDirectory\*")
     if ($distributionComment -and $kind -cne $distributionComment) { throw 'Launcher and its companions have different distribution kinds.' }
     $distributionComment = $kind
 }
@@ -274,7 +303,7 @@ if ($Action -eq 'Stage') {
         }
         Remove-OwnedStage $stage
         Move-Item -LiteralPath $fresh -Destination $stage
-        Write-LauncherZipEntryPoints -OutputDirectory $output -PackageName $PackageName
+        Write-LauncherZipEntryPoints -OutputDirectory $output -PackageName $PackageName -MainName $mainName
         $null = @(Get-ZipEntryPointFiles)
         Write-Output "Extracted-download stage: $stage"
     } finally { Remove-OwnedStage $fresh }

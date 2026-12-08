@@ -23,10 +23,11 @@ if ($Version -notmatch '^\d+\.\d+\.\d+\.\d+$' -or
     throw 'The extractor requires four Windows version components from 0 to 65535.'
 }
 $product = [version]::Parse($ProductVersion)
-if ($ProductVersion -cne $product.ToString() -or $product.Build -ne -1 -or $product.Revision -ne -1 -or
-    $product.Major -ne $parsedVersion.Major -or $product.Minor -ne $parsedVersion.Minor) {
-    throw 'The extractor product version must match the first two file version components.'
+if ($ProductVersion -cne $product.ToString() -or ($product.Build -ge 0 -and $product.Revision -lt 0) -or
+    @($product.Major, $product.Minor, $product.Build, $product.Revision | Where-Object { $_ -gt 65535 }).Count) {
+    throw 'The extractor Product Version must be a four-component Windows version or a legacy two-component series.'
 }
+$productNumbers = [version]::new($product.Major, $product.Minor, [Math]::Max($product.Build, 0), [Math]::Max($product.Revision, 0))
 $actualKind = $DistributionKind
 if ($ReleasePackage) { $actualKind = 'Release' }
 elseif ($actualKind -eq 'Release') { throw 'Release metadata requires -ReleasePackage and the release prerequisites.' }
@@ -128,7 +129,7 @@ if (!$cached) {
         [IO.File]::WriteAllText($manifest, $manifestText, [Text.UTF8Encoding]::new($true))
         $resourceText = [IO.File]::ReadAllText($extractorResources).
             Replace('@FILE_VERSION_NUMBERS@', ($Version.Replace('.', ','))).
-            Replace('@PRODUCT_VERSION_NUMBERS@', ($ProductVersion.Replace('.', ',') + ',0,0')).
+            Replace('@PRODUCT_VERSION_NUMBERS@', $productNumbers.ToString().Replace('.', ',')).
             Replace('@FILE_VERSION@', $Version).
             Replace('@PRODUCT_VERSION@', $ProductVersion).
             Replace('@DISTRIBUTION_KIND@', $actualKind)

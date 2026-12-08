@@ -22,6 +22,9 @@ if(LAUNCHER_DISTRIBUTION_KIND STREQUAL "Release")
     set(launcher_final_release ON)
 endif()
 set(LAUNCHER_JMDLIB_CPP_SOURCE_DIR "" CACHE PATH "Override the pinned JMDlib.Cpp source checkout")
+if(NOT DEFINED CMAKE_MSVC_DEBUG_INFORMATION_FORMAT)
+    set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT ProgramDatabase)
+endif()
 if(LAUNCHER_USE_STD_MODULE)
     if(CMAKE_VERSION VERSION_LESS 4.3 OR NOT CMAKE_VERSION VERSION_LESS 4.4)
         message(FATAL_ERROR
@@ -38,25 +41,14 @@ set(LAUNCHER_PACKAGE_REVISION "0" CACHE STRING "Explicit fourth version componen
 option(LAUNCHER_PACKAGE_CANDIDATE "Prepare a package under the build tree for a separate handoff" OFF)
 option(LAUNCHER_DEVELOPMENT_NUMBERING "Stamp the pending dogfood revision in the developer build" OFF)
 set(LAUNCHER_DEVELOPMENT_STATE_DIRECTORY "" CACHE PATH "Override the durable development numbering directory")
+set(LAUNCHER_BUILD_CONTEXT_PREFIX "-1" CACHE STRING "Saved file context prefix, or -1 to use the saved or random context")
+set(LAUNCHER_BUILD_CONTEXT_VARIATION "0" CACHE STRING "Variation within an assigned context")
+set(LAUNCHER_MAIN_FILE_VERSION "" CACHE STRING "Launcher File Version independent of package version")
+set(LAUNCHER_REUSED_FILE_DIRECTORY "" CACHE PATH "Checked original executable bytes selected for this package")
 set(LAUNCHER_DROP_VERSION "1.1.0.54" CACHE STRING "Independent Launcher Drop file version")
 set(LAUNCHER_EXTRACTOR_VERSION "1.1.0.42" CACHE STRING "Independent SVG Extractor file version")
 set(LAUNCHER_ICON_BROWSER_VERSION "1.0.0.2" CACHE STRING "Independent Launcher Icon Browser file version")
 set(LAUNCHER_SETUP_VERSION "1.1.0.55" CACHE STRING "Independent Launcher Setup file version")
-foreach(component IN ITEMS DROP EXTRACTOR ICON_BROWSER SETUP)
-    set(version "${LAUNCHER_${component}_VERSION}")
-    if(NOT version MATCHES "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$")
-        message(FATAL_ERROR "LAUNCHER_${component}_VERSION requires four numeric components.")
-    endif()
-    set(LAUNCHER_${component}_PRODUCT_VERSION "${CMAKE_MATCH_1}.${CMAKE_MATCH_2}")
-    set(LAUNCHER_${component}_PRODUCT_VERSION_RESOURCE "${CMAKE_MATCH_1},${CMAKE_MATCH_2},0,0")
-    string(REPLACE "." "," LAUNCHER_${component}_VERSION_RESOURCE "${version}")
-    string(REPLACE "." ";" components "${version}")
-    foreach(part IN LISTS components)
-        if(part GREATER 65535)
-            message(FATAL_ERROR "LAUNCHER_${component}_VERSION components cannot exceed 65535.")
-        endif()
-    endforeach()
-endforeach()
 set(LAUNCHER_SIGN_EXE_SCRIPT "" CACHE FILEPATH "Optional PowerShell script to Authenticode-sign one EXE in place")
 set(LAUNCHER_SIGNED_EXE_DIRECTORY "" CACHE PATH "Durable signed EXE store shared by package build trees")
 set(LAUNCHER_SIGN_PACKING_LIST_SCRIPT "" CACHE FILEPATH "Optional PowerShell script to sign the Setup packing list with detached CMS")
@@ -97,7 +89,20 @@ if(LAUNCHER_DEVELOPMENT_NUMBERING AND LAUNCHER_PACKAGE_REVISION STREQUAL "0" AND
         "${launcher_development_state}/${PROJECT_VERSION}/counter.json"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/get-development-revision.ps1"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/package-state.ps1")
-    file(GENERATE OUTPUT "${launcher_development_context}" CONTENT "${PROJECT_VERSION}\n${launcher_development_state}\n")
+    execute_process(COMMAND "${LAUNCHER_INSTALLER_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
+        -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/get-file-versions.ps1"
+        -State "${launcher_development_state}" -SourceVersion "${PROJECT_VERSION}"
+        -Prefix "${LAUNCHER_BUILD_CONTEXT_PREFIX}" -Variation "${LAUNCHER_BUILD_CONTEXT_VARIATION}"
+        -Main "${PROJECT_VERSION}.1" -Drop "${LAUNCHER_DROP_VERSION}" -Extractor "${LAUNCHER_EXTRACTOR_VERSION}"
+        -IconBrowser "${LAUNCHER_ICON_BROWSER_VERSION}" -Setup "${LAUNCHER_SETUP_VERSION}"
+        OUTPUT_VARIABLE launcher_pending_files OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+    list(POP_FRONT launcher_pending_files LAUNCHER_MAIN_FILE_VERSION LAUNCHER_DROP_VERSION LAUNCHER_EXTRACTOR_VERSION
+        LAUNCHER_ICON_BROWSER_VERSION LAUNCHER_SETUP_VERSION)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${launcher_development_state}/issued-change.txt" "${launcher_development_state}/file-context.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/get-file-versions.ps1" "${CMAKE_CURRENT_SOURCE_DIR}/tools/file-version-state.ps1")
+    file(GENERATE OUTPUT "${launcher_development_context}" CONTENT
+        "${PROJECT_VERSION}\n${launcher_development_state}\n${LAUNCHER_MAIN_FILE_VERSION}\n${LAUNCHER_DROP_VERSION}\n${LAUNCHER_EXTRACTOR_VERSION}\n${LAUNCHER_ICON_BROWSER_VERSION}\n${LAUNCHER_SETUP_VERSION}\n")
 else()
     file(REMOVE "${launcher_development_context}")
 endif()
@@ -113,17 +118,50 @@ elseif(LAUNCHER_DISTRIBUTION_KIND STREQUAL "Beta" AND LAUNCHER_PACKAGE_REVISION 
 endif()
 # The source and vcpkg keep three components. The fourth is stamped in the
 # build and issued only when the executable is handed off.
-set(LAUNCHER_BINARY_VERSION "${PROJECT_VERSION}.${LAUNCHER_PACKAGE_REVISION}")
-if(LAUNCHER_SIGN_EXE_SCRIPT)
-    set(launcher_stamp_signed_version "${LAUNCHER_BINARY_VERSION}")
-endif()
+set(LAUNCHER_PACKAGE_VERSION "${PROJECT_VERSION}.${LAUNCHER_PACKAGE_REVISION}")
+set(LAUNCHER_BINARY_VERSION "${LAUNCHER_PACKAGE_VERSION}")
 set(LAUNCHER_DISPLAY_VERSION "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}")
 if(LAUNCHER_PACKAGE_REVISION GREATER 0)
     set(LAUNCHER_DISPLAY_VERSION "${LAUNCHER_BINARY_VERSION}")
 elseif(NOT PROJECT_VERSION_PATCH EQUAL 0)
     string(APPEND LAUNCHER_DISPLAY_VERSION ".${PROJECT_VERSION_PATCH}")
 endif()
-set(LAUNCHER_EXECUTABLE_NAME "Launcher-R${LAUNCHER_DISPLAY_VERSION}.exe")
+set(LAUNCHER_MAIN_FILE_DISPLAY "${LAUNCHER_DISPLAY_VERSION}")
+set(LAUNCHER_MAIN_PRODUCT_VERSION "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}")
+set(LAUNCHER_MAIN_PRODUCT_VERSION_RESOURCE "${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},0,0")
+if(LAUNCHER_MAIN_FILE_VERSION)
+    set(LAUNCHER_BINARY_VERSION "${LAUNCHER_MAIN_FILE_VERSION}")
+    set(LAUNCHER_MAIN_FILE_DISPLAY "${LAUNCHER_BINARY_VERSION}")
+    set(LAUNCHER_MAIN_PRODUCT_VERSION "${LAUNCHER_PACKAGE_VERSION}")
+    string(REPLACE "." "," LAUNCHER_MAIN_PRODUCT_VERSION_RESOURCE "${LAUNCHER_MAIN_PRODUCT_VERSION}")
+endif()
+string(REPLACE "." "," LAUNCHER_MAIN_FILE_VERSION_RESOURCE "${LAUNCHER_BINARY_VERSION}")
+set(LAUNCHER_EXECUTABLE_NAME "Launcher-R${LAUNCHER_MAIN_FILE_DISPLAY}.exe")
+foreach(component IN ITEMS MAIN_FILE DROP EXTRACTOR ICON_BROWSER SETUP)
+    set(version "${LAUNCHER_${component}_VERSION}")
+    if(component STREQUAL "MAIN_FILE" AND NOT version)
+        continue()
+    endif()
+    if(NOT version MATCHES "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$")
+        message(FATAL_ERROR "LAUNCHER_${component}_VERSION requires four numeric components.")
+    endif()
+    set(LAUNCHER_${component}_PRODUCT_VERSION "${CMAKE_MATCH_1}.${CMAKE_MATCH_2}")
+    set(LAUNCHER_${component}_PRODUCT_VERSION_RESOURCE "${CMAKE_MATCH_1},${CMAKE_MATCH_2},0,0")
+    if(LAUNCHER_MAIN_FILE_VERSION)
+        set(LAUNCHER_${component}_PRODUCT_VERSION "${LAUNCHER_MAIN_PRODUCT_VERSION}")
+        set(LAUNCHER_${component}_PRODUCT_VERSION_RESOURCE "${LAUNCHER_MAIN_PRODUCT_VERSION_RESOURCE}")
+    endif()
+    string(REPLACE "." "," LAUNCHER_${component}_VERSION_RESOURCE "${version}")
+    string(REPLACE "." ";" components "${version}")
+    foreach(part IN LISTS components)
+        if(part GREATER 65535)
+            message(FATAL_ERROR "LAUNCHER_${component}_VERSION components cannot exceed 65535.")
+        endif()
+    endforeach()
+endforeach()
+if(LAUNCHER_SIGN_EXE_SCRIPT)
+    set(launcher_stamp_signed_version "${LAUNCHER_BINARY_VERSION}")
+endif()
 set(LAUNCHER_PRERELEASE 1)
 if(LAUNCHER_DISTRIBUTION_KIND STREQUAL "Release")
     set(LAUNCHER_PRERELEASE 0)
@@ -138,6 +176,10 @@ else()
     endif()
 endif()
 set(LAUNCHER_GENERATED_RESOURCES "${CMAKE_CURRENT_BINARY_DIR}/generated-resources")
+if(LAUNCHER_MAIN_FILE_VERSION)
+    file(GENERATE OUTPUT "${LAUNCHER_GENERATED_RESOURCES}/Launcher.package.json" CONTENT
+        "{\"SchemaVersion\":1,\"Package\":\"launcher\",\"Version\":\"${LAUNCHER_PACKAGE_VERSION}\",\"Executable\":\"${LAUNCHER_EXECUTABLE_NAME}\",\"Distribution\":\"${LAUNCHER_DISTRIBUTION_KIND}\"}\n")
+endif()
 set(LAUNCHER_ARCHIVE_BUILD_ID "" CACHE STRING "Catalog build ID embedded in the signed Launcher ZIP")
 set(LAUNCHER_ARCHIVE_SIGNING_CERTIFICATE "" CACHE FILEPATH "DER public certificate for signed Launcher ZIPs")
 set(LAUNCHER_ARCHIVE_ADDITIONAL_SIGNING_CERTIFICATE "" CACHE FILEPATH "Additional DER public certificate for Launcher ZIP recovery")
@@ -387,7 +429,7 @@ target_compile_definitions(LauncherOptions INTERFACE
     WINVER=0x0A00 _WIN32_WINNT=0x0A00
     LAUNCHER_USE_STD_MODULE=$<BOOL:${LAUNCHER_USE_STD_MODULE}>)
 target_compile_options(LauncherOptions INTERFACE
-    "$<$<COMPILE_LANGUAGE:CXX>:/W4;/WX;/Zi>")
+    "$<$<COMPILE_LANGUAGE:CXX>:/W4;/WX>")
 target_link_options(LauncherOptions INTERFACE
     "$<$<NOT:$<AND:$<CONFIG:Release>,$<BOOL:$<TARGET_PROPERTY:LAUNCHER_NO_RELEASE_PDB>>>>:/DEBUG:FULL>" /DYNAMICBASE /NXCOMPAT
     "$<$<NOT:$<CONFIG:Debug>>:/OPT:REF>"
@@ -842,7 +884,7 @@ set(ENV{TMPDIR} "$ENV{TEMP}")
         -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/display-edges.ps1"
         -Launcher "$<TARGET_FILE:Launcher>"
         -Fixture "${CMAKE_CURRENT_SOURCE_DIR}/tests/tab-selection.toml"
-        -ExpectedVersion "${LAUNCHER_DISPLAY_VERSION}"
+        -ExpectedVersion "${LAUNCHER_MAIN_FILE_DISPLAY}"
         -OutputDirectory "${CMAKE_CURRENT_BINARY_DIR}/display-edge-tests/$<CONFIG>")
     set_tests_properties(Launcher.DisplayEdges PROPERTIES
         WORKING_DIRECTORY "$<TARGET_FILE_DIR:Launcher>"
@@ -1048,10 +1090,14 @@ if(NOT LAUNCHER_VERSION_TEST_HOOKS AND LAUNCHER_BUILD_INSTRUMENTATION STREQUAL "
     set(launcher_payload_dependencies Launcher LauncherDrop LauncherSvgExtractor LauncherIconBrowser)
     if(LAUNCHER_SIGN_EXE_SCRIPT)
         function(launcher_signed_executable output source target filename version)
+            if(LAUNCHER_REUSED_FILE_DIRECTORY AND EXISTS "${LAUNCHER_REUSED_FILE_DIRECTORY}/${filename}")
+                set(${output} "${LAUNCHER_REUSED_FILE_DIRECTORY}/${filename}" PARENT_SCOPE)
+                return()
+            endif()
             set(signed "${LAUNCHER_SIGNED_BUILD_DIRECTORY}/${filename}")
             set(store "${LAUNCHER_SIGNED_EXE_DIRECTORY}")
             set(candidate_argument "")
-            if(filename STREQUAL "Launcher.exe" AND (LAUNCHER_PACKAGE_CANDIDATE OR launcher_development_state))
+            if(LAUNCHER_PACKAGE_CANDIDATE OR launcher_development_state)
                 set(store "${CMAKE_CURRENT_BINARY_DIR}/signing-candidates")
                 set(candidate_argument -Candidate)
             endif()
@@ -1072,6 +1118,22 @@ if(NOT LAUNCHER_VERSION_TEST_HOOKS AND LAUNCHER_BUILD_INSTRUMENTATION STREQUAL "
         add_custom_target(LauncherSignedPayload DEPENDS "${launcher_payload}" "${drop_payload}" "${extractor_payload}" "${browser_payload}")
         list(APPEND launcher_payload_dependencies LauncherSignedPayload)
     endif()
+    if(LAUNCHER_REUSED_FILE_DIRECTORY)
+        foreach(component IN ITEMS launcher drop extractor browser)
+            if(component STREQUAL "launcher")
+                set(name Launcher.exe)
+            elseif(component STREQUAL "drop")
+                set(name LauncherDrop.exe)
+            elseif(component STREQUAL "extractor")
+                set(name LauncherSvgExtractor.exe)
+            else()
+                set(name LauncherIconBrowser.exe)
+            endif()
+            if(EXISTS "${LAUNCHER_REUSED_FILE_DIRECTORY}/${name}")
+                set(${component}_payload "${LAUNCHER_REUSED_FILE_DIRECTORY}/${name}")
+            endif()
+        endforeach()
+    endif()
     install(PROGRAMS "${launcher_payload}" DESTINATION . RENAME "${LAUNCHER_EXECUTABLE_NAME}")
     install(PROGRAMS "${drop_payload}" "${extractor_payload}" "${browser_payload}" DESTINATION .)
     install(FILES Launcher.toml DESTINATION . RENAME Launcher.default.toml)
@@ -1087,6 +1149,9 @@ if(NOT LAUNCHER_VERSION_TEST_HOOKS AND LAUNCHER_BUILD_INSTRUMENTATION STREQUAL "
         tools/installer/Worker.ps1 tools/installer/PortableProfile.ps1 tools/installer/WindowTextQuery.cs
         tools/installer/Maintenance.ps1 tools/installer/Uninstall.cmd
         tools/installer/Registration.ps1 DESTINATION .)
+    if(LAUNCHER_MAIN_FILE_VERSION)
+        install(FILES "${LAUNCHER_GENERATED_RESOURCES}/Launcher.package.json" DESTINATION .)
+    endif()
     if(LAUNCHER_ARCHIVE_BUILD_ID)
         install(FILES "${LAUNCHER_GENERATED_RESOURCES}/ArchiveRecovery.ps1"
             "${LAUNCHER_GENERATED_RESOURCES}/ArchiveSigner.cer"
@@ -1110,6 +1175,12 @@ if(NOT LAUNCHER_VERSION_TEST_HOOKS AND LAUNCHER_BUILD_INSTRUMENTATION STREQUAL "
         launcher_signed_executable(setup_payload "${setup_payload}" LauncherSetup "Launcher Setup.exe" "${LAUNCHER_SETUP_VERSION}")
         add_custom_target(LauncherSignedSetup ALL DEPENDS "${setup_payload}")
         set(setup_payload_target LauncherSignedSetup)
+    endif()
+    if(LAUNCHER_REUSED_FILE_DIRECTORY AND EXISTS "${LAUNCHER_REUSED_FILE_DIRECTORY}/Launcher Setup.exe")
+        if(NOT LAUNCHER_SIGN_PACKING_LIST_SCRIPT)
+            message(FATAL_ERROR "Reusing Setup requires signed packing lists. Unsigned Setup is specific to its packing list.")
+        endif()
+        set(setup_payload "${LAUNCHER_REUSED_FILE_DIRECTORY}/Launcher Setup.exe")
     endif()
     install(PROGRAMS "${setup_payload}" DESTINATION .)
 endif()
@@ -1143,6 +1214,13 @@ if(LAUNCHER_VERSION_TEST_HOOKS OR NOT LAUNCHER_BUILD_INSTRUMENTATION STREQUAL ""
 else()
     set(component_versions -DropVersion "${LAUNCHER_DROP_VERSION}" -SetupVersion "${LAUNCHER_SETUP_VERSION}"
         -ExtractorVersion "${LAUNCHER_EXTRACTOR_VERSION}" -IconBrowserVersion "${LAUNCHER_ICON_BROWSER_VERSION}")
+    if(LAUNCHER_MAIN_FILE_VERSION)
+        list(APPEND component_versions -MainVersion "${LAUNCHER_MAIN_FILE_DISPLAY}" -OriginPackageVersion "${LAUNCHER_PACKAGE_VERSION}"
+            -DistributionKind "${LAUNCHER_DISTRIBUTION_KIND}")
+        if(LAUNCHER_REUSED_FILE_DIRECTORY)
+            list(APPEND component_versions -ReusedFileDirectory "${LAUNCHER_REUSED_FILE_DIRECTORY}")
+        endif()
+    endif()
     set(stage_candidate_argument "")
     if(LAUNCHER_PACKAGE_CANDIDATE OR launcher_development_state)
         set(stage_candidate_argument -Candidate)
@@ -1176,7 +1254,7 @@ else()
         COMMAND ${LAUNCHER_INSTALLER_CHECK} -NoProfile -ExecutionPolicy Bypass
             -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/package-entry-points.ps1"
             -EntryPointScript "${CMAKE_CURRENT_SOURCE_DIR}/tools/zip-entry-points.ps1"
-            -SetupExecutable "$<TARGET_FILE:LauncherSetup>"
+            -SetupExecutable "${setup_payload}"
             -PackageName "${LAUNCHER_PACKAGE_NAME}"
             -OutputDirectory "${CMAKE_CURRENT_BINARY_DIR}/package-entry-point-tests/$<CONFIG>"
         COMMAND ${LAUNCHER_INSTALLER_CHECK} -NoProfile -ExecutionPolicy Bypass

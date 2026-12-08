@@ -7,10 +7,12 @@
 
 function Get-LauncherZipEntryPointContents {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$PackageName)
+    param([Parameter(Mandatory)][string]$PackageName, [string]$MainName)
 
     if ($PackageName -cnotmatch '^Launcher-R([0-9]+\.[0-9]+(?:\.[0-9]+){0,2})-windows-x64$') { throw 'Invalid ZIP payload directory name.' }
     $version = $Matches[1]
+    if (!$MainName) { $MainName = "Launcher-R$version.exe" }
+    if ($MainName -cnotmatch '^Launcher-R[0-9]+(?:\.[0-9]+){1,3}\.exe$') { throw 'Invalid portable executable name.' }
     $install = @(
         '@echo off'
         'setlocal DisableDelayedExpansion'
@@ -40,7 +42,7 @@ function Get-LauncherZipEntryPointContents {
         ''
         'To run without installing:'
         ("1. Open the $PackageName folder.")
-        ("2. Run Launcher-R$version.exe there.")
+        ("2. Run $MainName there.")
         ''
         'For a separate portable profile, first copy Launcher.default.toml to'
         'Launcher.toml inside that versioned folder. Keep your relative Icon or'
@@ -68,9 +70,9 @@ function Get-LauncherZipEntryPointContents {
 
 function Write-LauncherZipEntryPoints {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$OutputDirectory, [Parameter(Mandatory)][string]$PackageName)
+    param([Parameter(Mandatory)][string]$OutputDirectory, [Parameter(Mandatory)][string]$PackageName, [string]$MainName)
 
-    $contents = Get-LauncherZipEntryPointContents -PackageName $PackageName
+    $contents = Get-LauncherZipEntryPointContents -PackageName $PackageName -MainName $MainName
     $directory = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\', '/')
     if ($directory -ieq [IO.Path]::GetPathRoot($directory).TrimEnd('\', '/')) { throw 'ZIP entry points require a dedicated output directory.' }
     for ($current = $directory; $current; $current = [IO.Path]::GetDirectoryName($current)) {

@@ -10,11 +10,13 @@ param(
     [string] $CTest,
     [string] $Git = 'git',
     [ValidateSet('Prerelease', 'Special')][string] $DistributionKind = 'Prerelease',
-    [string] $StateDirectory
+    [string] $StateDirectory,
+    [version] $ReusePackage,
+    [ValidateSet('Main', 'Drop', 'Extractor', 'IconBrowser', 'Setup')][string[]] $Rebuild = @()
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
-. (Join-Path $PSScriptRoot 'package-state.ps1')
+. (Join-Path $PSScriptRoot 'file-version-state.ps1')
 $CMake = (Get-Command $CMake -ErrorAction Stop).Source
 $Git = (Get-Command $Git -ErrorAction Stop).Source
 $actualKind = $DistributionKind
@@ -74,21 +76,18 @@ $stateLock = Open-LauncherPackageState $StateDirectory
 $candidate = $null
 $candidatePath = $null
 try {
+    $minimums = @{ Main = "$version.1"; Drop = $cache.LAUNCHER_DROP_VERSION; Extractor = $cache.LAUNCHER_EXTRACTOR_VERSION
+        IconBrowser = $cache.LAUNCHER_ICON_BROWSER_VERSION; Setup = $cache.LAUNCHER_SETUP_VERSION }
+    if ($actualKind -eq 'Release') { $minimums.Main = "$(([version]$version).ToString(2)).0.0" }
+    $fileVersions = Get-LauncherPendingFiles $StateDirectory ([version]$version) $minimums -Official:($actualKind -eq 'Release')
     $revision = if ($actualKind -in @('Prerelease', 'Beta')) {
         Get-LauncherNextPackageRevision (Get-LauncherVersionReceipts $StateDirectory $version)
     } else { 0 }
     $candidate = [ordered]@{
-        Schema = 1; Status = 'Building'; Version = "$version.$revision"
+        Schema = 2; Status = 'Building'; Version = "$version.$revision"
         Kind = $actualKind; Commit = $commit; StateDirectory = [IO.Path]::GetFullPath($StateDirectory)
-        BuildDirectory = ''; Archive = ''; Sha256 = ''; ExecutableSha256 = ''
+        BuildDirectory = ''; Archive = ''; Sha256 = ''; ExecutableSha256 = ''; Files = [ordered]@{}
     }
-    # In signed mode Setup is bound to the packing-list signer rather than to this package.
-    $setupVersion = if ($cache['LAUNCHER_SIGN_PACKING_LIST_SCRIPT']) { $cache.LAUNCHER_SETUP_VERSION }
-        else { New-LauncherSetupVersion $StateDirectory ([version]$cache.LAUNCHER_SETUP_VERSION) }
-    $candidate.SetupVersion = $setupVersion
-    $candidate.DropVersion = $cache.LAUNCHER_DROP_VERSION
-    $candidate.ExtractorVersion = $cache.LAUNCHER_EXTRACTOR_VERSION
-    $candidate.IconBrowserVersion = $cache.LAUNCHER_ICON_BROWSER_VERSION
     $display = "$(([Version]$version).Major).$(([Version]$version).Minor)"
     if ($revision -gt 0) { $display = "$version.$revision" }
     elseif (([Version]$version).Build -ne 0) { $display += ".$(([Version]$version).Build)" }
@@ -98,20 +97,48 @@ try {
     $stage = Join-Path $output "Launcher-R$display-windows-x64"
     $archive = "$stage.zip"
     $candidate.BuildDirectory = $build
+    $reusedDirectory = Join-Path $build 'reused'
+    if ($ReusePackage) {
+        if ($ReusePackage.Revision -lt 0 -or $ReusePackage -ge [version]$candidate.Version) { throw 'Select an earlier issued four-part package to reuse.' }
+        $prior = Get-Content -LiteralPath (Join-Path $StateDirectory "$($ReusePackage.ToString(3))\package-$($ReusePackage.Revision).json") -Raw | ConvertFrom-Json
+        if ($prior.Schema -ne 2 -or $prior.Status -cne 'Issued' -or $prior.Kind -cne $actualKind) {
+            throw 'Reuse requires an issued numbered package of the same distribution kind.'
+        }
+        if (!$cache['LAUNCHER_SIGN_PACKING_LIST_SCRIPT']) { $Rebuild += 'Setup' }
+        [void][IO.Directory]::CreateDirectory($reusedDirectory)
+        foreach ($component in $LauncherNumberedFiles.Keys) {
+            if ($component -in $Rebuild) { continue }
+            $oldFile = $prior.Files.$component
+            $issued = Get-LauncherIssuedFile $StateDirectory $component ([version]$oldFile.Version)
+            if (!$issued -or $issued.Sha256 -cne $oldFile.Sha256) { throw "Cannot recover the issued $component bytes from $ReusePackage." }
+            [IO.File]::Copy($issued.File, (Join-Path $reusedDirectory $LauncherNumberedFiles[$component]), $true)
+            $fileVersions[$component] = $oldFile.Version
+        }
+    }
+    foreach ($component in $LauncherNumberedFiles.Keys) {
+        $name = $LauncherNumberedFiles[$component]
+        $reusedFile = Join-Path $reusedDirectory $name
+        if ((!$ReusePackage -or $component -in $Rebuild) -and [IO.File]::Exists($reusedFile)) { [IO.File]::Delete($reusedFile) }
+        if ($component -ceq 'Main') { $name = "Launcher-R$($fileVersions.Main).exe" }
+        $candidate.Files[$component] = [ordered]@{ Name = $name; Version = $fileVersions[$component]; Sha256 = '' }
+    }
     $candidatePath = "$stage.handoff.json"
     [void][IO.Directory]::CreateDirectory($output)
     Write-LauncherPackageReceipt $candidatePath $candidate -Create:(!(Test-Path -LiteralPath $candidatePath))
     Write-Output "Preparing $actualKind $($candidate.Version); no number is issued during the build."
     $arguments = @('-S', $source, '-B', $build, '-G', 'Ninja Multi-Config', '-DCMAKE_CONFIGURATION_TYPES=Release', '-DCMAKE_DEFAULT_BUILD_TYPE=Release',
-        "-DBUILD_TESTING=$buildTesting", "-DLAUNCHER_PACKAGE_REVISION=$revision", "-DLAUNCHER_SETUP_VERSION=$setupVersion",
+        "-DBUILD_TESTING=$buildTesting", "-DLAUNCHER_PACKAGE_REVISION=$revision", "-DLAUNCHER_SETUP_VERSION=$($fileVersions.Setup)",
+        "-DLAUNCHER_MAIN_FILE_VERSION=$($fileVersions.Main)", "-DLAUNCHER_DROP_VERSION=$($fileVersions.Drop)",
+        "-DLAUNCHER_EXTRACTOR_VERSION=$($fileVersions.Extractor)", "-DLAUNCHER_ICON_BROWSER_VERSION=$($fileVersions.IconBrowser)",
+        "-DLAUNCHER_REUSED_FILE_DIRECTORY=$reusedDirectory", '-DLAUNCHER_DEVELOPMENT_NUMBERING=OFF',
         '-DLAUNCHER_PACKAGE_CANDIDATE=ON',
         '-DLAUNCHER_BUILD_INSTRUMENTATION=', '-DLAUNCHER_VERSION_TEST_HOOKS=OFF')
     foreach ($name in @('CMAKE_CXX_COMPILER', 'CMAKE_MAKE_PROGRAM', 'CMAKE_TOOLCHAIN_FILE', 'VCPKG_TARGET_TRIPLET', 'VCPKG_HOST_TRIPLET',
-        'VCPKG_INSTALLED_DIR', 'VCPKG_EXECUTABLE', 'VCPKG_MANIFEST_FEATURES', 'LAUNCHER_USE_STD_MODULE',
+        'VCPKG_INSTALLED_DIR', 'VCPKG_EXECUTABLE', 'VCPKG_MANIFEST_FEATURES', 'VCPKG_MANIFEST_INSTALL', 'LAUNCHER_USE_STD_MODULE',
+        'CMAKE_MSVC_DEBUG_INFORMATION_FORMAT', 'FETCHCONTENT_FULLY_DISCONNECTED',
         'LAUNCHER_UPDATER_INFO_URL', 'LAUNCHER_UPDATER_SETUP_URL', 'LAUNCHER_UPDATER_SIGNER_SHA256',
         'LAUNCHER_UPDATER_BOOTSTRAP_MANIFEST_URL', 'LAUNCHER_UPDATER_BOOTSTRAP_SIGNING_CERTIFICATE',
         'LAUNCHER_ARCHIVE_SIGNING_CERTIFICATE', 'LAUNCHER_ARCHIVE_ADDITIONAL_SIGNING_CERTIFICATE',
-        'LAUNCHER_DROP_VERSION', 'LAUNCHER_EXTRACTOR_VERSION', 'LAUNCHER_ICON_BROWSER_VERSION',
         'LAUNCHER_SIGN_EXE_SCRIPT', 'LAUNCHER_SIGNED_EXE_DIRECTORY',
         'LAUNCHER_SIGN_PACKING_LIST_SCRIPT', 'LAUNCHER_PACKING_LIST_SIGNING_CERTIFICATE')) {
         if ($cache.ContainsKey($name) -and $cache[$name]) { $arguments += "-D$name=$($cache[$name])" }
@@ -129,7 +156,10 @@ try {
     $candidate.Status = 'Checked'
     $candidate.Archive = $archive
     $candidate.Sha256 = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
-    $candidate.ExecutableSha256 = (Get-FileHash -LiteralPath (Join-Path $stage "Launcher-R$display.exe") -Algorithm SHA256).Hash
+    foreach ($file in $candidate.Files.Values) {
+        $file.Sha256 = (Get-FileHash -LiteralPath (Join-Path $stage $file.Name) -Algorithm SHA256).Hash
+    }
+    $candidate.ExecutableSha256 = $candidate.Files.Main.Sha256
     $candidate.CompletedUtc = [DateTime]::UtcNow.ToString('o')
     Write-LauncherPackageReceipt $candidatePath $candidate
     Write-Output "Checked $actualKind ZIP: $archive"

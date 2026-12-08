@@ -29,7 +29,8 @@ constexpr const wchar_t* required_files[] = {
 constexpr const wchar_t* archive_files[] = {
     L"ArchiveRecovery.ps1", L"ArchiveSigner.cer", L"Launcher.archive.json", L"ArchiveRestoreJournal.ps1",
 };
-constexpr DWORD max_payload_files = ARRAYSIZE(required_files) + ARRAYSIZE(archive_files) + 1;
+constexpr DWORD package_metadata_index = ARRAYSIZE(required_files) + ARRAYSIZE(archive_files);
+constexpr DWORD max_payload_files = package_metadata_index + 2;
 constexpr DWORD name_capacity = 80;
 static_assert(max_payload_files < 32);
 
@@ -269,6 +270,7 @@ DWORD payload_index(const wchar_t* name)
         if (exact_name(name, required_files[i])) return i;
     for (DWORD i = 0; i < ARRAYSIZE(archive_files); ++i)
         if (exact_name(name, archive_files[i])) return ARRAYSIZE(required_files) + i;
+    if (exact_name(name, L"Launcher.package.json")) return package_metadata_index;
     if (exact_name(name, L"Launcher.exe") || versioned_name(name, L".exe")) return max_payload_files - 1;
     return max_payload_files;
 }

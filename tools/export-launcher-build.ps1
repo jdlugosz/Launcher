@@ -9,7 +9,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'installed-launcher.ps1')
-. (Join-Path $PSScriptRoot 'package-state.ps1')
+. (Join-Path $PSScriptRoot 'file-version-state.ps1')
 $source = [IO.Path]::GetFullPath($SourcePath)
 $entry = Get-LauncherEntry $source
 if (!$entry -or $entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -20,6 +20,7 @@ Assert-LauncherDirectory $destination
 
 $candidate = $null
 $archiveHash = ''
+$numbered = $null
 if ($entry.Extension -ieq '.zip') {
     $stage = Join-Path $entry.DirectoryName $entry.BaseName
     $candidate = Get-LauncherCheckedPackage $stage
@@ -29,14 +30,14 @@ if ($entry.Extension -ieq '.zip') {
     $executableHash = $candidate.ExecutableSha256
     $archiveHash = $candidate.Sha256
 } else {
-    if ($entry.Name -ine 'Launcher.exe' -and $entry.Name -inotmatch '\ALauncher-R[0-9]+(?:\.[0-9]+){1,3}\.exe\z') {
-        throw 'Select the built Launcher executable or a checked Launcher package ZIP.'
-    }
+    $component = Get-LauncherNumberedComponent $entry.Name
+    if (!$component) { throw 'Select a built Launcher suite executable or a checked Launcher package ZIP.' }
     Assert-LauncherNormalBuild $source
     $version = Get-LauncherExactVersion ([Diagnostics.FileVersionInfo]::GetVersionInfo($source))
-    $context = Get-LauncherHandoffContext $source $version
+    $numbered = Get-LauncherNumberedBuild $source $component $version
+    $context = if ($numbered) { $numbered } elseif ($component -ceq 'Main') { Get-LauncherHandoffContext $source $version }
     if (!$context) { throw 'Use the build context that produced this executable.' }
-    $executableHash = if ($context.Hash) { $context.Hash } else { (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash }
+    $executableHash = if (!$numbered -and $context.Hash) { $context.Hash } else { (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash }
 }
 
 $build = [IO.Path]::GetFullPath($context.BuildDirectory).TrimEnd('\', '/')
@@ -48,5 +49,7 @@ if (($destination + '\').StartsWith($sourceTree + '\', [StringComparison]::Ordin
     throw 'Use an outside destination for handoff. Build-tree copies keep the pending number.'
 }
 $output = Join-Path $destination $entry.Name
-Publish-LauncherHandoff $context.StateDirectory $version $source $output $executableHash $archiveHash $candidate
+if ($numbered) { Publish-LauncherNumberedFile $context.StateDirectory $component $version $source $output $executableHash }
+elseif ($candidate -and $candidate.Schema -eq 2) { Publish-LauncherNumberedPackage $candidate $output }
+else { Publish-LauncherHandoff $context.StateDirectory $version $source $output $executableHash $archiveHash $candidate }
 Write-Output $output

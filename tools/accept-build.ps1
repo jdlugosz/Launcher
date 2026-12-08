@@ -15,7 +15,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 . (Join-Path $PSScriptRoot 'installed-launcher.ps1')
 . (Join-Path $PSScriptRoot 'installer\Lifecycle.ps1')
-. (Join-Path $PSScriptRoot 'package-state.ps1')
+. (Join-Path $PSScriptRoot 'file-version-state.ps1')
 if (!$SourceDirectory) { $SourceDirectory = Join-Path (Split-Path -Parent $PSScriptRoot) 'build\windows-x64\Release' }
 $install = [IO.Path]::GetFullPath($InstallDirectory).TrimEnd('\')
 $source = [IO.Path]::GetFullPath($SourceDirectory)
@@ -87,8 +87,14 @@ try {
         throw 'Several Launcher instances are running. Omit -ConfigurationPath to preserve each instance configuration.'
     }
     $version = Get-LauncherExactVersion ([Diagnostics.FileVersionInfo]::GetVersionInfo($sourceExe))
-    $context = Get-LauncherHandoffContext $sourceExe $version
-    if ($context) {
+    $numbered = Get-LauncherNumberedBuild $sourceExe Main $version
+    $context = if (!$numbered) { Get-LauncherHandoffContext $sourceExe $version }
+    if ($numbered) {
+        $published = Publish-LauncherDevelopmentVersion $sourceExe $install -Publish {
+            param($executable, $destination, $hash)
+            Publish-LauncherNumberedFile $numbered.StateDirectory Main $version $executable $destination $hash
+        }
+    } elseif ($context) {
         $published = Publish-LauncherDevelopmentVersion $sourceExe $install $context.Hash -Publish {
             param($executable, $destination, $hash)
             Publish-LauncherHandoff $context.StateDirectory $version $executable $destination $hash
@@ -112,7 +118,20 @@ try {
     }
     $prior = Install-LauncherAcceptedBuild -Directory $install -SourceDirectory $source `
         -VersionedExecutable $published.Path -Sha256 $hash -IconBrowserExecutable $browserSource `
-        -VerifyActive $verifyRelease -BeforeActivation {
+        -VerifyActive $verifyRelease -CopySupport {
+            param($supportFile, $stagedFile)
+            $component = Get-LauncherNumberedComponent ([IO.Path]::GetFileName($supportFile))
+            if ($numbered -and $component) {
+                $supportVersion = Get-LauncherExactVersion ([Diagnostics.FileVersionInfo]::GetVersionInfo($supportFile)) -RequireFixed
+                $supportContext = Get-LauncherNumberedBuild $supportFile $component $supportVersion
+                if (!$supportContext -or $supportContext.StateDirectory -ine $numbered.StateDirectory) {
+                    throw 'Use a tested companion from the same numbered build context.'
+                }
+                $supportHash = (Get-FileHash -LiteralPath $supportFile -Algorithm SHA256).Hash
+                Publish-LauncherNumberedFile $supportContext.StateDirectory $component $supportVersion $supportFile $stagedFile $supportHash
+                $supportHash
+            } else { Copy-LauncherImmutable $supportFile $stagedFile }
+        } -BeforeActivation {
             Assert-LauncherInstallationStopped -Discovery (Get-AcceptanceDiscovery) @restartContext
         }
     $accepted = $true

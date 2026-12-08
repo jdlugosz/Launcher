@@ -14,7 +14,11 @@ param(
     [string] $SignedExecutableDirectory,
     [string] $PackingListSignerSha256,
     [string] $LicenseFile,
-    [string] $ArchiveBuildId
+    [string] $ArchiveBuildId,
+    [string] $MainVersion,
+    [string] $OriginPackageVersion,
+    [string] $DistributionKind,
+    [string] $ReusedFileDirectory
 )
 
 $ErrorActionPreference = 'Stop'
@@ -39,9 +43,10 @@ $archivePath = [IO.Path]::GetFullPath($Archive)
 $rootName = [IO.Path]::GetFileName($stage)
 Check ($rootName -cmatch '^Launcher-R([0-9]+\.[0-9]+(?:\.[0-9]+){0,2})-windows-x64$') 'Shipping root must include its executable version.'
 $displayVersion = $Matches[1]
-$mainName = "Launcher-R$displayVersion.exe"
+if (!$MainVersion) { $MainVersion = $displayVersion }
+$mainName = "Launcher-R$MainVersion.exe"
 $executableVersions = [ordered]@{
-    $mainName = $displayVersion
+    $mainName = $MainVersion
     'LauncherDrop.exe' = $DropVersion
     'LauncherSvgExtractor.exe' = $ExtractorVersion
     'LauncherIconBrowser.exe' = $IconBrowserVersion
@@ -51,7 +56,7 @@ $stageEntry = Get-Item -LiteralPath $stage -Force
 Check ($stageEntry.PSIsContainer -and !($stageEntry.Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Shipping stage must be a real directory.'
 Check (![string]::IsNullOrEmpty($rootName)) 'Shipping stage must have a named top-level folder.'
 . (Join-Path $source 'tools\zip-entry-points.ps1')
-$entryPointContents = Get-LauncherZipEntryPointContents -PackageName $rootName
+$entryPointContents = Get-LauncherZipEntryPointContents -PackageName $rootName -MainName $mainName
 $entryPoints = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
 $encoding = [Text.UTF8Encoding]::new($false)
 foreach ($name in $entryPointContents.Keys) {
@@ -76,6 +81,7 @@ $required = @(
     'docs/Configuration.html', 'docs/LaunchTargets.html', 'docs/Appearance.html'
 )
 if ($ArchiveBuildId) { $required += @('ArchiveRecovery.ps1', 'ArchiveRestoreJournal.ps1', 'ArchiveSigner.cer', 'Launcher.archive.json') }
+if ($OriginPackageVersion) { $required += 'Launcher.package.json' }
 $required += 'Launcher.payload.sha256'
 if ($PackingListSignerSha256) { $required += 'Launcher.payload.p7s' }
 $allowed = $required
@@ -160,6 +166,14 @@ $sources = @{
     'docs/Appearance.html' = Join-Path $binaryDirectory 'docs\Appearance.html'
 }
 if ($PackingListSignerSha256) { $sources['Launcher.payload.p7s'] = Join-Path $binaryDirectory 'Launcher.payload.p7s' }
+if ($OriginPackageVersion) { $sources['Launcher.package.json'] = Join-Path $buildRoot 'generated-resources\Launcher.package.json' }
+if ($ReusedFileDirectory) {
+    foreach ($name in $executableVersions.Keys) {
+        $original = if ($name -ceq $mainName) { 'Launcher.exe' } else { $name }
+        $reused = Join-Path $ReusedFileDirectory $original
+        if (Test-Path -LiteralPath $reused -PathType Leaf) { $sources[$name] = $reused }
+    }
+}
 if ($ArchiveBuildId) {
     $sources['ArchiveRecovery.ps1'] = Join-Path $buildRoot 'generated-resources\ArchiveRecovery.ps1'
     $sources['ArchiveRestoreJournal.ps1'] = Join-Path $source 'tools\installer\ArchiveRestoreJournal.ps1'
@@ -198,14 +212,23 @@ foreach ($name in $executableVersions.Keys) {
     Check ($version.OriginalFilename -ceq $originalName) "Incorrect original filename in $name."
     $versionLabel = $executableVersions[$name]
     $expectedVersion = [Version]$versionLabel
-    Check ($version.ProductVersion -ceq "$($expectedVersion.Major).$($expectedVersion.Minor)") "Incorrect product series in $name."
-    Check ($version.ProductMajorPart -eq $expectedVersion.Major -and $version.ProductMinorPart -eq $expectedVersion.Minor -and
-        $version.ProductBuildPart -eq 0 -and $version.ProductPrivatePart -eq 0) "Incorrect numeric product version in $name."
+    if ($OriginPackageVersion) {
+        $reused = $ReusedFileDirectory -and $sources[$name].StartsWith($ReusedFileDirectory + '\', [StringComparison]::OrdinalIgnoreCase)
+        $origin = [version]::new($version.ProductMajorPart, $version.ProductMinorPart, $version.ProductBuildPart, $version.ProductPrivatePart)
+        Check ($version.ProductVersion -cin @($origin.ToString(), $origin.ToString(2))) "The text and numeric Product Version disagree in $name."
+        Check (($reused -and $origin -le [version]$OriginPackageVersion) -or
+            (!$reused -and $version.ProductVersion -ceq $OriginPackageVersion)) "Incorrect package origin in $name."
+    } else {
+        Check ($version.ProductVersion -ceq "$($expectedVersion.Major).$($expectedVersion.Minor)") "Incorrect product series in $name."
+        Check ($version.ProductMajorPart -eq $expectedVersion.Major -and $version.ProductMinorPart -eq $expectedVersion.Minor -and
+            $version.ProductBuildPart -eq 0 -and $version.ProductPrivatePart -eq 0) "Incorrect numeric product version in $name."
+    }
     Check ($version.FileVersion -ceq $versionLabel -and $version.FileMajorPart -eq $expectedVersion.Major -and
         $version.FileMinorPart -eq $expectedVersion.Minor -and $version.FileBuildPart -eq [Math]::Max(0, $expectedVersion.Build) -and
         $version.FilePrivatePart -eq [Math]::Max(0, $expectedVersion.Revision)) "Incorrect file version in $name."
     Check ($version.Comments -cin @('Launcher distribution: Prerelease', 'Launcher distribution: Beta', 'Launcher distribution: Release', 'Launcher distribution: Special')) "Missing distribution kind in $name."
-    Check ($version.Comments -ceq $mainMetadata.Comments) "Executable distribution differs from Launcher: $name."
+    $expectedDistribution = if ($DistributionKind) { "Launcher distribution: $DistributionKind" } else { $mainMetadata.Comments }
+    Check ($version.Comments -ceq $expectedDistribution) "Executable distribution differs from Launcher: $name."
     if ($name -cne 'LauncherSvgExtractor.exe') {
         Check ($version.IsPreRelease -eq ($version.Comments -cne 'Launcher distribution: Release')) "Incorrect prerelease flag in $name."
     }

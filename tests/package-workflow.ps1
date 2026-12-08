@@ -9,7 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 $repository = Split-Path -Parent $PSScriptRoot
-. (Join-Path $repository 'tools\package-state.ps1')
+. (Join-Path $repository 'tools\file-version-state.ps1')
 $script:checks = 0
 function Check([bool] $Condition, [string] $Message) {
     if (!$Condition) { throw $Message }
@@ -57,6 +57,42 @@ Set-LauncherPackageHighWater $dogfood 57
 Remove-Item -LiteralPath $receipt
 Check ((Get-LauncherNextPackageRevision $dogfood) -eq 58) 'The high-water counter prevents reuse if a handoff receipt is lost.'
 
+$lock = Open-LauncherPackageState $state
+try {
+    $fileContext = Get-LauncherFileContext $state
+    Check ($fileContext.Prefix -eq 0) 'An existing ledger must retain its unprefixed context.'
+    Check ((Get-LauncherFileRevision $state Main ([version]'1.2.0.0') $fileContext) -ceq '1.2.0.58') 'File numbering must continue beyond legacy issues.'
+} finally { $lock.Dispose() }
+$assigned = Join-Path $root 'assigned'
+$lock = Open-LauncherPackageState $assigned
+try {
+    $fileContext = Get-LauncherFileContext $assigned 640 99
+    Check ((Get-LauncherFileRevision $assigned Drop ([version]'1.2.0.0') $fileContext) -ceq '1.64099.0.0') 'Assigned prefixes and variations must fit in VERSIONINFO.'
+    Check ((Get-LauncherFileContext $assigned).Variation -eq 99) 'Reopening a context must preserve its variation.'
+} finally { $lock.Dispose() }
+$random = Join-Path $root 'random'
+$lock = Open-LauncherPackageState $random
+try {
+    $randomContext = Get-LauncherFileContext $random
+    Check ($randomContext.Prefix -in 1..300 -and (Get-LauncherFileContext $random).Prefix -eq $randomContext.Prefix) 'Random contexts must persist a prefix in the allocation pool.'
+} finally { $lock.Dispose() }
+$drop = [version]'1.64099.0.0'
+$issuedDrop = Join-Path $root 'exported-drop.exe'
+$failed = $false
+try { Publish-LauncherNumberedFile $assigned Drop $drop $candidateExe (Join-Path $root 'absent\drop.exe') $hash }
+catch { $failed = $true }
+Check ($failed -and (Get-LauncherFileRevision $assigned Drop $drop $fileContext) -ceq "$drop") 'A failed export must leave the companion number pending.'
+Publish-LauncherNumberedFile $assigned Drop $drop $candidateExe $issuedDrop $hash
+Publish-LauncherNumberedFile $assigned Drop $drop $candidateExe $issuedDrop $hash
+Check ((Get-LauncherIssuedFile $assigned Drop $drop).Sha256 -ceq $hash -and (Get-LauncherFileRevision $assigned Drop $drop $fileContext) -ceq '1.64099.0.1' -and
+    (Get-LauncherFileRevision $assigned IconBrowser $drop $fileContext) -ceq "$drop") 'Retrying a Drop export must leave only Drop advanced.'
+$altered = Join-Path $root 'altered.exe'
+[IO.File]::WriteAllText($altered, 'changed bytes')
+$rejected = $false
+try { Publish-LauncherNumberedFile $assigned Drop $drop $altered (Join-Path $root 'altered-export.exe') (Get-FileHash -LiteralPath $altered).Hash }
+catch { $rejected = $_.Exception.Message -like '*already been issued*' }
+Check $rejected 'Companion handoff must reject a version that identifies different bytes.'
+
 $fixture = Join-Path $root 'source'
 $callingBuild = Join-Path $fixture 'build\calling'
 [void][IO.Directory]::CreateDirectory($callingBuild)
@@ -72,6 +108,9 @@ Invoke-FixtureGit @('config', 'user.email', 'test@example.invalid')
 Invoke-FixtureGit @('config', 'commit.gpgsign', 'false')
 Invoke-FixtureGit @('add', 'CMakeLists.txt', 'vcpkg.json')
 Invoke-FixtureGit @('commit', '--quiet', '-m', 'fixture')
+$fixtureState = Join-Path $fixture '.git\launcher-packages'
+$lock = Open-LauncherPackageState $fixtureState
+try { $null = Get-LauncherFileContext $fixtureState 0 } finally { $lock.Dispose() }
 $mock = Join-Path $root 'mock-cmake.ps1'
 @'
 $ErrorActionPreference = 'Stop'
@@ -109,7 +148,17 @@ if ($arguments[0] -eq '-S') {
     [void][IO.Directory]::CreateDirectory($output)
     $stage = Join-Path $output "Launcher-R$display-windows-x64"
     [void][IO.Directory]::CreateDirectory($stage)
-    Set-Content -LiteralPath (Join-Path $stage "Launcher-R$display.exe") -Value "unique executable $display"
+    $files = [ordered]@{ MAIN_FILE = 'Launcher.exe'; DROP = 'LauncherDrop.exe'; EXTRACTOR = 'LauncherSvgExtractor.exe'; ICON_BROWSER = 'LauncherIconBrowser.exe'; SETUP = 'Launcher Setup.exe' }
+    $reused = ($configuration | Where-Object { $_ -like '-DLAUNCHER_REUSED_FILE_DIRECTORY=*' }) -replace '^.*?=', ''
+    foreach ($component in $files.Keys) {
+        $option = ($configuration | Where-Object { $_ -like "-DLAUNCHER_${component}_VERSION=*" }) -replace '^.*?=', ''
+        if (!$option) { throw "Missing $component version." }
+        $original = Join-Path $reused $files[$component]
+        $name = if ($component -ceq 'MAIN_FILE') { "Launcher-R$option.exe" } else { $files[$component] }
+        $file = Join-Path $stage $name
+        if ([IO.File]::Exists($original)) { [IO.File]::Copy($original, $file, $true) }
+        else { Set-Content -LiteralPath $file -Value "$component $option origin $display" }
+    }
     Set-Content -LiteralPath "$stage.zip" -Value "unique package $display"
 } else { throw 'Unexpected packaging command.' }
 $global:LASTEXITCODE = 0
@@ -124,7 +173,7 @@ $firstPath = Join-Path $fixture 'build\packages\Prerelease-1.1.0.1\shipping\Rele
 $first = Get-Content -LiteralPath $firstPath -Raw | ConvertFrom-Json
 Check ($first.Status -eq 'Checked' -and $first.Version -eq '1.1.0.1' -and (Get-LauncherNextPackageRevision $receipts) -eq 1) 'A checked package in the build tree must leave its number pending.'
 Check ($first.Sha256 -ceq (Get-FileHash -LiteralPath $first.Archive -Algorithm SHA256).Hash) 'A checked candidate must identify its exact archive bytes.'
-Check ($first.IconBrowserVersion -ceq '1.0.0.1') 'The receipt must record the bundled Icon Browser version.'
+Check ($first.Files.IconBrowser.Version -ceq '1.0.0.1') 'The receipt must record the bundled Icon Browser version.'
 $firstHash = $first.Sha256
 Set-Content -LiteralPath (Join-Path $fixture 'fail-next') -Value 'fail'
 $failed = $false
@@ -137,10 +186,10 @@ Remove-Item -LiteralPath (Join-Path $fixture 'fail-next')
 & $driver -Kind Prerelease -SourceDirectory $fixture -CallingBuildDirectory $callingBuild -CMake $mock
 $third = Get-Content -LiteralPath $firstPath -Raw | ConvertFrom-Json
 Check ($third.Status -eq 'Checked' -and $third.Version -eq '1.1.0.1') 'The retry must use the same Launcher number.'
-Check ($first.SetupVersion -ceq '1.5.0.11' -and $failure.SetupVersion -ceq '1.5.0.12' -and $third.SetupVersion -ceq '1.5.0.13') 'Setup needs its own durable sequence, including failed attempts.'
-Check ($third.DropVersion -ceq $first.DropVersion -and $third.ExtractorVersion -ceq $first.ExtractorVersion) 'Unchanged companion versions must survive Launcher package increments.'
+Check ($first.Files.Setup.Version -ceq '1.5.0.10' -and $failure.Files.Setup.Version -ceq '1.5.0.10' -and $third.Files.Setup.Version -ceq '1.5.0.10') 'Setup keeps its pending number until a handoff, including failed attempts.'
+Check ($third.Files.Drop.Version -ceq $first.Files.Drop.Version -and $third.Files.Extractor.Version -ceq $first.Files.Extractor.Version) 'Companions must retain their pending versions while building the package.'
 $configured = Get-Content -LiteralPath (Join-Path $third.BuildDirectory 'configured.txt')
-foreach ($componentOption in @('-DLAUNCHER_DISTRIBUTION_KIND=Prerelease', '-DLAUNCHER_SETUP_VERSION=1.5.0.13',
+foreach ($componentOption in @('-DLAUNCHER_DISTRIBUTION_KIND=Prerelease', '-DLAUNCHER_SETUP_VERSION=1.5.0.10',
         '-DLAUNCHER_DROP_VERSION=1.3.0.4', '-DLAUNCHER_EXTRACTOR_VERSION=1.2.0.5', '-DLAUNCHER_ICON_BROWSER_VERSION=1.0.0.1')) {
     Check ($configured -ccontains $componentOption) "The isolated build did not receive $componentOption."
 }
@@ -151,10 +200,14 @@ $handoff = Join-Path $root 'handoff'
 [void][IO.Directory]::CreateDirectory($handoff)
 $published = & $export -SourcePath $third.Archive -DestinationDirectory $handoff
 $null = & $export -SourcePath $third.Archive -DestinationDirectory $handoff
-$issued = Get-Content -LiteralPath (Join-Path $durable 'prerelease-1.json') -Raw | ConvertFrom-Json
+$issued = Get-Content -LiteralPath (Join-Path $durable 'package-1.json') -Raw | ConvertFrom-Json
 Check ($issued.Status -ceq 'Issued' -and $issued.ExecutableSha256 -ceq $third.ExecutableSha256 -and
-    $issued.ArchiveSha256 -ceq (Get-FileHash -LiteralPath $published -Algorithm SHA256).Hash -and
+    $issued.Sha256 -ceq (Get-FileHash -LiteralPath $published -Algorithm SHA256).Hash -and
     (Get-LauncherNextPackageRevision $receipts) -eq 2) 'ZIP handoff must bind both hashes and advance exactly once.'
+foreach ($component in $LauncherNumberedFiles.Keys) {
+    Check ((Get-LauncherIssuedFile $fixtureState $component ([version]$issued.Files.$component.Version)).Sha256 -ceq
+        $issued.Files.$component.Sha256) "The handoff must durably store the checked $component bytes."
+}
 
 $mockCTest = Join-Path $root 'mock-ctest.ps1'
 @'
@@ -200,10 +253,20 @@ Check (@(Get-ChildItem -LiteralPath $durable -Filter 'release-*.json').Count -eq
 Add-Content -LiteralPath (Join-Path $callingBuild 'CMakeCache.txt') -Value @(
     'LAUNCHER_SIGN_PACKING_LIST_SCRIPT:FILEPATH=fixture-signer.ps1',
     'LAUNCHER_PACKING_LIST_SIGNING_CERTIFICATE:FILEPATH=fixture.cer')
-& $driver -Kind Prerelease -SourceDirectory $fixture -CallingBuildDirectory $callingBuild -CMake $mock
+& $driver -Kind Prerelease -SourceDirectory $fixture -CallingBuildDirectory $callingBuild -CMake $mock -ReusePackage '1.1.0.1' -Rebuild Drop
 $signedPath = Join-Path $fixture 'build\packages\Prerelease-1.1.0.2\shipping\Release\Launcher-R1.1.0.2-windows-x64.handoff.json'
 $signedList = Get-Content -LiteralPath $signedPath -Raw | ConvertFrom-Json
-Check ($signedList.SetupVersion -ceq '1.5.0.10') 'The signed packing-list package must keep the selected Setup version.'
+Check ($signedList.Files.Setup.Version -ceq $first.Files.Setup.Version -and $signedList.Files.Setup.Sha256 -ceq $first.Files.Setup.Sha256) 'Explicitly reused Setup uses exact issued bytes.'
+Check ($signedList.Files.Main.Sha256 -ceq $first.Files.Main.Sha256 -and $signedList.Files.Drop.Version -ceq '1.3.0.5' -and
+    $signedList.Files.Drop.Sha256 -cne $first.Files.Drop.Sha256) 'A Drop-only package must preserve the previously issued Launcher bytes.'
+$null = & $export -SourcePath $signedList.Archive -DestinationDirectory $handoff
+& $driver -Kind Prerelease -SourceDirectory $fixture -CallingBuildDirectory $callingBuild -CMake $mock -ReusePackage '1.1.0.2'
+$docPath = Join-Path $fixture 'build\packages\Prerelease-1.1.0.3\shipping\Release\Launcher-R1.1.0.3-windows-x64.handoff.json'
+$doc = Get-Content -LiteralPath $docPath -Raw | ConvertFrom-Json
+Check ($doc.Version -ceq '1.1.0.3') 'A documentation-only package has an independent package version.'
+foreach ($component in $LauncherNumberedFiles.Keys) {
+    Check ($doc.Files.$component.Sha256 -ceq $signedList.Files.$component.Sha256) "Documentation changes must reuse the issued $component bytes."
+}
 $signedConfiguration = Get-Content -LiteralPath (Join-Path $signedList.BuildDirectory 'configured.txt')
 Check ($signedConfiguration -ccontains '-DLAUNCHER_SIGN_PACKING_LIST_SCRIPT=fixture-signer.ps1' -and
     $signedConfiguration -ccontains '-DLAUNCHER_PACKING_LIST_SIGNING_CERTIFICATE=fixture.cer') 'The isolated build must receive the packing-list signer settings.'
@@ -217,6 +280,6 @@ $firstSpecial = Get-Content -LiteralPath $specialPath -Raw | ConvertFrom-Json
 Check ($firstSpecial.Version -eq '1.2.3.0' -and $firstSpecial.Kind -eq 'Special') 'Special driver output must keep the patch version and explicit kind.'
 Check ((Split-Path -Leaf $firstSpecial.Archive) -eq 'Launcher-R1.2.3-windows-x64.zip') 'A special update filename must use three components.'
 $null = & $export -SourcePath $firstSpecial.Archive -DestinationDirectory $handoff
-$specialReceipt = Join-Path (Split-Path -Parent $durable) '1.2.3\issued-zero.json'
+$specialReceipt = Join-Path (Split-Path -Parent $durable) '1.2.3\package-0.json'
 Check ((Get-Content -LiteralPath $specialReceipt -Raw | ConvertFrom-Json).Version -ceq '1.2.3.0') 'A special handoff must bind revision zero to its exact bytes.'
 Write-Output "Package workflow passed: $script:checks checks. Evidence: $root"

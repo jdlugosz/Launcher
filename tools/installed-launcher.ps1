@@ -308,6 +308,7 @@ function Install-LauncherAcceptedBuild {
         [Parameter(Mandatory)][string]$VersionedExecutable, [Parameter(Mandatory)][string]$Sha256,
         [string]$IconBrowserExecutable,
         [scriptblock]$VerifyActive = {},
+        [scriptblock]$CopySupport = { param($Source, $Destination) Copy-LauncherImmutable $Source $Destination },
         [scriptblock]$BeforeActivation = {})
 
     $install = [IO.Path]::GetFullPath($Directory).TrimEnd('\')
@@ -345,7 +346,7 @@ function Install-LauncherAcceptedBuild {
             $payload.Add($entry)
             $sourcePath = if ($name -eq 'LauncherIconBrowser.exe' -and $IconBrowserExecutable) { $IconBrowserExecutable }
                 else { Join-Path $SourceDirectory $name }
-            $entry.Hash = Copy-LauncherImmutable $sourcePath $entry.Stage
+            $entry.Hash = & $CopySupport $sourcePath $entry.Stage
         }
         New-LauncherReleaseLink $alias $VersionedExecutable -RequireHardLink
         if ((Get-FileHash -LiteralPath $alias -Algorithm SHA256).Hash -ne $Sha256) { throw 'Staged development alias failed verification.' }

@@ -90,10 +90,14 @@ try {
     $number = [version]$candidateVersion
     $issuedPath = Join-Path $StateDirectory "$($number.ToString(3))\package-$($number.Revision).json"
     if (Test-Path -LiteralPath $issuedPath -PathType Leaf) { throw "Package $candidateVersion has already been issued. Use its original exported ZIP." }
+    $packingSigner = if ($cache['LAUNCHER_SIGN_PACKING_LIST_SCRIPT']) {
+        (Get-FileHash -LiteralPath $cache.LAUNCHER_PACKING_LIST_SIGNING_CERTIFICATE -Algorithm SHA256).Hash
+    } else { '' }
     $candidate = [ordered]@{
         Schema = 2; Status = 'Building'; Version = $candidateVersion
         Kind = $actualKind; Commit = $commit; StateDirectory = [IO.Path]::GetFullPath($StateDirectory)
         BuildDirectory = ''; Archive = ''; Sha256 = ''; ExecutableSha256 = ''; Files = [ordered]@{}
+        PackingListSignerSha256 = $packingSigner
     }
     $display = "$(([Version]$version).Major).$(([Version]$version).Minor)"
     if ($PackageVersion) { $display = "$PackageVersion" }
@@ -112,7 +116,9 @@ try {
         if ($prior.Schema -ne 2 -or $prior.Status -cne 'Issued' -or $prior.Kind -cne $actualKind) {
             throw 'Reuse requires an issued numbered package of the same distribution kind.'
         }
-        if (!$cache['LAUNCHER_SIGN_PACKING_LIST_SCRIPT']) { $Rebuild += 'Setup' }
+        if (!$packingSigner -or !$prior.PSObject.Properties['PackingListSignerSha256'] -or $prior.PackingListSignerSha256 -cne $packingSigner) {
+            $Rebuild += 'Setup'
+        }
         [void][IO.Directory]::CreateDirectory($reusedDirectory)
         foreach ($component in $LauncherNumberedFiles.Keys) {
             if ($component -in $Rebuild) { continue }

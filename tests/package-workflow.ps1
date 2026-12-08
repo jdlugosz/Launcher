@@ -112,6 +112,10 @@ $fixtureState = Join-Path $fixture '.git\launcher-packages'
 $lock = Open-LauncherPackageState $fixtureState
 try { $null = Get-LauncherFileContext $fixtureState 0 } finally { $lock.Dispose() }
 $mock = Join-Path $root 'mock-cmake.ps1'
+[IO.File]::WriteAllText((Join-Path $root 'fixture.cer'), 'Packing-list signer fixture bytes.')
+Add-Content -LiteralPath (Join-Path $callingBuild 'CMakeCache.txt') -Value @(
+    'LAUNCHER_SIGN_PACKING_LIST_SCRIPT:FILEPATH=fixture-signer.ps1',
+    "LAUNCHER_PACKING_LIST_SIGNING_CERTIFICATE:FILEPATH=$root\fixture.cer")
 [IO.File]::WriteAllText((Join-Path $root 'real-cmake.txt'), $CMake)
 @'
 $ErrorActionPreference = 'Stop'
@@ -262,9 +266,6 @@ try { & $driver -Kind Release -SourceDirectory $fixture -CallingBuildDirectory $
 Check $rejected 'The final package target must enforce the existing release gate.'
 Check (@(Get-ChildItem -LiteralPath $durable -Filter 'release-*.json').Count -eq 0) 'A rejected release must not reserve or build a final package.'
 
-Add-Content -LiteralPath (Join-Path $callingBuild 'CMakeCache.txt') -Value @(
-    'LAUNCHER_SIGN_PACKING_LIST_SCRIPT:FILEPATH=fixture-signer.ps1',
-    'LAUNCHER_PACKING_LIST_SIGNING_CERTIFICATE:FILEPATH=fixture.cer')
 & $driver -Kind Prerelease -SourceDirectory $fixture -CallingBuildDirectory $callingBuild -CMake $mock -ReusePackage '1.1.0.1' -Rebuild Drop
 $signedPath = Join-Path $fixture 'build\packages\Prerelease-1.1.0.2\shipping\Release\Launcher-R1.1.0.2-windows-x64.handoff.json'
 $signedList = Get-Content -LiteralPath $signedPath -Raw | ConvertFrom-Json
@@ -281,7 +282,12 @@ foreach ($component in $LauncherNumberedFiles.Keys) {
 }
 $signedConfiguration = Get-Content -LiteralPath (Join-Path $signedList.BuildDirectory 'configured.txt')
 Check ($signedConfiguration -ccontains '-DLAUNCHER_SIGN_PACKING_LIST_SCRIPT=fixture-signer.ps1' -and
-    $signedConfiguration -ccontains '-DLAUNCHER_PACKING_LIST_SIGNING_CERTIFICATE=fixture.cer') 'The isolated build must receive the packing-list signer settings.'
+    $signedConfiguration -ccontains "-DLAUNCHER_PACKING_LIST_SIGNING_CERTIFICATE=$root\fixture.cer") 'The isolated build must receive the packing-list signer settings.'
+[IO.File]::WriteAllText((Join-Path $root 'fixture.cer'), 'A different packing-list signer.')
+& $driver -Kind Prerelease -SourceDirectory $fixture -CallingBuildDirectory $callingBuild -CMake $mock -ReusePackage '1.1.0.2'
+$changedSigner = Get-Content -LiteralPath $docPath -Raw | ConvertFrom-Json
+Check ($changedSigner.Files.Setup.Version -cne $doc.Files.Setup.Version -and
+    $changedSigner.Files.Main.Sha256 -ceq $doc.Files.Main.Sha256) 'Changing the packing-list certificate must rebuild only Setup.'
 
 Set-Content -LiteralPath (Join-Path $fixture 'CMakeLists.txt') -Value 'project(Launcher VERSION 1.2.3 LANGUAGES NONE)'
 Set-Content -LiteralPath (Join-Path $fixture 'vcpkg.json') -Value '{"version-semver":"1.2.3"}'
@@ -334,4 +340,5 @@ $null = Invoke-FixtureGit @('tag', '-s', 'v1.2', '-m', 'Historical tag')
 Check ($LASTEXITCODE -ne 0) 'A short historical version tag cannot authorize a differently named four-part archive.'
 & $CMake "-DSOURCE_DIR=$fixture" '-DRELEASE_VERSION=1.2.0.65536' "-DGIT_EXECUTABLE=$git" -P $verifyRelease
 Check ($LASTEXITCODE -ne 0) 'Reject a package revision too large for the Windows resource fields.'
+[IO.File]::Delete($key)
 Write-Output "Package workflow passed: $script:checks checks. Evidence: $root"

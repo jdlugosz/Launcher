@@ -1,0 +1,23 @@
+{
+  "legacy": {
+    "label": "1.2",
+    "version": "1.2.0.0",
+    "build": "launcher-release-1-2",
+    "launcher": "1.2.0.0",
+    "drop": "1.2.0.0"
+  },
+  "companion": {
+    "label": "1.2.0.3",
+    "version": "1.2.0.3",
+    "build": "launcher-release-1-2-0-3",
+    "launcher": "1.2.0.0",
+    "drop": "1.2.0.1"
+  },
+  "documentation": {
+    "label": "1.2.0.4",
+    "version": "1.2.0.4",
+    "build": "launcher-release-1-2-0-4",
+    "launcher": "1.2.0.0",
+    "drop": "1.2.0.1"
+  }
+}

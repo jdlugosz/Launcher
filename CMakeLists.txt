@@ -117,12 +117,17 @@ endif()
 # build and issued only when the executable is handed off.
 set(LAUNCHER_PACKAGE_VERSION "${PROJECT_VERSION}.${LAUNCHER_PACKAGE_REVISION}")
 if(launcher_final_release AND LAUNCHER_RELEASE_VERSION)
-    if(NOT LAUNCHER_RELEASE_VERSION MATCHES "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$" OR
-       CMAKE_MATCH_3 GREATER 65535 OR CMAKE_MATCH_4 GREATER 65535 OR
+    if(NOT LAUNCHER_RELEASE_VERSION MATCHES "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$")
+        message(FATAL_ERROR "Release requires a four-component package version.")
+    endif()
+    if(CMAKE_MATCH_3 GREATER 65535 OR CMAKE_MATCH_4 GREATER 65535 OR
        NOT "${CMAKE_MATCH_1}.${CMAKE_MATCH_2}" STREQUAL "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}")
         message(FATAL_ERROR "Release requires a four-component package version in the source project's even series.")
     endif()
     set(LAUNCHER_PACKAGE_VERSION "${LAUNCHER_RELEASE_VERSION}")
+endif()
+if(launcher_final_release AND NOT LAUNCHER_MAIN_FILE_VERSION)
+    set(LAUNCHER_MAIN_FILE_VERSION "${LAUNCHER_PACKAGE_VERSION}")
 endif()
 set(LAUNCHER_BINARY_VERSION "${LAUNCHER_PACKAGE_VERSION}")
 set(LAUNCHER_DISPLAY_VERSION "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}")

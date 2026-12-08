@@ -17,6 +17,14 @@ function Get-LauncherNumberedComponent([string]$Name) {
 
 function Get-LauncherNumberedBuild([string]$Executable, [string]$Component, [version]$Version) {
     $folder = Split-Path -Parent $Executable
+    $checked = Get-LauncherCheckedPackage $folder
+    if ($checked -and $checked.Schema -eq 2) {
+        $file = $checked.Files.$Component
+        if (!$file -or $file.Name -cne [IO.Path]::GetFileName($Executable) -or $file.Version -cne "$Version") {
+            throw 'The checked package records a different executable or File Version.'
+        }
+        return [pscustomobject]@{ BuildDirectory = $checked.BuildDirectory; StateDirectory = $checked.StateDirectory; Hash = $file.Sha256 }
+    }
     if ((Split-Path -Leaf $folder) -cne 'Release') { return }
     $build = Split-Path -Parent $folder
     $record = Join-Path $build 'Launcher.development-version'
@@ -27,7 +35,7 @@ function Get-LauncherNumberedBuild([string]$Executable, [string]$Component, [ver
     if ($lines.Count -ne 7 -or $index -lt 0 -or $lines[$index + 2] -cne "$Version") {
         throw 'The executable does not match the selected development build configuration.'
     }
-    return [pscustomobject]@{ BuildDirectory = $build; StateDirectory = $lines[1] }
+    return [pscustomobject]@{ BuildDirectory = $build; StateDirectory = $lines[1]; Hash = $null }
 }
 
 # Caller holds the package state lock. An imported context includes this file
@@ -208,6 +216,7 @@ function Publish-LauncherNumberedPackage($Candidate, [string]$Destination) {
         if (!$alreadyIssued) {
             $Candidate.Status = 'Issued'
             Write-LauncherPackageReceipt $receipt $Candidate -Create
+            [IO.File]::WriteAllText((Join-Path $state 'issued-change.txt'), [Guid]::NewGuid().ToString('N'))
         }
         if ($temporary) { [IO.File]::Move($temporary, $Destination) }
     } finally {

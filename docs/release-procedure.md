@@ -247,10 +247,10 @@ server.
 
 1. Confirm the community terms in `licenses/Release.txt` and identify the source
    corresponding to the Release package.
-2. Set the same three-part version in `CMakeLists.txt` and `vcpkg.json`. An
-   official release uses an even minor version: for example `1.2.0`, following
-   development `1.1.0`. A nonzero patch version remains part of its release
-   series. Do not create a tag merely to advance the version.
+2. Set the same three-part source version in `CMakeLists.txt` and `vcpkg.json`
+   when moving to a new series. An official release uses an even minor version,
+   such as `1.2` after development `1.1`. Choose the four-part package version
+   independently. `1.2.0.3` and `1.2.1.0` can both use the `1.2.0` source series.
 
    The mechanical source-version step is:
 
@@ -258,9 +258,8 @@ server.
    .\tools\set-release-version.ps1 -Action PrepareRelease
    ```
 
-   This selects the next even minor and updates both files together. For a patch
-   release on a release branch, pass an explicit version, such as
-   `-Action PrepareRelease -Version 1.2.3`. It does not commit or tag anything.
+   This selects the next even minor and updates both files together. Package
+   revisions within that series use the release driver and its package ledger.
 3. Confirm the candidate testing and any beta feedback are complete. Keep
    `LAUNCHER_DISTRIBUTION_KIND=Prerelease` during candidate preparation. If code changes
    are needed, return to candidate iteration before designating the final release.
@@ -273,9 +272,9 @@ server.
 
    ```powershell
    git status --porcelain --untracked-files=normal
-   git tag -s v1.2 -m "Launcher 1.2"
-   git -c gpg.minTrustLevel=fully verify-tag v1.2
-   git rev-parse HEAD 'v1.2^{commit}'
+   git tag -s v1.2.0.3 -m "Launcher 1.2.0.3"
+   git -c gpg.minTrustLevel=fully verify-tag v1.2.0.3
+   git rev-parse HEAD 'v1.2.0.3^{commit}'
    ```
 
    The status command should print nothing, and `rev-parse` should print the same
@@ -285,8 +284,7 @@ server.
    of the Windows signing certificates used for the package. See the
    [Git tag reference](https://git-scm.com/docs/git-tag) for signing backends.
 
-   A tag named `v1.2.0` is also accepted for project version `1.2.0`; for a
-   nonzero patch use the full version, such as `v1.2.1`. Git signature
+   Use the exact four-component package version in its tag. Git signature
    verification must succeed at minimum trust `fully` on the build machine.
    A lightweight tag, unsigned tag, untrusted signature, older commit's tag,
    differently named alias, or unrelated version tag is insufficient.
@@ -296,8 +294,9 @@ server.
 In the initialized x64 developer terminal, select the release package and
 build it after the tag exists:
 
-```text
-cmake --build --preset release --target LauncherPackageRelease
+```powershell
+.\tools\package-distribution.ps1 -Kind Release -PackageVersion 1.2.0.3 `
+    -CallingBuildDirectory build\windows-x64 -ReusePackage 1.2.0.0 -Rebuild Drop
 ```
 
 The driver selects `licenses/Release.txt`, prepares matching download README text,
@@ -305,9 +304,12 @@ builds Launcher with the tagged commit identity, stages the explicit
 CMake install payload, makes the ZIP, and verifies it. Packaging checks the
 final license, even minor version, matching source/manifest versions, clean
 tree, and exact trusted signed tag again before replacing any prior output.
-The Launcher File version must match the selected release. Verify the separate
-File versions of Drop, Extractor, and Setup against the component settings
-and Setup reservation before publishing.
+The example builds a changed Drop for package `1.2.0.3` and reuses issued
+executables from `1.2.0.0`. Omit `-ReusePackage` for a fresh set of executables.
+For a documentation-only package, use `-ReusePackage` with no `-Rebuild` list.
+Setup can be reused when it accepts the configured packing-list signer. An
+unsigned Setup pins its specific packing list and is rebuilt. Verify each EXE
+against the checked handoff record before publishing.
 
 Run the appropriate automated checks against this final rebuilt mode, including
 startup, version/Git provenance and final-release installer behavior. Candidate
@@ -317,8 +319,15 @@ testing. If final validation finds a code problem, return to the candidate cycle
 do not move or reuse a published release tag for different contents.
 
 The driver reports the ZIP under its isolated build's
-`shipping/Release/Launcher-R<version>-windows-x64.zip`. The EXE inside has the
-matching `Launcher-R<version>.exe` name.
+`shipping/Release/Launcher-R<package-version>-windows-x64.zip`. The EXE inside
+is named for its File Version. `Launcher.package.json` supplies the package
+number, catalog Build ID, and executable name. The Setup packing list covers
+that file alongside the corresponding EXE hashes.
+
+Publish the compatible Shared Updater Client before marking numbered Launcher
+packages as offered. Set `requires = ["launcher-package-version"]` on those
+catalog entries so earlier clients can filter them. Keep that capability off
+historical packages. See [Version numbering](version-numbering.md).
 
 Set `$payload` to the versioned payload directory next to that ZIP. Inspect
 the executable versions and signatures from the actual shipping files.
@@ -327,7 +336,8 @@ the executable versions and signatures from the actual shipping files.
 Get-ChildItem -LiteralPath $payload -Filter '*.exe' | ForEach-Object {
     [pscustomobject]@{
         File = $_.Name
-        Version = $_.VersionInfo.FileVersion
+        FileVersion = $_.VersionInfo.FileVersion
+        FirstPackage = $_.VersionInfo.ProductVersion
         Signature = (Get-AuthenticodeSignature -LiteralPath $_.FullName).Status
     }
 }

@@ -44,7 +44,8 @@ $rootName = [IO.Path]::GetFileName($stage)
 Check ($rootName -cmatch '^Launcher-R([0-9]+\.[0-9]+(?:\.[0-9]+){0,2})-windows-x64$') 'Shipping root must include its executable version.'
 $displayVersion = $Matches[1]
 if (!$MainVersion) { $MainVersion = $displayVersion }
-$mainName = "Launcher-R$MainVersion.exe"
+. (Join-Path $source 'tools\package-state.ps1')
+$mainName = "Launcher-R$(Get-LauncherShortVersion $MainVersion).exe"
 $executableVersions = [ordered]@{
     $mainName = $MainVersion
     'LauncherDrop.exe' = $DropVersion

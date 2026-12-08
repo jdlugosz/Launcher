@@ -11,6 +11,7 @@ param(
     [string] $Git = 'git',
     [ValidateSet('Prerelease', 'Special')][string] $DistributionKind = 'Prerelease',
     [string] $StateDirectory,
+    [version] $PackageVersion,
     [version] $ReusePackage,
     [ValidateSet('Main', 'Drop', 'Extractor', 'IconBrowser', 'Setup')][string[]] $Rebuild = @()
 )
@@ -55,9 +56,11 @@ if ($manifest.'version-semver' -cne $version) { throw 'CMake and vcpkg source ve
 $commit = (& $Git -C $source rev-parse --verify HEAD | Out-String).Trim()
 if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-f]{40,64}$') { throw 'Packaging requires an identifiable Git commit.' }
 if ($Kind -eq 'Release') {
-    Invoke-PackageTool $CMake @("-DSOURCE_DIR=$source", "-DRELEASE_VERSION=$version", "-DGIT_EXECUTABLE=$Git", '-P', (Join-Path $PSScriptRoot 'verify-release.cmake'))
+    if (!$PackageVersion) { $PackageVersion = [version]"$version.0" }
+    if ($PackageVersion.Revision -lt 0) { throw 'Specify a four-component Release package version.' }
+    Invoke-PackageTool $CMake @("-DSOURCE_DIR=$source", "-DRELEASE_VERSION=$PackageVersion", "-DGIT_EXECUTABLE=$Git", '-P', (Join-Path $PSScriptRoot 'verify-release.cmake'))
     $actualKind = 'Release'
-}
+} elseif ($PackageVersion) { throw 'Only a signed Release selects an explicit package number.' }
 $buildTesting = 'OFF'
 if ($actualKind -eq 'Beta') {
     if (!$CTest) { $CTest = Join-Path (Split-Path -Parent $CMake) 'ctest.exe' }
@@ -83,13 +86,18 @@ try {
     $revision = if ($actualKind -in @('Prerelease', 'Beta')) {
         Get-LauncherNextPackageRevision (Get-LauncherVersionReceipts $StateDirectory $version)
     } else { 0 }
+    $candidateVersion = if ($PackageVersion) { $PackageVersion.ToString() } else { "$version.$revision" }
+    $number = [version]$candidateVersion
+    $issuedPath = Join-Path $StateDirectory "$($number.ToString(3))\package-$($number.Revision).json"
+    if (Test-Path -LiteralPath $issuedPath -PathType Leaf) { throw "Package $candidateVersion has already been issued. Use its original exported ZIP." }
     $candidate = [ordered]@{
-        Schema = 2; Status = 'Building'; Version = "$version.$revision"
+        Schema = 2; Status = 'Building'; Version = $candidateVersion
         Kind = $actualKind; Commit = $commit; StateDirectory = [IO.Path]::GetFullPath($StateDirectory)
         BuildDirectory = ''; Archive = ''; Sha256 = ''; ExecutableSha256 = ''; Files = [ordered]@{}
     }
     $display = "$(([Version]$version).Major).$(([Version]$version).Minor)"
-    if ($revision -gt 0) { $display = "$version.$revision" }
+    if ($PackageVersion) { $display = "$PackageVersion" }
+    elseif ($revision -gt 0) { $display = "$version.$revision" }
     elseif (([Version]$version).Build -ne 0) { $display += ".$(([Version]$version).Build)" }
     $buildName = "$actualKind-$display"
     $build = Join-Path $source ('build\packages\' + $buildName)
@@ -119,7 +127,7 @@ try {
         $name = $LauncherNumberedFiles[$component]
         $reusedFile = Join-Path $reusedDirectory $name
         if ((!$ReusePackage -or $component -in $Rebuild) -and [IO.File]::Exists($reusedFile)) { [IO.File]::Delete($reusedFile) }
-        if ($component -ceq 'Main') { $name = "Launcher-R$($fileVersions.Main).exe" }
+        if ($component -ceq 'Main') { $name = "Launcher-R$(Get-LauncherShortVersion $fileVersions.Main).exe" }
         $candidate.Files[$component] = [ordered]@{ Name = $name; Version = $fileVersions[$component]; Sha256 = '' }
     }
     $candidatePath = "$stage.handoff.json"
@@ -144,6 +152,7 @@ try {
         if ($cache.ContainsKey($name) -and $cache[$name]) { $arguments += "-D$name=$($cache[$name])" }
     }
     $arguments += "-DLAUNCHER_DISTRIBUTION_KIND=$actualKind"
+    if ($PackageVersion) { $arguments += "-DLAUNCHER_RELEASE_VERSION=$PackageVersion" }
     Invoke-PackageTool $CMake $arguments
     $buildArguments = @('--build', $build, '--config', 'Release', '--target')
     # Build once so CTest exercises the same stamped binaries that go in the ZIP.
@@ -160,6 +169,11 @@ try {
         $file.Sha256 = (Get-FileHash -LiteralPath (Join-Path $stage $file.Name) -Algorithm SHA256).Hash
     }
     $candidate.ExecutableSha256 = $candidate.Files.Main.Sha256
+    $metadataPath = Join-Path $stage 'Launcher.package.json'
+    if (Test-Path -LiteralPath $metadataPath -PathType Leaf) {
+        $identity = Get-Content -LiteralPath $metadataPath -Raw | ConvertFrom-Json
+        $candidate.Build = $identity.Build
+    }
     $candidate.CompletedUtc = [DateTime]::UtcNow.ToString('o')
     Write-LauncherPackageReceipt $candidatePath $candidate
     Write-Output "Checked $actualKind ZIP: $archive"

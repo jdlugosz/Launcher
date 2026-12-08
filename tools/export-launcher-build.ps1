@@ -37,7 +37,7 @@ if ($entry.Extension -ieq '.zip') {
     $numbered = Get-LauncherNumberedBuild $source $component $version
     $context = if ($numbered) { $numbered } elseif ($component -ceq 'Main') { Get-LauncherHandoffContext $source $version }
     if (!$context) { throw 'Use the build context that produced this executable.' }
-    $executableHash = if (!$numbered -and $context.Hash) { $context.Hash } else { (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash }
+    $executableHash = if ($context.Hash) { $context.Hash } else { (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash }
 }
 
 $build = [IO.Path]::GetFullPath($context.BuildDirectory).TrimEnd('\', '/')

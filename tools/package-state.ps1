@@ -5,6 +5,12 @@
 # reuses a distributed number, including across linked worktrees.
 Set-StrictMode -Version 2.0
 
+function Get-LauncherShortVersion([version]$Version) {
+    if ($Version.Revision -gt 0) { return $Version.ToString(4) }
+    if ($Version.Build -gt 0) { return $Version.ToString(3) }
+    return $Version.ToString(2)
+}
+
 function Open-LauncherPackageState([string] $Directory) {
     $full = [IO.Path]::GetFullPath($Directory)
     $ancestor = $full
@@ -34,26 +40,6 @@ function Write-LauncherPackageReceipt([string] $Path, [object] $Receipt, [switch
         if ($stream) { $stream.Dispose() }
         if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force }
     }
-}
-
-# Protected by the same lock as package reservations. Setup embeds the exact
-# package payload and needs a new identity even across distribution kinds.
-function New-LauncherSetupVersion([string] $StateDirectory, [version] $MinimumVersion) {
-    $path = Join-Path $StateDirectory 'setup-version.json'
-    $exists = Test-Path -LiteralPath $path -PathType Leaf
-    $latest = $MinimumVersion
-    if ($exists) {
-        $state = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
-        $previous = [version]$state.LastVersion
-        if ($state.Schema -ne 1 -or $previous.Revision -lt 0 -or $previous.Revision -gt 65535) {
-            throw "Invalid Setup version state: $path"
-        }
-        if ($previous -gt $latest) { $latest = $previous }
-    }
-    if ($latest.Revision -ge 65535) { throw 'Setup exhausted its fourth version component. Advance LAUNCHER_SETUP_VERSION.' }
-    $next = '{0}.{1}.{2}.{3}' -f $latest.Major, $latest.Minor, $latest.Build, ($latest.Revision + 1)
-    Write-LauncherPackageReceipt $path ([ordered]@{ Schema = 1; LastVersion = $next }) -Create:(!$exists)
-    return $next
 }
 
 function Get-LauncherVersionReceipts([string] $StateDirectory, [string] $Version) {

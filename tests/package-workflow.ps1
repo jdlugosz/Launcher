@@ -112,9 +112,15 @@ $fixtureState = Join-Path $fixture '.git\launcher-packages'
 $lock = Open-LauncherPackageState $fixtureState
 try { $null = Get-LauncherFileContext $fixtureState 0 } finally { $lock.Dispose() }
 $mock = Join-Path $root 'mock-cmake.ps1'
+[IO.File]::WriteAllText((Join-Path $root 'real-cmake.txt'), $CMake)
 @'
 $ErrorActionPreference = 'Stop'
 $arguments = @($args)
+if ($arguments -ccontains '-P') {
+    $binary = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'real-cmake.txt'))
+    & $binary @arguments
+    return
+}
 if ($arguments[0] -eq '-S') {
     $build = $arguments[3]
     if ($build -like '*\calling') { throw 'Packaging recursed into its calling Ninja tree.' }
@@ -134,6 +140,8 @@ if ($arguments[0] -eq '-S') {
     $display = "$($parsed.Major).$($parsed.Minor)"
     if ($revision -gt 0) { $display = "$sourceVersion.$revision" }
     elseif ($parsed.Build -ne 0) { $display += ".$($parsed.Build)" }
+    $release = ($arguments | Where-Object { $_ -like '-DLAUNCHER_RELEASE_VERSION=*' }) -replace '^.*?=', ''
+    if ($release) { $display = $release }
     Set-Content -LiteralPath (Join-Path $build 'display.txt') -Value $display
     if (Test-Path -LiteralPath (Join-Path $fixtureRoot 'fail-next')) { throw 'Intentional configure failure.' }
 } elseif ($arguments[0] -eq '--build') {
@@ -154,7 +162,11 @@ if ($arguments[0] -eq '-S') {
         $option = ($configuration | Where-Object { $_ -like "-DLAUNCHER_${component}_VERSION=*" }) -replace '^.*?=', ''
         if (!$option) { throw "Missing $component version." }
         $original = Join-Path $reused $files[$component]
-        $name = if ($component -ceq 'MAIN_FILE') { "Launcher-R$option.exe" } else { $files[$component] }
+        $name = if ($component -ceq 'MAIN_FILE') {
+            $fileVersion = [version]$option
+            $parts = if ($fileVersion.Revision) { 4 } elseif ($fileVersion.Build) { 3 } else { 2 }
+            'Launcher-R' + $fileVersion.ToString($parts) + '.exe'
+        } else { $files[$component] }
         $file = Join-Path $stage $name
         if ([IO.File]::Exists($original)) { [IO.File]::Copy($original, $file, $true) }
         else { Set-Content -LiteralPath $file -Value "$component $option origin $display" }
@@ -282,4 +294,44 @@ Check ((Split-Path -Leaf $firstSpecial.Archive) -eq 'Launcher-R1.2.3-windows-x64
 $null = & $export -SourcePath $firstSpecial.Archive -DestinationDirectory $handoff
 $specialReceipt = Join-Path (Split-Path -Parent $durable) '1.2.3\package-0.json'
 Check ((Get-Content -LiteralPath $specialReceipt -Raw | ConvertFrom-Json).Version -ceq '1.2.3.0') 'A special handoff must bind revision zero to its exact bytes.'
+
+$git = (Get-Command git.exe).Source
+$keygen = (Get-Command ssh-keygen.exe).Source
+$key = Join-Path $root 'tag-signing-key'
+$keygenStart = [Diagnostics.ProcessStartInfo]::new($keygen, ('-q -t ed25519 -N "" -f "' + $key + '"'))
+$keygenStart.UseShellExecute = $false
+$keygenProcess = [Diagnostics.Process]::Start($keygenStart)
+try {
+    $keygenProcess.WaitForExit()
+    if ($keygenProcess.ExitCode) { throw 'Could not generate the disposable Git signing key.' }
+} finally { $keygenProcess.Dispose() }
+Set-Content -LiteralPath (Join-Path $fixture 'CMakeLists.txt') -Value 'project(Launcher VERSION 1.2.0 LANGUAGES NONE)'
+Set-Content -LiteralPath (Join-Path $fixture 'vcpkg.json') -Value '{"version-semver":"1.2.0"}'
+Set-Content -LiteralPath (Join-Path $fixture '.gitignore') -Value '/build/'
+$licenses = Join-Path $fixture 'licenses'
+[void][IO.Directory]::CreateDirectory($licenses)
+Set-Content -LiteralPath (Join-Path $licenses 'Release.txt') -Value 'License fixture for verification tests.'
+Invoke-FixtureGit @('add', 'CMakeLists.txt', 'vcpkg.json', '.gitignore', 'licenses/Release.txt')
+Invoke-FixtureGit @('commit', '--quiet', '-m', 'even series')
+$allowed = Join-Path $root 'allowed-signers'
+$publicKey = (Get-Content -LiteralPath "$key.pub" -Raw).Trim()
+[IO.File]::WriteAllText($allowed, "test@example.invalid $publicKey`n")
+Invoke-FixtureGit @('config', 'gpg.format', 'ssh')
+Invoke-FixtureGit @('config', 'gpg.ssh.allowedSignersFile', $allowed)
+Invoke-FixtureGit @('config', 'user.signingkey', $key)
+$verifyRelease = Join-Path $repository 'tools\verify-release.cmake'
+foreach ($patch in '1.2.0.3', '1.2.1.0') {
+    $null = Invoke-FixtureGit @('tag', '-s', "v$patch", '-m', "Fixture $patch")
+    & $CMake "-DSOURCE_DIR=$fixture" "-DRELEASE_VERSION=$patch" "-DGIT_EXECUTABLE=$git" -P $verifyRelease
+    Check ($LASTEXITCODE -eq 0) "The exact signed patch tag must work with the unchanged source series: $patch."
+    & $driver -Kind Release -PackageVersion $patch -SourceDirectory $fixture -CallingBuildDirectory $callingBuild -CMake $mock
+    $receipt = Join-Path $fixture "build\packages\Release-$patch\shipping\Release\Launcher-R$patch-windows-x64.handoff.json"
+    $result = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json
+    Check ($result.Version -ceq $patch -and $result.Status -ceq 'Checked') "The package target must preserve the full signed version: $patch."
+}
+$null = Invoke-FixtureGit @('tag', '-s', 'v1.2', '-m', 'Historical tag')
+& $CMake "-DSOURCE_DIR=$fixture" '-DRELEASE_VERSION=1.2.0.0' "-DGIT_EXECUTABLE=$git" -P $verifyRelease
+Check ($LASTEXITCODE -ne 0) 'A short historical version tag cannot authorize a differently named four-part archive.'
+& $CMake "-DSOURCE_DIR=$fixture" '-DRELEASE_VERSION=1.2.0.65536' "-DGIT_EXECUTABLE=$git" -P $verifyRelease
+Check ($LASTEXITCODE -ne 0) 'Reject a package revision too large for the Windows resource fields.'
 Write-Output "Package workflow passed: $script:checks checks. Evidence: $root"

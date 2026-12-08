@@ -29,11 +29,12 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 . (Join-Path $PSScriptRoot 'installed-launcher.ps1')
 . (Join-Path $PSScriptRoot 'zip-entry-points.ps1')
+. (Join-Path $PSScriptRoot 'package-state.ps1')
 if ($Configuration -ne 'Release') { throw 'Shipping targets require the Release configuration.' }
 if ($PackageName -notmatch '^Launcher-R([0-9]+\.[0-9]+(?:\.[0-9]+){0,2})-windows-x64$') { throw 'Invalid shipping package name.' }
 $displayVersion = $Matches[1]
 if (!$MainVersion) { $MainVersion = $displayVersion }
-$mainName = "Launcher-R$MainVersion.exe"
+$mainName = "Launcher-R$(Get-LauncherShortVersion $MainVersion).exe"
 $executableVersions = [ordered]@{
     $mainName = $MainVersion
     'LauncherDrop.exe' = $DropVersion
@@ -49,9 +50,8 @@ if ($ReleasePackage) {
     & $CMake "-DSOURCE_DIR=$repository" "-DRELEASE_VERSION=$Version" "-DGIT_EXECUTABLE=$Git" -P (Join-Path $PSScriptRoot 'verify-release.cmake')
     if ($LASTEXITCODE -ne 0) { throw 'Public-release prerequisites were not satisfied.' }
     $releaseVersion = [Version]::Parse($Version)
-    $displayVersion = "$($releaseVersion.Major).$($releaseVersion.Minor)"
-    if ($releaseVersion.Build -ne 0) { $displayVersion += ".$($releaseVersion.Build)" }
-    if ($PackageName -cne "Launcher-R$displayVersion-windows-x64") { throw 'Package name does not match the verified release version.' }
+    $verifiedLabel = if ($releaseVersion.Revision -ge 0) { $Version } else { Get-LauncherShortVersion $releaseVersion }
+    if ($displayVersion -cne $verifiedLabel) { throw 'Package name does not match the verified release version.' }
 }
 $output = Join-Path $build ('shipping\' + $Configuration)
 $stage = Join-Path $output $PackageName
@@ -165,7 +165,10 @@ function Assert-CleanPayload([string] $Directory) {
         $required += 'Launcher.package.json'
         $manifest = Get-Content -LiteralPath (Join-Path $Directory 'Launcher.package.json') -Raw | ConvertFrom-Json
         if ($manifest.SchemaVersion -ne 1 -or $manifest.Package -cne 'launcher' -or $manifest.Version -cne $OriginPackageVersion -or
-            $manifest.Executable -cne $mainName -or $manifest.Distribution -cne $DistributionKind) { throw 'The package identity manifest disagrees with the selected package.' }
+            $manifest.Executable -cne $mainName -or $manifest.Distribution -cne $DistributionKind -or
+            $manifest.Build -cnotmatch '\A[a-z0-9][a-z0-9_-]{0,63}\z' -or ($ArchiveBuildId -and $manifest.Build -cne $ArchiveBuildId)) {
+            throw 'The package identity manifest disagrees with the selected package.'
+        }
     }
     if ($ArchiveBuildId) {
         $required += @('ArchiveRecovery.ps1', 'ArchiveRestoreJournal.ps1', 'ArchiveSigner.cer', 'Launcher.archive.json')

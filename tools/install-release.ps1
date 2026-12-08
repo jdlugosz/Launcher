@@ -14,7 +14,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 . (Join-Path $PSScriptRoot 'installed-launcher.ps1')
 . (Join-Path $PSScriptRoot 'installer\Discovery.ps1')
-. (Join-Path $PSScriptRoot 'package-state.ps1')
+. (Join-Path $PSScriptRoot 'file-version-state.ps1')
 $install = [IO.Path]::GetFullPath($InstallDirectory).TrimEnd('\')
 $source = [IO.Path]::GetFullPath($SourceDirectory)
 Assert-LauncherDirectory $install
@@ -25,8 +25,12 @@ Assert-LauncherNormalBuild $sourceExe
 $label = Get-LauncherReleaseLabel $sourceExe
 $release = Join-Path $install "Launcher-R$label.exe"
 $version = Get-LauncherExactVersion ([Diagnostics.FileVersionInfo]::GetVersionInfo($sourceExe))
-$context = Get-LauncherHandoffContext $sourceExe $version
-if ($context) {
+$numbered = Get-LauncherNumberedBuild $sourceExe Main $version
+$context = if (!$numbered) { Get-LauncherHandoffContext $sourceExe $version }
+if ($numbered) {
+    $hash = if ($numbered.Hash) { $numbered.Hash } else { (Get-FileHash -LiteralPath $sourceExe -Algorithm SHA256).Hash }
+    Publish-LauncherNumberedFile $numbered.StateDirectory Main $version $sourceExe $release $hash
+} elseif ($context) {
     $hash = if ($context.Hash) { $context.Hash } else { (Get-FileHash -LiteralPath $sourceExe -Algorithm SHA256).Hash }
     Publish-LauncherHandoff $context.StateDirectory $version $sourceExe $release $hash
 } else {
@@ -73,7 +77,14 @@ try {
             Published = $false
         }
         $payload.Add($entry)
-        $entry.Hash = Copy-LauncherImmutable $file $entry.Stage
+        $component = Get-LauncherNumberedComponent ([IO.Path]::GetFileName($file))
+        if ($numbered -and $component) {
+            $fileVersion = Get-LauncherExactVersion ([Diagnostics.FileVersionInfo]::GetVersionInfo($file)) -RequireFixed
+            $fileContext = Get-LauncherNumberedBuild $file $component $fileVersion
+            if (!$fileContext -or $fileContext.StateDirectory -ine $numbered.StateDirectory) { throw 'Use a companion from the same checked build.' }
+            $entry.Hash = if ($fileContext.Hash) { $fileContext.Hash } else { (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash }
+            Publish-LauncherNumberedFile $fileContext.StateDirectory $component $fileVersion $file $entry.Stage $entry.Hash
+        } else { $entry.Hash = Copy-LauncherImmutable $file $entry.Stage }
     }
     if ($activate) {
         $stage = Join-Path $install ('.launcher-install-' + [Guid]::NewGuid().ToString('N') + '.staging.exe')

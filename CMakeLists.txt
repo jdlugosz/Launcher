@@ -38,6 +38,7 @@ endif()
 project(Launcher VERSION 1.1.0 LANGUAGES CXX RC)
 
 set(LAUNCHER_PACKAGE_REVISION "0" CACHE STRING "Explicit fourth version component; zero selects the default")
+set(LAUNCHER_RELEASE_VERSION "" CACHE STRING "Explicit four-component package version for a signed Release")
 option(LAUNCHER_PACKAGE_CANDIDATE "Prepare a package under the build tree for a separate handoff" OFF)
 option(LAUNCHER_DEVELOPMENT_NUMBERING "Stamp the pending dogfood revision in the developer build" OFF)
 set(LAUNCHER_DEVELOPMENT_STATE_DIRECTORY "" CACHE PATH "Override the durable development numbering directory")
@@ -109,16 +110,20 @@ endif()
 if(NOT LAUNCHER_PACKAGE_REVISION MATCHES "^(0|[1-9][0-9]*)$" OR LAUNCHER_PACKAGE_REVISION GREATER 65535)
     message(FATAL_ERROR "LAUNCHER_PACKAGE_REVISION must be an integer from 0 to 65535.")
 endif()
-if(launcher_final_release)
-    if(NOT LAUNCHER_PACKAGE_REVISION EQUAL 0)
-        message(FATAL_ERROR "Final release packages require a zero fourth version component.")
-    endif()
-elseif(LAUNCHER_DISTRIBUTION_KIND STREQUAL "Beta" AND LAUNCHER_PACKAGE_REVISION EQUAL 0)
+if(LAUNCHER_DISTRIBUTION_KIND STREQUAL "Beta" AND LAUNCHER_PACKAGE_REVISION EQUAL 0)
         message(FATAL_ERROR "Beta packages require a numbered candidate from LauncherPackageBeta.")
 endif()
 # The source and vcpkg keep three components. The fourth is stamped in the
 # build and issued only when the executable is handed off.
 set(LAUNCHER_PACKAGE_VERSION "${PROJECT_VERSION}.${LAUNCHER_PACKAGE_REVISION}")
+if(launcher_final_release AND LAUNCHER_RELEASE_VERSION)
+    if(NOT LAUNCHER_RELEASE_VERSION MATCHES "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$" OR
+       CMAKE_MATCH_3 GREATER 65535 OR CMAKE_MATCH_4 GREATER 65535 OR
+       NOT "${CMAKE_MATCH_1}.${CMAKE_MATCH_2}" STREQUAL "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}")
+        message(FATAL_ERROR "Release requires a four-component package version in the source project's even series.")
+    endif()
+    set(LAUNCHER_PACKAGE_VERSION "${LAUNCHER_RELEASE_VERSION}")
+endif()
 set(LAUNCHER_BINARY_VERSION "${LAUNCHER_PACKAGE_VERSION}")
 set(LAUNCHER_DISPLAY_VERSION "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}")
 if(LAUNCHER_PACKAGE_REVISION GREATER 0)
@@ -126,12 +131,21 @@ if(LAUNCHER_PACKAGE_REVISION GREATER 0)
 elseif(NOT PROJECT_VERSION_PATCH EQUAL 0)
     string(APPEND LAUNCHER_DISPLAY_VERSION ".${PROJECT_VERSION_PATCH}")
 endif()
+if(launcher_final_release)
+    set(LAUNCHER_DISPLAY_VERSION "${LAUNCHER_PACKAGE_VERSION}")
+endif()
 set(LAUNCHER_MAIN_FILE_DISPLAY "${LAUNCHER_DISPLAY_VERSION}")
+set(LAUNCHER_MAIN_FILE_TEXT "${LAUNCHER_DISPLAY_VERSION}")
 set(LAUNCHER_MAIN_PRODUCT_VERSION "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}")
 set(LAUNCHER_MAIN_PRODUCT_VERSION_RESOURCE "${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},0,0")
 if(LAUNCHER_MAIN_FILE_VERSION)
     set(LAUNCHER_BINARY_VERSION "${LAUNCHER_MAIN_FILE_VERSION}")
     set(LAUNCHER_MAIN_FILE_DISPLAY "${LAUNCHER_BINARY_VERSION}")
+    set(LAUNCHER_MAIN_FILE_TEXT "${LAUNCHER_BINARY_VERSION}")
+    string(REGEX REPLACE "\\.0$" "" LAUNCHER_MAIN_FILE_DISPLAY "${LAUNCHER_MAIN_FILE_DISPLAY}")
+    if(LAUNCHER_MAIN_FILE_DISPLAY MATCHES "^[0-9]+\\.[0-9]+\\.0$")
+        string(REGEX REPLACE "\\.0$" "" LAUNCHER_MAIN_FILE_DISPLAY "${LAUNCHER_MAIN_FILE_DISPLAY}")
+    endif()
     set(LAUNCHER_MAIN_PRODUCT_VERSION "${LAUNCHER_PACKAGE_VERSION}")
     string(REPLACE "." "," LAUNCHER_MAIN_PRODUCT_VERSION_RESOURCE "${LAUNCHER_MAIN_PRODUCT_VERSION}")
 endif()
@@ -176,10 +190,6 @@ else()
     endif()
 endif()
 set(LAUNCHER_GENERATED_RESOURCES "${CMAKE_CURRENT_BINARY_DIR}/generated-resources")
-if(LAUNCHER_MAIN_FILE_VERSION)
-    file(GENERATE OUTPUT "${LAUNCHER_GENERATED_RESOURCES}/Launcher.package.json" CONTENT
-        "{\"SchemaVersion\":1,\"Package\":\"launcher\",\"Version\":\"${LAUNCHER_PACKAGE_VERSION}\",\"Executable\":\"${LAUNCHER_EXECUTABLE_NAME}\",\"Distribution\":\"${LAUNCHER_DISTRIBUTION_KIND}\"}\n")
-endif()
 set(LAUNCHER_ARCHIVE_BUILD_ID "" CACHE STRING "Catalog build ID embedded in the signed Launcher ZIP")
 set(LAUNCHER_ARCHIVE_SIGNING_CERTIFICATE "" CACHE FILEPATH "DER public certificate for signed Launcher ZIPs")
 set(LAUNCHER_ARCHIVE_ADDITIONAL_SIGNING_CERTIFICATE "" CACHE FILEPATH "Additional DER public certificate for Launcher ZIP recovery")
@@ -223,6 +233,15 @@ if(LAUNCHER_ARCHIVE_BUILD_ID OR LAUNCHER_ARCHIVE_SIGNING_CERTIFICATE OR LAUNCHER
     configure_file("${LAUNCHER_ARCHIVE_SIGNING_CERTIFICATE}" "${LAUNCHER_GENERATED_RESOURCES}/ArchiveSigner.cer" COPYONLY)
     file(GENERATE OUTPUT "${LAUNCHER_GENERATED_RESOURCES}/Launcher.archive.json" CONTENT
         "{\"SchemaVersion\":1,\"Package\":\"launcher\",\"Build\":\"${LAUNCHER_ARCHIVE_BUILD_ID}\",\"Platform\":\"windows-x64\",\"Version\":\"${LAUNCHER_DISPLAY_VERSION}\"}\n")
+endif()
+if(LAUNCHER_MAIN_FILE_VERSION)
+    set(launcher_package_build "${LAUNCHER_ARCHIVE_BUILD_ID}")
+    if(NOT launcher_package_build)
+        string(REPLACE "." "-" local_package_version "${LAUNCHER_PACKAGE_VERSION}")
+        set(launcher_package_build "launcher-local-${local_package_version}")
+    endif()
+    file(GENERATE OUTPUT "${LAUNCHER_GENERATED_RESOURCES}/Launcher.package.json" CONTENT
+        "{\"SchemaVersion\":1,\"Package\":\"launcher\",\"Version\":\"${LAUNCHER_PACKAGE_VERSION}\",\"Build\":\"${launcher_package_build}\",\"Executable\":\"${LAUNCHER_EXECUTABLE_NAME}\",\"Distribution\":\"${LAUNCHER_DISTRIBUTION_KIND}\"}\n")
 endif()
 set(LAUNCHER_UPDATER_INFO_URL "https://updates.dlugosz.enterprises/downloads/shared-updater/" CACHE STRING
     "HTTPS information page for the Shared Updater Client")
@@ -1050,7 +1069,7 @@ if(NOT LAUNCHER_VERSION_TEST_HOOKS AND LAUNCHER_BUILD_INSTRUMENTATION STREQUAL "
     add_dependencies(LauncherDrop LauncherGuides)
     set(LAUNCHER_EXTRACTOR_RELEASE_ARGUMENTS "")
     if(launcher_final_release)
-        list(APPEND LAUNCHER_EXTRACTOR_RELEASE_ARGUMENTS -ReleasePackage -ReleaseVersion "${PROJECT_VERSION}")
+        list(APPEND LAUNCHER_EXTRACTOR_RELEASE_ARGUMENTS -ReleasePackage -ReleaseVersion "${LAUNCHER_PACKAGE_VERSION}")
     endif()
     add_custom_target(LauncherSvgExtractor ALL
         COMMAND "${LAUNCHER_POWERSHELL_EXECUTABLE}" -NoProfile -ExecutionPolicy Bypass
@@ -1191,18 +1210,22 @@ if(LAUNCHER_ARCHIVE_BUILD_ID)
     list(APPEND LAUNCHER_ARCHIVE_PACKAGE_ARGUMENTS -ArchiveBuildId "${LAUNCHER_ARCHIVE_BUILD_ID}")
 endif()
 if(launcher_final_release)
-    list(APPEND LAUNCHER_RELEASE_PACKAGE_ARGUMENTS -ReleasePackage -Version "${PROJECT_VERSION}" -Git "${GIT_EXECUTABLE}")
+    list(APPEND LAUNCHER_RELEASE_PACKAGE_ARGUMENTS -ReleasePackage -Version "${LAUNCHER_PACKAGE_VERSION}" -Git "${GIT_EXECUTABLE}")
 endif()
 
 # A package reserves its version before configuring a separate build directory.
 # Never invoke Ninja recursively in the tree that is currently running Ninja.
 foreach(package_kind IN ITEMS Prerelease Beta Release)
+    set(package_version_argument "")
+    if(package_kind STREQUAL "Release" AND LAUNCHER_RELEASE_VERSION)
+        set(package_version_argument -PackageVersion "${LAUNCHER_RELEASE_VERSION}")
+    endif()
     add_custom_target(LauncherPackage${package_kind}
         COMMAND "${LAUNCHER_POWERSHELL_EXECUTABLE}" -NoProfile -ExecutionPolicy Bypass
             -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/package-distribution.ps1"
             -Kind "${package_kind}" -SourceDirectory "${CMAKE_CURRENT_SOURCE_DIR}"
             -CallingBuildDirectory "${CMAKE_CURRENT_BINARY_DIR}" -CMake "${CMAKE_COMMAND}"
-            -CTest "${CMAKE_CTEST_COMMAND}" -Git "${GIT_EXECUTABLE}"
+            -CTest "${CMAKE_CTEST_COMMAND}" -Git "${GIT_EXECUTABLE}" ${package_version_argument}
         COMMENT "Building and checking an isolated ${package_kind} distribution" VERBATIM)
 endforeach()
 if(LAUNCHER_VERSION_TEST_HOOKS OR NOT LAUNCHER_BUILD_INSTRUMENTATION STREQUAL "")
@@ -1215,7 +1238,7 @@ else()
     set(component_versions -DropVersion "${LAUNCHER_DROP_VERSION}" -SetupVersion "${LAUNCHER_SETUP_VERSION}"
         -ExtractorVersion "${LAUNCHER_EXTRACTOR_VERSION}" -IconBrowserVersion "${LAUNCHER_ICON_BROWSER_VERSION}")
     if(LAUNCHER_MAIN_FILE_VERSION)
-        list(APPEND component_versions -MainVersion "${LAUNCHER_MAIN_FILE_DISPLAY}" -OriginPackageVersion "${LAUNCHER_PACKAGE_VERSION}"
+        list(APPEND component_versions -MainVersion "${LAUNCHER_MAIN_FILE_TEXT}" -OriginPackageVersion "${LAUNCHER_PACKAGE_VERSION}"
             -DistributionKind "${LAUNCHER_DISTRIBUTION_KIND}")
         if(LAUNCHER_REUSED_FILE_DIRECTORY)
             list(APPEND component_versions -ReusedFileDirectory "${LAUNCHER_REUSED_FILE_DIRECTORY}")

@@ -34,7 +34,7 @@ elseif ($actualKind -eq 'Release') { throw 'Release metadata requires -ReleasePa
 $licenseName = if ($actualKind -in @('Beta', 'Release')) { 'Release.txt' } else { 'Prerelease.txt' }
 $license = Join-Path $extractorProject ('licenses\' + $licenseName)
 if ($ReleasePackage) {
-    if ($ReleaseVersion -cnotmatch '\A\d+\.\d+\.\d+\z') { throw 'Specify the three-component Launcher version with -ReleaseVersion.' }
+    if ($ReleaseVersion -cnotmatch '\A\d+\.\d+\.\d+(?:\.\d+)?\z') { throw 'Specify the Launcher package version with -ReleaseVersion.' }
     $CMake = (Get-Command $CMake -ErrorAction Stop).Source
     $Git = (Get-Command $Git -ErrorAction Stop).Source
 }

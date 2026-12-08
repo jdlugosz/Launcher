@@ -19,6 +19,14 @@ Repeated builds use the pending number. At the first private export, development
 
 Set the Product Version before signing and issuing an executable. An unpackaged executable can be stamped for its intended origin package. If later packaging needs to change that stamp or add a signature, the resulting bytes need a new File Version. Reuse an unchanged executable directly from the issued artifact. A rebuild can change bytes through signing, build metadata, or tooling even if the component source is unchanged.
 
+To assign a context, configure a new state directory with
+`LAUNCHER_DEVELOPMENT_STATE_DIRECTORY`, `LAUNCHER_BUILD_CONTEXT_PREFIX`, and
+`LAUNCHER_BUILD_CONTEXT_VARIATION`. To resume an existing context on another
+checkout, restore its state directory and configure that path. The record
+includes `file-context.json`, the issued EXEs and their checksums, and the
+package receipts. Preserve the exported ZIP and detached signature alongside
+the record for published packages.
+
 ## Installing and reverting a package
 
 The ZIP and its root directory carry the package version. The retained Launcher executable's name follows its File Version. The package describes its identity and payload, covered by the Setup packing list and by the detached signature on a published ZIP. Setup's installed manifest supplies the package version even when no executable originated in that package. The maximum origin stamp among active suite executables can recover the package version when one of those executables first shipped in it.

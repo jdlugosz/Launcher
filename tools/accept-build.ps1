@@ -90,7 +90,7 @@ try {
     $numbered = Get-LauncherNumberedBuild $sourceExe Main $version
     $context = if (!$numbered) { Get-LauncherHandoffContext $sourceExe $version }
     if ($numbered) {
-        $published = Publish-LauncherDevelopmentVersion $sourceExe $install -Publish {
+        $published = Publish-LauncherDevelopmentVersion $sourceExe $install $numbered.Hash -Publish {
             param($executable, $destination, $hash)
             Publish-LauncherNumberedFile $numbered.StateDirectory Main $version $executable $destination $hash
         }
@@ -127,7 +127,7 @@ try {
                 if (!$supportContext -or $supportContext.StateDirectory -ine $numbered.StateDirectory) {
                     throw 'Use a tested companion from the same numbered build context.'
                 }
-                $supportHash = (Get-FileHash -LiteralPath $supportFile -Algorithm SHA256).Hash
+                $supportHash = if ($supportContext.Hash) { $supportContext.Hash } else { (Get-FileHash -LiteralPath $supportFile -Algorithm SHA256).Hash }
                 Publish-LauncherNumberedFile $supportContext.StateDirectory $component $supportVersion $supportFile $stagedFile $supportHash
                 $supportHash
             } else { Copy-LauncherImmutable $supportFile $stagedFile }

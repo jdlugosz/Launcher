@@ -83,14 +83,6 @@ if(LAUNCHER_DEVELOPMENT_NUMBERING AND LAUNCHER_PACKAGE_REVISION STREQUAL "0" AND
         set(launcher_development_state "${launcher_git_common}/launcher-packages")
     endif()
     execute_process(COMMAND "${LAUNCHER_INSTALLER_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
-        -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/get-development-revision.ps1"
-        -StateDirectory "${launcher_development_state}" -SourceVersion "${PROJECT_VERSION}"
-        OUTPUT_VARIABLE LAUNCHER_PACKAGE_REVISION OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-        "${launcher_development_state}/${PROJECT_VERSION}/counter.json"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tools/get-development-revision.ps1"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tools/package-state.ps1")
-    execute_process(COMMAND "${LAUNCHER_INSTALLER_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
         -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/get-file-versions.ps1"
         -State "${launcher_development_state}" -SourceVersion "${PROJECT_VERSION}"
         -Prefix "${LAUNCHER_BUILD_CONTEXT_PREFIX}" -Variation "${LAUNCHER_BUILD_CONTEXT_VARIATION}"
@@ -99,7 +91,13 @@ if(LAUNCHER_DEVELOPMENT_NUMBERING AND LAUNCHER_PACKAGE_REVISION STREQUAL "0" AND
         OUTPUT_VARIABLE launcher_pending_files OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
     list(POP_FRONT launcher_pending_files LAUNCHER_MAIN_FILE_VERSION LAUNCHER_DROP_VERSION LAUNCHER_EXTRACTOR_VERSION
         LAUNCHER_ICON_BROWSER_VERSION LAUNCHER_SETUP_VERSION)
+    execute_process(COMMAND "${LAUNCHER_INSTALLER_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
+        -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/get-development-revision.ps1"
+        -StateDirectory "${launcher_development_state}" -SourceVersion "${PROJECT_VERSION}"
+        OUTPUT_VARIABLE LAUNCHER_PACKAGE_REVISION OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${launcher_development_state}/${PROJECT_VERSION}/counter.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/get-development-revision.ps1" "${CMAKE_CURRENT_SOURCE_DIR}/tools/package-state.ps1"
         "${launcher_development_state}/issued-change.txt" "${launcher_development_state}/file-context.json"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/get-file-versions.ps1" "${CMAKE_CURRENT_SOURCE_DIR}/tools/file-version-state.ps1")
     file(GENERATE OUTPUT "${launcher_development_context}" CONTENT
@@ -1292,7 +1290,7 @@ else()
         COMMAND ${LAUNCHER_INSTALLER_CHECK} -NoProfile -ExecutionPolicy Bypass
             -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/uninstall-entry-points.ps1"
             -InstallerDirectory "${LAUNCHER_SHIPPING_DIRECTORY}/${LAUNCHER_PACKAGE_NAME}"
-            -SetupExecutable "$<TARGET_FILE:LauncherSetup>"
+            -SetupExecutable "${setup_payload}"
             -OutputDirectory "${CMAKE_CURRENT_BINARY_DIR}/uninstall-entry-point-tests/$<CONFIG>"
         COMMAND ${LAUNCHER_INSTALLER_CHECK} -NoProfile -STA -ExecutionPolicy Bypass
             -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/installer-discovery.ps1"

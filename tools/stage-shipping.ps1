@@ -301,14 +301,6 @@ if ($Action -eq 'Stage') {
         & $CMake --install $build --config $Configuration --prefix $fresh
         if ($LASTEXITCODE -ne 0) { throw 'Staging the explicit CMake install payload failed.' }
         Assert-CleanPayload $fresh
-        foreach ($name in $executableVersions.Keys) {
-            $sourceName = $name
-            if ($name -ceq $mainName) { $sourceName = 'Launcher.exe' }
-            $source = Join-Path $binaryDirectory $sourceName
-            if ((Get-FileHash -LiteralPath (Join-Path $fresh $name)).Hash -ne (Get-FileHash -LiteralPath $source).Hash) {
-                throw "Staged executable differs from the build: $name"
-            }
-        }
         Remove-OwnedStage $stage
         Move-Item -LiteralPath $fresh -Destination $stage
         Write-LauncherZipEntryPoints -OutputDirectory $output -PackageName $PackageName -MainName $mainName

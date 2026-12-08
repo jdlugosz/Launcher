@@ -214,7 +214,8 @@ foreach ($name in $executableVersions.Keys) {
     $versionLabel = $executableVersions[$name]
     $expectedVersion = [Version]$versionLabel
     if ($OriginPackageVersion) {
-        $reused = $ReusedFileDirectory -and $sources[$name].StartsWith($ReusedFileDirectory + '\', [StringComparison]::OrdinalIgnoreCase)
+        $reused = $ReusedFileDirectory -and [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($sources[$name])) -ieq
+            [IO.Path]::GetFullPath($ReusedFileDirectory).TrimEnd('\', '/')
         $origin = [version]::new($version.ProductMajorPart, $version.ProductMinorPart, $version.ProductBuildPart, $version.ProductPrivatePart)
         Check ($version.ProductVersion -cin @($origin.ToString(), $origin.ToString(2))) "The text and numeric Product Version disagree in $name."
         Check (($reused -and $origin -le [version]$OriginPackageVersion) -or

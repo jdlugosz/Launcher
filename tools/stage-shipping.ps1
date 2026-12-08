@@ -66,6 +66,11 @@ function Get-ShippingExecutableSource([string] $Name) {
     return Join-Path $binaryDirectory $sourceName
 }
 
+function Test-ShippingExecutableReuse([string] $Path) {
+    return $ReusedFileDirectory -and
+        [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Path)) -ieq [IO.Path]::GetFullPath($ReusedFileDirectory).TrimEnd('\', '/')
+}
+
 function Assert-ShippingExecutable([string] $File, [string] $VersionLabel, [bool] $Reused) {
     Assert-LauncherNormalBuild $File
     $metadata = [Diagnostics.FileVersionInfo]::GetVersionInfo($File)
@@ -216,7 +221,7 @@ function Assert-CleanPayload([string] $Directory) {
         $file = Join-Path $Directory $name
         $original = Get-ShippingExecutableSource $name
         if ((Get-FileHash -LiteralPath $file).Hash -cne (Get-FileHash -LiteralPath $original).Hash -or
-            (Assert-ShippingExecutable $file $executableVersions[$name] ($original -like "$ReusedFileDirectory\*")) -cne $distributionComment) {
+            (Assert-ShippingExecutable $file $executableVersions[$name] (Test-ShippingExecutableReuse $original)) -cne $distributionComment) {
             throw "Staged executable distribution differs from Launcher: $file"
         }
     }
@@ -271,7 +276,7 @@ function Assert-ArchiveFiles([string] $Path, $Expected) {
 $distributionComment = ''
 foreach ($name in $executableVersions.Keys) {
     $file = Get-ShippingExecutableSource $name
-    $kind = Assert-ShippingExecutable $file $executableVersions[$name] ($file -like "$ReusedFileDirectory\*")
+    $kind = Assert-ShippingExecutable $file $executableVersions[$name] (Test-ShippingExecutableReuse $file)
     if ($distributionComment -and $kind -cne $distributionComment) { throw 'Launcher and its companions have different distribution kinds.' }
     $distributionComment = $kind
 }

@@ -739,7 +739,7 @@ $restartActive = Join-Path $restartCase.Install 'Launcher.exe'
 $restartHash = Hash $restartActive
 $testTools = Join-Path $run 'acceptance test tools'
 [void][IO.Directory]::CreateDirectory($testTools)
-foreach ($name in @('accept-build.ps1', 'installed-launcher.ps1', 'package-state.ps1', 'installer')) {
+foreach ($name in @('accept-build.ps1', 'installed-launcher.ps1', 'file-version-state.ps1', 'package-state.ps1', 'installer')) {
     Copy-Item -LiteralPath (Join-Path $repository "tools\$name") -Destination $testTools -Recurse
 }
 WriteText (Join-Path $testTools 'start-desktop-launcher.ps1') @'

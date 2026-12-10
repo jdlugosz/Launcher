@@ -1176,6 +1176,22 @@ TEST_CASE("App Paths executables are pinned for launch and metadata", "[launch][
     const auto expanded = launcher::prepare_launch_action(action, fixture.directory());
     REQUIRE(expanded.result.success);
     CHECK(expanded.action->target == probe.wstring());
+
+    const auto alternate = fixture.path(L"Registered probe.com");
+    REQUIRE(fs::copy_file(probe, alternate));
+    registration.target(L"  \"" + alternate.native() + L"\"\t", REG_SZ);
+    const auto alternate_prepared = launcher::prepare_launch_action(action, fixture.directory());
+    REQUIRE(alternate_prepared.result.success);
+    CHECK(alternate_prepared.action->target == alternate.native());
+
+    auto malformed = alternate.native();
+    malformed.push_back(L'\0');
+    malformed += L"extra";
+    registration.target(malformed, REG_SZ);
+    const auto invalid = launcher::prepare_launch_action(action, fixture.directory());
+    CHECK(invalid.result.error_code == ERROR_FILE_NOT_FOUND);
+    CHECK_FALSE(invalid.action);
+
     registration.target(fixture.path(L"Missing probe.exe").wstring(), REG_SZ);
     const auto missing = launcher::prepare_launch_action(action, fixture.directory());
     CHECK_FALSE(missing.result.success);

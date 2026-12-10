@@ -16,6 +16,7 @@ import std;
 #include "launcher/file_lookup.hpp"
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <initializer_list>
 #include <limits>
@@ -34,6 +35,33 @@ namespace launcher {
 using std::size_t;
 using std::string;
 using std::string_view;
+
+string expand_environment_text(string_view text) {
+    if (text.empty()) { return {}; }
+    if (text.size() > INT_MAX || text.contains('\0')) {
+        throw std::system_error(ERROR_INVALID_PARAMETER, std::system_category(), "Environment text");
+    }
+    const int length = static_cast<int>(text.size());
+    const int wide_size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), length, nullptr, 0);
+    if (!wide_size) { throw jmd::last_error("Environment text UTF-8"); }
+    std::wstring source(wide_size, L'\0');
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), length, source.data(), wide_size)) {
+        throw jmd::last_error("Environment text UTF-8");
+    }
+    const auto wide = jmd::expand_environment_strings(source);
+    if (wide.empty()) { return {}; }
+    if (wide.size() > INT_MAX) {
+        throw std::system_error(ERROR_INSUFFICIENT_BUFFER, std::system_category(), "Expanded environment UTF-8");
+    }
+    const auto wide_length = static_cast<int>(wide.size());
+    const int utf8_size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.data(), wide_length, nullptr, 0, nullptr, nullptr);
+    if (!utf8_size) { throw jmd::last_error("Expanded environment UTF-8"); }
+    string result(utf8_size, '\0');
+    if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.data(), wide_length, result.data(), utf8_size, nullptr, nullptr)) {
+        throw jmd::last_error("Expanded environment UTF-8");
+    }
+    return result;
+}
 
 string expand_editor_argument(string_view text, string_view file, std::uint32_t line, std::uint32_t column) {
     string result;

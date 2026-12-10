@@ -13,6 +13,7 @@ import std;
 #include "launcher/adobe_cc.hpp"
 #include "launcher/target_versions.hpp"
 #include "launcher/target_version_scan.hpp"
+#include "jmd_files.hpp"
 #include "win32/window_text_reply.hpp"
 
 #include <algorithm>
@@ -62,21 +63,6 @@ std::wstring utf16(std::string_view source) {
             source.data(), length, result.data(), count) == 0) {
         throw LaunchError(GetLastError(), "Cannot convert launch text to Unicode.");
     }
-    return result;
-}
-
-std::wstring expand_registry_environment(const std::wstring& value) {
-    const DWORD count = ExpandEnvironmentStringsW(value.c_str(), nullptr, 0);
-    if (count == 0) {
-        throw LaunchError(GetLastError(), "Cannot expand registry environment variables.");
-    }
-    std::wstring result(count, L'\0');
-    const DWORD written = ExpandEnvironmentStringsW(value.c_str(), result.data(), count);
-    if (written == 0 || written > count) {
-        throw LaunchError(written == 0 ? GetLastError() : ERROR_INSUFFICIENT_BUFFER,
-            "Cannot expand registry environment variables.");
-    }
-    result.resize(written - 1U);
     return result;
 }
 
@@ -201,33 +187,6 @@ std::wstring system_directory(bool windows) {
     return {value, value + written};
 }
 
-std::wstring registered_application(HKEY root, const std::wstring& executable, DWORD view = 0) {
-    const std::wstring key = L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\" + executable;
-    const DWORD flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND | view;
-    DWORD bytes = 0;
-    DWORD type = 0;
-    if (RegGetValueW(root, key.c_str(), nullptr, flags, &type, nullptr, &bytes) != ERROR_SUCCESS ||
-            bytes < sizeof(wchar_t) || bytes > 65536 || bytes % sizeof(wchar_t) != 0) {
-        return {};
-    }
-    std::wstring value(bytes / sizeof(wchar_t), L'\0');
-    if (RegGetValueW(root, key.c_str(), nullptr, flags, &type, value.data(), &bytes) != ERROR_SUCCESS) {
-        return {};
-    }
-    while (!value.empty() && value.back() == L'\0') {
-        value.pop_back();
-    }
-    if (value.find(L'\0') != std::wstring::npos) {
-        return {};
-    }
-    if (type == REG_EXPAND_SZ) {
-        value = expand_registry_environment(value);
-    }
-    const fs::path path(unquote(std::move(value)));
-    // App Paths' default value is a full filename, not a command line.
-    return path.is_absolute() && existing_file(path) ? path.lexically_normal().wstring() : std::wstring{};
-}
-
 LaunchResult failure(DWORD code, std::wstring prefix) {
     if (code == ERROR_SUCCESS) {
         code = ERROR_GEN_FAILURE;
@@ -272,7 +231,7 @@ private:
     HRESULT result_;
 };
 
-std::wstring lookup_executable(const NativeLaunchAction& action);
+fs::path lookup_executable(const NativeLaunchAction& action);
 
 } // namespace
 
@@ -349,7 +308,7 @@ PreparedLaunch prepare_launch_action(const LaunchAction& action,
         if (auto found = lookup_executable(resolved); !found.empty()) {
             // Pin every filesystem match, including App Paths. Dispatch must
             // use the same file shown by icons, labels and context actions.
-            resolved.target = std::move(found);
+            resolved.target = found.native();
         } else if (!resolved.shell_namespace && !uri(resolved.target) && !explicit_path(resolved.target)) {
             return {std::nullopt, failure(ERROR_FILE_NOT_FOUND,
                 L"Cannot resolve the executable: " + resolved.target + L".")};
@@ -398,7 +357,7 @@ PreparedLaunch prepare_exact_target_action(const LaunchAction& action, const fs:
 
 namespace {
 
-std::wstring lookup_executable(const NativeLaunchAction& action) {
+fs::path lookup_executable(const NativeLaunchAction& action) {
     try {
         if (action.shell_namespace || uri(action.target) || explicit_path(action.target) ||
                 action.target.empty()) {
@@ -412,11 +371,11 @@ std::wstring lookup_executable(const NativeLaunchAction& action) {
         if (fs::path(action.target).extension().empty()) {
             names.push_back(action.target + L".exe");
         }
-        const auto in_directory = [&](const fs::path& directory) -> std::wstring {
+        const auto in_directory = [&](const fs::path& directory) -> fs::path {
             for (const auto& name : names) {
-                const fs::path file = absolute_path(directory / name, base);
+                auto file = absolute_path(directory / name, base);
                 if (existing_file(file)) {
-                    return file.wstring();
+                    return file;
                 }
             }
             return {};
@@ -450,11 +409,9 @@ std::wstring lookup_executable(const NativeLaunchAction& action) {
                 begin = index + 1;
             }
         }
-        for (const HKEY root : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
-            for (const auto& name : names) {
-                if (auto found = registered_application(root, name); !found.empty()) {
-                    return found;
-                }
+        for (const auto& name : names) {
+            if (auto found = jmd::registered_application(name); !found.empty()) {
+                return found;
             }
         }
     } catch (const std::exception&) {
@@ -718,8 +675,8 @@ LaunchResult edit_configuration_file(const ConfigurationEditor& editor,
     if (!file.is_absolute() || !existing_file(file)) {
         return failure(ERROR_FILE_NOT_FOUND, L"Cannot open the configuration file " + file.wstring() + L".");
     }
-    const auto start = [&](const std::wstring& executable, std::wstring arguments) {
-        return launch_prepared_action({executable, std::move(arguments), configuration_directory.wstring()}, owner_window);
+    const auto start = [&](const fs::path& executable, std::wstring arguments) {
+        return launch_prepared_action({executable.native(), std::move(arguments), configuration_directory.wstring()}, owner_window);
     };
     const auto file_argument = win32::quote_command_argument(file.native());
     const bool positioned = line && column;
@@ -741,7 +698,7 @@ LaunchResult edit_configuration_file(const ConfigurationEditor& editor,
             if (prepared.action) {
                 const fs::path executable(prepared.action->target);
                 if (executable.is_absolute() && equal_insensitive(executable.extension().wstring(), L".exe") && existing_file(executable)) {
-                    result = start(executable.native(), std::move(arguments));
+                    result = start(executable, std::move(arguments));
                 } else {
                     result = failure(ERROR_FILE_NOT_FOUND, L"The configured editor does not name an existing executable.");
                 }
@@ -752,22 +709,18 @@ LaunchResult edit_configuration_file(const ConfigurationEditor& editor,
             notice = L"Could not prepare the configured editor.\n" + utf16(error.what());
         }
     }
-    for (const HKEY root : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
-        for (const DWORD view : {RRF_SUBKEY_WOW6464KEY, RRF_SUBKEY_WOW6432KEY}) {
-            const auto registered = registered_application(root, L"notepad++.exe", view);
-            if (registered.empty() || !equal_insensitive(fs::path(registered).extension().wstring(), L".exe")) { continue; }
-            auto arguments = line ? L"-n" + std::to_wstring(line) + L" " : std::wstring{};
-            if (positioned) { arguments += L"-c" + std::to_wstring(column) + L" "; }
-            auto result = start(registered, arguments + file_argument);
-            if (result.success) {
-                if (!notice.empty()) { result.message = std::move(notice) + L"\nOpened the file in Notepad++."; }
-                return result;
-            }
+    if (const auto registered = jmd::registered_application(L"notepad++.exe"); !registered.empty()) {
+        auto arguments = line ? L"-n" + std::to_wstring(line) + L" " : std::wstring{};
+        if (positioned) { arguments += L"-c" + std::to_wstring(column) + L" "; }
+        auto result = start(registered, arguments + file_argument);
+        if (result.success) {
+            if (!notice.empty()) { result.message = std::move(notice) + L"\nOpened the file in Notepad++."; }
+            return result;
         }
     }
     const auto system = system_directory(false);
     auto result = system.empty() ? failure(ERROR_PATH_NOT_FOUND, L"Cannot locate Windows Notepad.") :
-        start((fs::path(system) / L"notepad.exe").native(), file_argument);
+        start(fs::path(system) / L"notepad.exe", file_argument);
     if (!notice.empty()) {
         result.message = std::move(notice) + L"\n" + (result.success ? L"Opened the file in Notepad." : result.message);
     }

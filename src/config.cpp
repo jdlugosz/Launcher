@@ -28,7 +28,7 @@ import std;
 #include <utility>
 #include <variant>
 
-#include "jmd_files.hpp"
+#include "launcher/jmd_files.hpp"
 
 namespace launcher {
 
@@ -1038,14 +1038,16 @@ ConfigurationFiles load_configuration_files(const std::filesystem::path& path, c
 }
 
 ConfigurationFiles load_configuration_files(FileText loaded, const FileLookup& files) {
+    const auto* path = loaded.source.file_path();
+    const auto source_file = path ? *path : std::filesystem::path{};
     const auto document = [&] {
-        try { return config_text_builder::from_text(loaded.text, loaded.source).parse(); }
+        try { return config_text_builder::from_text(std::move(loaded.text), loaded.source.source_name()).parse(); }
         catch (ConfigError& error) {
-            error.source_file = loaded.file;
+            error.source_file = source_file;
             throw;
         }
     }();
-    return read_configuration_files(document, files, true, loaded.file);
+    return read_configuration_files(document, files, true, source_file);
 }
 
 Layout layout_configuration(const Configuration& configuration) {

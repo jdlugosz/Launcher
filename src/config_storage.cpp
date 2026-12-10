@@ -18,7 +18,6 @@ import std;
 #include "launcher/config_storage.hpp"
 #include "launcher/config.hpp"
 #include "launcher/file_lookup.hpp"
-#include "launcher/resource_module.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -86,7 +85,7 @@ private:
 } // namespace
 
 namespace {
-fs::path seed_file(const fs::path& configuration_path, const std::function<std::string()>& contents,
+fs::path seed_file(const fs::path& configuration_path, const std::function<std::u8string()>& contents,
     const FileLookup& lookup, bool configuration = true, const std::function<void()>& before_publish = {}) {
     if (lookup.find(configuration_path, FileFallback::exact_file)) {
         return configuration_path;
@@ -114,7 +113,7 @@ fs::path seed_file(const fs::path& configuration_path, const std::function<std::
     const auto staging_path = staging.configuration_path();
     // A new ordinary file is editable even if the source template is read-only.
     // Neither the bundled source nor an existing configuration is modified.
-    lookup.write_text(staging_path, contents());
+    lookup.write_text(staging_path, jmd::operator+(contents()));
     if (before_publish) { before_publish(); }
     if (configuration) {
         const auto loaded = load_configuration_files(staging_path, lookup);
@@ -134,9 +133,8 @@ fs::path seed_file(const fs::path& configuration_path, const std::function<std::
     storage_error("Cannot publish user configuration", configuration_path, publish_error);
 }
 
-std::string starter_resource(const char* name) {
-    ResourceModule module(nullptr);
-    return std::string(module.FetchText(std::uint16_t{10}, std::string(name)));
+std::u8string starter_resource(const wchar_t* name) {
+    return jmd::TextSource::from_resource(nullptr, name).load();
 }
 
 DWORD icon_attributes(const fs::path& path) {
@@ -312,7 +310,7 @@ std::filesystem::path resolve_color_demo_configuration(const fs::path& bundled_d
     const auto legacy = user / L"Demos" / L"ManyColors" / L"Launcher.toml";
     const bool migrating = !files.find(destination, FileFallback::exact_file) && files.find(legacy, FileFallback::exact_file).has_value();
     const auto result = seed_file(destination, [&] {
-        return migrating ? files.read_text(legacy, FileFallback::exact_file).text : starter_resource("DEMO_CONFIGURATION");
+        return migrating ? files.read_text(legacy, FileFallback::exact_file).text : starter_resource(L"DEMO_CONFIGURATION");
     }, files, !migrating, [&] {
         if (migrating) {
             const auto runtime = files.runtime_path(legacy);

@@ -28,7 +28,7 @@ import launcher.icons;
 #include <system_error>
 #include <utility>
 
-#include "jmd_files.hpp"
+#include "launcher/jmd_files.hpp"
 
 namespace launcher {
 namespace {

@@ -38,7 +38,6 @@ using file_access::file_error;
 using file_access::full_path;
 using file_access::open_candidate;
 using file_access::path_text;
-using file_access::read_open_file;
 using file_access::validate_name;
 
 using jmd::same_directory;
@@ -63,16 +62,27 @@ InstallationScope scope_for_directory(const fs::path& directory) {
     return InstallationScope::portable;
 }
 
-jmd::OpenedFile find_open_file(const FileLookup& files, const fs::path& name, FileFallback fallback)
+template<class TryCandidate>
+auto find_candidate(const FileLookup& files, const fs::path& name, FileFallback fallback, TryCandidate try_candidate)
 {
     validate_name(name);
     if (name.is_absolute() || fallback == FileFallback::exact_file) {
-        return open_candidate(full_path(name));
+        return try_candidate(full_path(name));
     }
     for (const auto& directory : files.directories()) {
-        if (auto file = open_candidate(directory / name)) { return file; }
+        if (auto result = try_candidate(directory / name)) { return result; }
     }
-    return {};
+    return decltype(try_candidate(name)){};
+}
+
+std::optional<FileText> try_read_text(fs::path path) {
+    auto source = jmd::TextSource::from_file(std::move(path));
+    try {
+        if (auto text = source.try_load()) { return FileText{std::move(source), std::move(*text)}; }
+    } catch (const fs::filesystem_error& error) {
+        file_access::config_file_error(error, *source.file_path());
+    }
+    return std::nullopt;
 }
 
 } // namespace
@@ -95,7 +105,7 @@ FileLookup::FileLookup(fs::path executable, fs::path user_directory, fs::path co
 }
 
 std::optional<fs::path> FileLookup::find(const fs::path& name, FileFallback fallback) const {
-    if (auto file = find_open_file(*this, name, fallback)) { return std::move(file.path); }
+    if (auto file = find_candidate(*this, name, fallback, open_candidate)) { return std::move(file.path); }
     return std::nullopt;
 }
 
@@ -119,16 +129,16 @@ FileText FileLookup::read_text(const fs::path& name, FileFallback fallback) cons
 }
 
 std::optional<FileText> FileLookup::read_optional_text(const fs::path& name, FileFallback fallback) const {
-    if (auto file = find_open_file(*this, name, fallback)) {
-        auto text = read_open_file(file);
-        auto source = path_text(file.path);
-        return FileText{std::move(text), std::move(source), std::move(file.path)};
-    }
+    if (auto loaded = find_candidate(*this, name, fallback, try_read_text)) { return loaded; }
     if (fallback == FileFallback::embedded_resource && !name.is_absolute()) {
         const auto filename = path_text(name);
-        const auto source = path_text(module_filename()) + "!resource:" + filename;
-        try { return FileText{std::string(color_resource_text(filename)), source, {}}; }
-        catch (const std::exception& error) { throw ConfigError(source + ": " + error.what()); }
+        try {
+            auto source = color_resource_source(filename);
+            auto text = source.load();
+            return FileText{std::move(source), std::move(text)};
+        } catch (const std::exception& error) {
+            throw ConfigError(path_text(module_filename()) + "!resource:" + filename + ": " + error.what());
+        }
     }
     return std::nullopt;
 }

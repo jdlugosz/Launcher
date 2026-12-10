@@ -78,13 +78,14 @@ TEST_CASE("File lookup searches complete relative paths and absolute files witho
     const auto files = fixture.files(fixture.custom, true);
     const fs::path name = "Icons/Bigicon.svg";
     Fixture::write(fixture.user / name, "user");
-    REQUIRE(files.read_text(name).text == "user");
+    REQUIRE(files.read_text(name).text == u8"user");
     Fixture::write(fixture.program / name, "portable");
     REQUIRE(files.require(name) == fixture.program / name);
     Fixture::write(fixture.custom / name, "custom");
     const auto loaded = files.read_text(name);
-    REQUIRE(loaded.text == "custom");
-    REQUIRE(fs::path(loaded.source) == fixture.custom / name);
+    REQUIRE(loaded.text == u8"custom");
+    REQUIRE(*loaded.source.file_path() == fixture.custom / name);
+    REQUIRE(fs::path(loaded.source.source_name()) == fixture.custom / name);
     REQUIRE(files.require(fixture.user / name) == fixture.user / name);
     REQUIRE_FALSE(files.find(fixture.root / "missing.svg"));
     REQUIRE_THROWS_AS(files.require(fixture.root / "missing.svg"), launcher::ConfigError);
@@ -169,19 +170,21 @@ TEST_CASE("File lookup does not hide broken directory links behind a missing chi
     }
     Fixture::write(fixture.user / "Icons/x.svg");
     REQUIRE_THROWS_AS(fixture.files().require("Icons/x.svg"), launcher::ConfigError);
+    REQUIRE_THROWS_AS(fixture.files().read_optional_text("Icons/x.svg"), launcher::ConfigError);
 }
 
 TEST_CASE("Embedded fallback follows files and names the actual resource module", "[file-lookup]") {
     Fixture fixture;
     const auto files = fixture.files();
     const auto embedded = files.read_text("basic_colors.toml", launcher::FileFallback::embedded_resource);
-    REQUIRE(embedded.source.ends_with("!resource:basic_colors.toml"));
-    REQUIRE(embedded.source.find("LauncherTests.exe") != std::string::npos);
+    REQUIRE_FALSE(embedded.source.file_path());
+    REQUIRE(embedded.source.source_name().ends_with("!resource:basic_colors.toml"));
+    REQUIRE(embedded.source.source_name().find("LauncherTests.exe") != std::string::npos);
     REQUIRE_FALSE(embedded.text.empty());
     Fixture::write(fixture.user / "basic_colors.toml", "user");
-    REQUIRE(files.read_text("basic_colors.toml", launcher::FileFallback::embedded_resource).text == "user");
+    REQUIRE(files.read_text("basic_colors.toml", launcher::FileFallback::embedded_resource).text == u8"user");
     Fixture::write(fixture.program / "basic_colors.toml", "portable");
-    REQUIRE(files.read_text("basic_colors.toml", launcher::FileFallback::embedded_resource).text == "portable");
+    REQUIRE(files.read_text("basic_colors.toml", launcher::FileFallback::embedded_resource).text == u8"portable");
 }
 
 TEST_CASE("Portable configuration discovery seeds only an omitted missing default", "[file-lookup][storage]") {
@@ -196,8 +199,8 @@ TEST_CASE("Portable configuration discovery seeds only an omitted missing defaul
     REQUIRE_THROWS_AS(launcher::resolve_configuration_source({}, fixture.files({}, true)), launcher::ConfigError);
     const auto source = launcher::resolve_configuration_source({}, files);
     REQUIRE(source);
-    REQUIRE(source->file == fixture.program / "Launcher.toml");
-    REQUIRE(source->text == starter);
+    REQUIRE(*source->source.file_path() == fixture.program / "Launcher.toml");
+    REQUIRE(jmd::operator+(source->text) == starter);
     REQUIRE(launcher::FileLookup::read_file(fixture.program / "Launcher.toml") == starter);
     REQUIRE_FALSE(fs::exists(fixture.user));
 }
@@ -216,7 +219,7 @@ TEST_CASE("Installed configuration discovery requires a choice before creating a
     REQUIRE_FALSE(files.find(L"Launcher.exe"));
     REQUIRE_FALSE(files.find(L"Launcher.default.toml"));
     Fixture::write(fixture.user / "colors-custom.toml", "user palette");
-    REQUIRE(files.read_text("colors-custom.toml").text == "user palette");
+    REQUIRE(files.read_text("colors-custom.toml").text == u8"user palette");
     const auto missing = files.missing_message("missing.toml");
     REQUIRE(missing.find("Program Files") == std::string::npos);
     // An explicit missing file must fail before any offer or seed.

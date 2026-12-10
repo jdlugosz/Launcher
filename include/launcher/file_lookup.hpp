@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "launcher/jmd_files.hpp"
+
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -18,9 +20,8 @@ enum class FileFallback { none, embedded_resource, exact_file };
 enum class InstallationScope { unspecified, portable, current_user, all_users };
 
 struct FileText {
-    std::string text;
-    std::string source; // Full filename, or full executable filename plus resource name.
-    std::filesystem::path file; // Empty for an embedded resource.
+    jmd::TextSource source;
+    std::u8string text;
 };
 
 // One startup-owned search policy for configuration, palettes and explicit icons.
@@ -59,7 +60,7 @@ public:
     // Formats an already established missing-file result; performs no I/O.
     std::string missing_message(const std::filesystem::path& name, FileFallback fallback = FileFallback::none) const;
 
-    // Also used by TOML preprocessing after a file has already been selected.
+    // Reads raw bytes from one exact path, with an optional size limit.
     static std::string read_file(const std::filesystem::path& filename, std::size_t maximum_bytes = std::numeric_limits<std::size_t>::max());
 
 private:

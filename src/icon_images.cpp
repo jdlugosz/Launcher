@@ -31,7 +31,7 @@ module launcher.icons;
 import jmd.files;
 #else
 #include "launcher/icons.hpp"
-#include "jmd_files.hpp"
+#include "launcher/jmd_files.hpp"
 #endif
 
 namespace launcher::inline icons {

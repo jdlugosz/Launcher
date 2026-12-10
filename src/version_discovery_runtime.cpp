@@ -25,7 +25,7 @@ import std;
 #include <utility>
 #include <vector>
 
-#include "jmd_files.hpp"
+#include "launcher/jmd_files.hpp"
 
 namespace launcher {
 namespace {

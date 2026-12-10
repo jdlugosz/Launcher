@@ -313,7 +313,7 @@ TEST_CASE("Selected configuration text remains authoritative after pathname repl
     const launcher::FileLookup files(program / "Launcher.exe", fixture.path("user"));
     auto source = launcher::resolve_configuration_source({}, files);
     REQUIRE(source);
-    REQUIRE(source->file == path);
+    REQUIRE(*source->source.file_path() == path);
     // This is intentionally invalid TOML. Loading the retained source must not
     // go back to the pathname, even after it has been replaced.
     write_bytes(path, "[[ invalid replacement");
@@ -357,15 +357,15 @@ TEST_CASE("Configuration arguments use uniform lookup without creating explicit 
     SECTION("Omitted or empty selects and seeds the normal default") {
         const auto source = launcher::resolve_configuration_source({}, files);
         REQUIRE(source);
-        const auto path = source->file;
+        const auto path = *source->source.file_path();
         REQUIRE(path == program / "Launcher.toml");
-        REQUIRE(source->text == valid_default);
+        REQUIRE(jmd::operator+(source->text) == valid_default);
         REQUIRE(read_bytes(path) == valid_default);
         write_bytes(path, "# My existing settings\n");
         const auto existing = launcher::resolve_configuration_source({}, files);
         REQUIRE(existing);
-        REQUIRE(existing->file == path);
-        REQUIRE(existing->text == "# My existing settings\n");
+        REQUIRE(*existing->source.file_path() == path);
+        REQUIRE(existing->text == u8"# My existing settings\n");
         REQUIRE(read_bytes(path) == "# My existing settings\n");
     }
     SECTION("Absolute selects that file without seeding user settings") {
@@ -374,8 +374,8 @@ TEST_CASE("Configuration arguments use uniform lookup without creating explicit 
         write_bytes(explicit_path, "# explicit\n");
         const auto source = launcher::resolve_configuration_source(explicit_path, files);
         REQUIRE(source);
-        REQUIRE(source->file == explicit_path);
-        REQUIRE(source->text == "# explicit\n");
+        REQUIRE(*source->source.file_path() == explicit_path);
+        REQUIRE(source->text == u8"# explicit\n");
         REQUIRE_FALSE(fs::exists(user));
     }
     SECTION("Relative preserves its subtree beneath the search roots") {
@@ -383,8 +383,8 @@ TEST_CASE("Configuration arguments use uniform lookup without creating explicit 
         write_bytes(user / "test configs" / "alternate.toml", "# alternate\n");
         const auto source = launcher::resolve_configuration_source("test configs/alternate.toml", files);
         REQUIRE(source);
-        REQUIRE(source->file == user / "test configs" / "alternate.toml");
-        REQUIRE(source->text == "# alternate\n");
+        REQUIRE(*source->source.file_path() == user / "test configs" / "alternate.toml");
+        REQUIRE(source->text == u8"# alternate\n");
         REQUIRE_THROWS_AS(launcher::resolve_configuration_source("Launcher.toml", files), launcher::ConfigError);
         REQUIRE_FALSE(fs::exists(program / "Launcher.toml"));
     }
@@ -634,15 +634,15 @@ TEST_CASE("An existing installed demo source restores its missing icon without c
     REQUIRE_FALSE(fs::exists(icon));
 
     const auto source = launcher::resolve_color_demo_source(fixture.path("missing-demo.toml"), files);
-    REQUIRE(source.file == configuration);
-    REQUIRE(source.text == customized);
+    REQUIRE(*source.source.file_path() == configuration);
+    REQUIRE(jmd::operator+(source.text) == customized);
     REQUIRE(read_bytes(configuration) == customized);
     REQUIRE(fs::last_write_time(configuration) == original_time);
     REQUIRE(read_bytes(runtime) == saved);
     REQUIRE(read_bytes(icon) == read_bytes(icons / "many-colors.svg"));
 
     write_bytes(icon, "# Keep my customized icon\n");
-    REQUIRE(launcher::resolve_color_demo_source(fixture.path("missing-demo.toml"), files).text == customized);
+    REQUIRE(jmd::operator+(launcher::resolve_color_demo_source(fixture.path("missing-demo.toml"), files).text) == customized);
     REQUIRE(read_bytes(icon) == "# Keep my customized icon\n");
     REQUIRE_FALSE(fs::exists(user / "Launcher.toml"));
     REQUIRE_FALSE(fs::exists(user / "Launcher.runtime.toml"));

@@ -72,7 +72,7 @@ TEST_CASE("Config text builder owns its source and preserves the retained bytes"
     auto builder = launcher::config_text_builder::from_text(source);
     source.clear();
     SECTION("Build retains the exact bytes") {
-        REQUIRE(builder.build() == retained);
+        REQUIRE(builder.build() == std::u8string(retained.begin(), retained.end()));
         REQUIRE(launcher::config_text_builder::from_text("").build().empty());
     }
     SECTION("Parse reads the retained TOML") {
@@ -88,15 +88,17 @@ TEST_CASE("Config text tables have no Launcher schema", "[config-text]") {
 
 TEST_CASE("Config text builder loads a file without modifying it", "[config-text][storage][stop]") {
     TemporaryTomlFile file;
-    const std::string retained = "answer=42\n";
+    const std::string retained = "answer=42\nname='\xF0\x9F\x8E\xB5'\n";
     const auto source = retained + "%STOP\nUnparsed examples [";
     file.write(source);
     launcher::config_text_builder builder(file.path());
     SECTION("Build retains the exact bytes") {
-        REQUIRE(builder.build() == retained);
+        REQUIRE(builder.build() == std::u8string(retained.begin(), retained.end()));
     }
     SECTION("Parse reads the retained TOML") {
-        REQUIRE(builder.parse()["answer"].value<int>() == 42);
+        const auto document = builder.parse();
+        REQUIRE(document["answer"].value<int>() == 42);
+        REQUIRE(document["name"].value<std::string>() == "\xF0\x9F\x8E\xB5");
     }
     REQUIRE(file.read() == source);
 }

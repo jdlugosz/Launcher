@@ -13,7 +13,7 @@ import std;
 #include "launcher/adobe_cc.hpp"
 #include "launcher/target_versions.hpp"
 #include "launcher/target_version_scan.hpp"
-#include "jmd_files.hpp"
+#include "launcher/jmd_files.hpp"
 #include "win32/window_text_reply.hpp"
 
 #include <algorithm>

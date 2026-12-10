@@ -261,13 +261,14 @@ std::string load_colors(std::string_view filename_text, const FileLookup& files)
     const auto filename = color_filename(filename_text);
     const bool bundled = filename == "basic_colors.toml" || filename == "extra_colors.toml" ||
         filename == "colors-light.toml" || filename == "colors-dark.toml";
-    const auto loaded = files.read_text(filename, bundled ? FileFallback::embedded_resource : FileFallback::none);
-    try { parse_colors(loaded.text, loaded.source); }
+    auto loaded = files.read_text(filename, bundled ? FileFallback::embedded_resource : FileFallback::none);
+    auto source_name = loaded.source.source_name();
+    try { read_colors(config_text_builder::from_text(std::move(loaded.text), source_name).parse(), source_name); }
     catch (ConfigError& error) {
-        error.source_file = loaded.file;
+        if (const auto* path = loaded.source.file_path()) { error.source_file = *path; }
         throw;
     }
-    return loaded.source;
+    return source_name;
 }
 
 std::string load_colors(std::string_view filename, const std::filesystem::path& configuration_directory, const std::filesystem::path& user_directory) {

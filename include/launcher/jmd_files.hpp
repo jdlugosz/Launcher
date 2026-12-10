@@ -1,4 +1,4 @@
-// Launcher - src/jmd_files.hpp
+// Launcher - include/launcher/jmd_files.hpp
 // <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
 
 #pragma once
@@ -12,11 +12,13 @@ import jmd.files;
 #include <filesystem>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <variant>
 
 #include <jmd/files.hpp>
 #endif

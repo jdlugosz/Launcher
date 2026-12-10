@@ -84,7 +84,7 @@ import launcher.icons;
 #include <variant>
 #include <vector>
 
-#include "jmd_files.hpp"
+#include "launcher/jmd_files.hpp"
 
 namespace {
 
@@ -8492,7 +8492,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
                 return MessageBoxW(nullptr, text.c_str(), L"Launcher — Configuration needed", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES;
             });
         if (!configuration_source) { return background.result(0); }
-        const auto config = configuration_source->file;
+        const auto config = *configuration_source->source.file_path();
         file_context.emplace(executable, user_directory, config.parent_path(), !arguments.config.empty() || arguments.color_demo);
         const auto& lookup = *file_context;
         configuration_path = config;

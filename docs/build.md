@@ -62,6 +62,14 @@ vcpkg checkout and its cache as well as the Launcher build directory. See the
 [vcpkg setup guide](https://learn.microsoft.com/en-us/vcpkg/get_started/get-started-vs#1---set-up-vcpkg)
 for the tool installation.
 
+The repository's [vcpkg configuration](../vcpkg-configuration.json) selects
+a [toml++ overlay port](../vcpkg-overlays/tomlplusplus/portfile.cmake) built from
+version 3.4.0. The port sets Meson's `cpp_std` to `c++20` so the compiled library
+provides `toml::parse(std::u8string_view)`. The same recipe applies to fresh
+checkouts, developer builds, and packaging builds. For a build tree previously
+configured to skip dependency installation, run
+`cmake --preset windows-x64 -DVCPKG_MANIFEST_INSTALL=ON` to pick up the overlay.
+
 ## Build from the command line
 
 Open a dedicated **Developer PowerShell for Visual Studio** with the x64 host

@@ -53,8 +53,6 @@ fs::path full_path(const fs::path& path)
     return full;
 }
 
-namespace {
-
 [[noreturn]] void config_file_error(const fs::filesystem_error& error, const fs::path& requested)
 {
     const auto message = error.path1() == requested ?
@@ -66,19 +64,11 @@ namespace {
     throw diagnostic;
 }
 
-} // namespace
-
 jmd::OpenedFile open_candidate(fs::path path) try {
     auto handle = jmd::open_read_file(path);
     return {std::move(path), std::move(handle)};
 } catch (const fs::filesystem_error& error) {
     config_file_error(error, path);
-}
-
-std::string read_open_file(const jmd::OpenedFile& file, std::size_t maximum_bytes) try {
-    return jmd::read_text(file, maximum_bytes);
-} catch (const fs::filesystem_error& error) {
-    config_file_error(error, file.path);
 }
 
 std::string missing_message(const fs::path& path)
@@ -99,7 +89,8 @@ std::string read_exact_file(const fs::path& name, std::size_t maximum_bytes)
 {
     auto file = open_candidate(full_path(name));
     if (!file) { file_error("Cannot open file", file.path, ERROR_FILE_NOT_FOUND); }
-    return read_open_file(file, maximum_bytes);
+    try { return jmd::read_text(file, maximum_bytes); }
+    catch (const fs::filesystem_error& error) { config_file_error(error, file.path); }
 }
 
 } // namespace launcher::file_access

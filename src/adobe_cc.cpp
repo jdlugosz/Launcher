@@ -11,6 +11,7 @@ import std;
 
 #include "launcher/adobe_cc.hpp"
 #include "launcher/config.hpp"
+#include "launcher/jmd_files.hpp"
 #include "launcher/version_discovery.hpp"
 
 #include <algorithm>
@@ -554,10 +555,12 @@ VersionSearchKey adobe_cc_search_key(const LaunchAction& action, const std::file
     const auto repeated = std::ranges::unique(key.locations);
     key.locations.erase(repeated.begin(), repeated.end());
     if (!key.locations.empty() || action.target.size() >= 4) {
-        const auto count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, action.target.data(), static_cast<int>(action.target.size()), nullptr, 0);
+        const auto text = jmd::operator+(action.target);
+        const auto length = static_cast<int>(text.size());
+        const auto count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), length, nullptr, 0);
         if (!count) { throw std::invalid_argument("Invalid Adobe product name."); }
         std::wstring product(static_cast<std::size_t>(count), L'\0');
-        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, action.target.data(), static_cast<int>(action.target.size()), product.data(), count);
+        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), length, product.data(), count);
         if (executable_target(product)) {
             if (product.find_first_of(L"\\/:") != std::wstring::npos) { throw std::invalid_argument("Adobe executable targets must be filenames, not paths."); }
             key.product = lower(product);

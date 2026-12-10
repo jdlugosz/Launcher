@@ -66,6 +66,10 @@ std::wstring utf16(std::string_view source) {
     return result;
 }
 
+std::wstring utf16(std::u8string_view source) {
+    return utf16(jmd::operator+(source));
+}
+
 bool starts_with_insensitive(std::wstring_view value, std::wstring_view prefix) noexcept {
     return value.size() >= prefix.size() && CompareStringOrdinal(value.data(),
         static_cast<int>(prefix.size()), prefix.data(), static_cast<int>(prefix.size()),
@@ -686,12 +690,11 @@ LaunchResult edit_configuration_file(const ConfigurationEditor& editor,
         LaunchAction configured;
         configured.target = preferred->target;
         const auto file_utf8 = file.u8string();
-        const std::string file_text(file_utf8.begin(), file_utf8.end());
         try {
             std::wstring arguments;
             for (const auto& pattern : preferred->arguments) {
                 if (!arguments.empty()) { arguments += L' '; }
-                arguments += win32::quote_command_argument(utf16(expand_editor_argument(pattern, file_text, line, column)));
+                arguments += win32::quote_command_argument(utf16(expand_editor_argument(pattern, file_utf8, line, column)));
             }
             const auto prepared = prepare_launch_action(configured, configuration_directory);
             auto result = prepared.result;

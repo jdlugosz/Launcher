@@ -39,14 +39,14 @@ import std;
 #include <vector>
 
 TEST_CASE("Configuration editor arguments expand named fields once", "[config][configuration-editor]") {
-    constexpr auto file = R"(C:\Profiles\Layout {line}.toml)";
-    CHECK(launcher::expand_editor_argument("{file}:{line}:{col}:{column}", file, 42, 7) ==
-        R"(C:\Profiles\Layout {line}.toml:42:7:7)");
-    CHECK(launcher::expand_editor_argument("{{{line}}} {{column}} {line0}:{col0}:{column0}", file, 1, 1) == "{1} {column} 0:0:0");
-    CHECK_THROWS_AS(launcher::expand_editor_argument("{colum}", file), launcher::ConfigError);
-    CHECK_THROWS_AS(launcher::expand_editor_argument("{file", file), launcher::ConfigError);
-    CHECK_THROWS_AS(launcher::expand_editor_argument("file}", file), launcher::ConfigError);
-    CHECK_THROWS_AS(launcher::expand_editor_argument("{line0}", file), launcher::ConfigError);
+    constexpr auto file = u8R"(C:\Profiles\资料 {line}.toml)";
+    CHECK(launcher::expand_editor_argument(u8"{file}:{line}:{col}:{column}", file, 42, 7) ==
+        u8R"(C:\Profiles\资料 {line}.toml:42:7:7)");
+    CHECK(launcher::expand_editor_argument(u8"{{{line}}} {{column}} {line0}:{col0}:{column0}", file, 1, 1) == u8"{1} {column} 0:0:0");
+    CHECK_THROWS_AS(launcher::expand_editor_argument(u8"{colum}", file), launcher::ConfigError);
+    CHECK_THROWS_AS(launcher::expand_editor_argument(u8"{file", file), launcher::ConfigError);
+    CHECK_THROWS_AS(launcher::expand_editor_argument(u8"file}", file), launcher::ConfigError);
+    CHECK_THROWS_AS(launcher::expand_editor_argument(u8"{line0}", file), launcher::ConfigError);
 }
 
 TEST_CASE("Configuration profiles load independent plain and positioned editor actions", "[config][configuration-editor]") {
@@ -62,9 +62,9 @@ items = [{ target = 'notepad.exe' }]
 )");
     REQUIRE(configuration.configuration_editor.edit);
     REQUIRE(configuration.configuration_editor.edit_at);
-    CHECK(configuration.configuration_editor.edit->target == "Code.exe");
-    CHECK(configuration.configuration_editor.edit->arguments == std::vector<std::string>{"{file}"});
-    CHECK(configuration.configuration_editor.edit_at->arguments == std::vector<std::string>{"--goto", "{file}:{line}:{column}"});
+    CHECK(configuration.configuration_editor.edit->target == u8"Code.exe");
+    CHECK(configuration.configuration_editor.edit->arguments == std::vector<std::u8string>{u8"{file}"});
+    CHECK(configuration.configuration_editor.edit_at->arguments == std::vector<std::u8string>{u8"--goto", u8"{file}:{line}:{column}"});
     CHECK_THROWS_WITH(launcher::parse_configuration(R"(
 [configuration_editor.edit]
 target = 'Code.exe'
@@ -149,10 +149,10 @@ private:
     HANDLE handle_;
 };
 
-launcher::VersionItemIdentity version_identity(std::string_view label = "Tool") {
+launcher::VersionItemIdentity version_identity(std::u8string_view label = u8"Tool") {
     launcher::VersionItemIdentity item;
-    item.tab = "Tools";
-    item.launch = launcher::LaunchAction{"shell", R"(C:\Tools\Tool-$version\tool.exe)"};
+    item.tab = u8"Tools";
+    item.launch = launcher::LaunchAction{u8"shell", u8R"(C:\Tools\Tool-$version\tool.exe)"};
     item.label = label;
     item.label_explicit = true;
     return item;
@@ -193,7 +193,7 @@ TEST_CASE("Nominal sizing defaults follow desktop icons and compact appearance",
     REQUIRE_FALSE(base.grid.icon_size_dip.has_value());
     REQUIRE(base.grid.icon_padding_dip == 4);
     REQUIRE(base.grid.icon_spacing_px == 8U);
-    REQUIRE(base.appearance.font_family == "Segoe UI Variable");
+    REQUIRE(base.appearance.font_family == u8"Segoe UI Variable");
     REQUIRE(base.appearance.font_weight == 600);
     REQUIRE(base.appearance.text_size_pt == 9);
     REQUIRE(launcher::resolve_effective_settings(base, {}, 32).text_size_dip == 12);
@@ -221,13 +221,13 @@ TEST_CASE("Effective settings multiply base and runtime factors with absolute po
     base.grid.icon_size_dip = 32.0F;
     base.grid.icon_padding_dip = 4;
     base.grid.icon_spacing_px.reset();
-    base.appearance = {"Custom Font", 650, 15, 8};
+    base.appearance = {u8"Custom Font", 650, 15, 8};
     base.adjustments = {1.5, 0.5, 2};
     base.dock.position = 0.2;
     const launcher::RuntimeAdjustments runtime{2, 1.5, 0.25, 0.75};
 
     const auto result = launcher::resolve_effective_settings(base, runtime, 96);
-    REQUIRE(result.font_family == "Custom Font");
+    REQUIRE(result.font_family == u8"Custom Font");
     REQUIRE(result.font_weight == 650);
     REQUIRE(result.text_size_dip == 60);
     REQUIRE(result.icon_size_dip == 24);
@@ -509,7 +509,7 @@ TEST_CASE("Runtime I/O uses only the selected configuration sibling through the 
     launcher::save_runtime_adjustments(runtime, values, files);
     REQUIRE(launcher::load_runtime_adjustments(runtime, files).text_scale == values.text_scale);
     write(runtime, read(runtime) + "\n[[preset]]\nname='My slot'\n");
-    launcher::store_adjustment_preset(runtime, "My slot", values, files);
+    launcher::store_adjustment_preset(runtime, u8"My slot", values, files);
     const auto presets = launcher::load_adjustment_presets(runtime, files);
     REQUIRE(presets.size() == 1);
     REQUIRE(presets.front().values.has_value());
@@ -522,7 +522,7 @@ TEST_CASE("Runtime I/O uses only the selected configuration sibling through the 
     REQUIRE(launcher::load_active_versions(runtime, files).empty());
     const auto retained = launcher::load_adjustment_presets(runtime, files);
     REQUIRE(retained.size() == 1);
-    REQUIRE(retained.front().name == "My slot");
+    REQUIRE(retained.front().name == u8"My slot");
 
     REQUIRE_THROWS_AS(launcher::save_runtime_adjustments(base, values, files), launcher::ConfigError);
     REQUIRE(read(base) == base_source);
@@ -552,7 +552,7 @@ items = [{ label = 'Tool', target = '$P\Tools\tool.exe' }]
     REQUIRE(restored.icon_spacing_px == saved.icon_spacing_px);
     REQUIRE(read(base) == original);
     REQUIRE(launcher::load_configuration(base).tabs[0].items[0].launch->target ==
-        R"(C:\Program Files\Tools\tool.exe)");
+        u8R"(C:\Program Files\Tools\tool.exe)");
     const auto content = read(path);
     REQUIRE(content.find("base [adjustments]") != std::string::npos);
     REQUIRE(content.find("existing base factors") != std::string::npos);
@@ -645,7 +645,7 @@ TEST_CASE("Runtime file errors never become missing-file defaults or overwrite a
         expect_file_error([&] { (void)launcher::load_adjustment_presets(path); });
         expect_file_error([&] { (void)launcher::load_active_versions(path); });
         expect_file_error([&] { launcher::save_runtime_adjustments(path, snapshot); });
-        expect_file_error([&] { launcher::store_adjustment_preset(path, "Normal", snapshot); });
+        expect_file_error([&] { launcher::store_adjustment_preset(path, u8"Normal", snapshot); });
         expect_file_error([&] { launcher::set_active_version(path, version_identity(), fixture.path("tool.exe")); });
         expect_file_error([&] { launcher::reset_active_version(path, version_identity()); });
         no_staging(fixture.directory());
@@ -746,15 +746,15 @@ name = '图标测试'
     const auto timestamp = fs::last_write_time(path);
     auto slots = launcher::load_adjustment_presets(path);
     REQUIRE(slots.size() == 2);
-    REQUIRE(slots[0].name == "Normal");
-    REQUIRE(slots[1].name == "图标测试");
+    REQUIRE(slots[0].name == u8"Normal");
+    REQUIRE(slots[1].name == u8"图标测试");
     REQUIRE_FALSE(slots[0].values);
     REQUIRE_FALSE(slots[1].values);
     REQUIRE(read(path) == original);
     REQUIRE(fs::last_write_time(path) == timestamp);
 
     const launcher::RuntimeAdjustments snapshot{1.1234567890123457, 0.75, 1, 0.1234567890123456, 11U, 2.5};
-    launcher::store_adjustment_preset(path, "图标测试", snapshot);
+    launcher::store_adjustment_preset(path, u8"图标测试", snapshot);
     auto active = launcher::load_runtime_adjustments(path);
     REQUIRE(active.text_scale == 1.1);
     REQUIRE(active.icon_scale == 1.2);
@@ -786,14 +786,14 @@ name = '图标测试'
 
     // Reload the whole document for each action, including slots added while running.
     write(path, read(path) + "\n[[preset]]\nname='Added later'\n");
-    launcher::store_adjustment_preset(path, "Normal", {1, 1.5, 1, 0.9, 0U, 0});
+    launcher::store_adjustment_preset(path, u8"Normal", {1, 1.5, 1, 0.9, 0U, 0});
     slots = launcher::load_adjustment_presets(path);
     REQUIRE(slots.size() == 3);
     REQUIRE(slots[0].values->icon_scale == 1.5);
     REQUIRE(slots[1].values->text_scale == snapshot.text_scale);
-    REQUIRE(slots[2].name == "Added later");
+    REQUIRE(slots[2].name == u8"Added later");
     REQUIRE_FALSE(slots[2].values);
-    launcher::store_adjustment_preset(path, "Normal", snapshot);
+    launcher::store_adjustment_preset(path, u8"Normal", snapshot);
     REQUIRE(launcher::load_adjustment_presets(path)[0].values->text_scale == snapshot.text_scale);
     REQUIRE(launcher::load_runtime_adjustments(path).text_scale == 2);
     no_staging(fixture.directory());
@@ -820,7 +820,7 @@ TEST_CASE("Invalid or removed preset slots cannot overwrite runtime data", "[set
         REQUIRE_THROWS_AS(launcher::load_adjustment_presets(path), launcher::ConfigError);
         REQUIRE_THROWS_AS(launcher::load_runtime_adjustments(path), launcher::ConfigError);
         REQUIRE_THROWS_AS(launcher::load_active_versions(path), launcher::ConfigError);
-        REQUIRE_THROWS_AS(launcher::store_adjustment_preset(path, "A", snapshot), launcher::ConfigError);
+        REQUIRE_THROWS_AS(launcher::store_adjustment_preset(path, u8"A", snapshot), launcher::ConfigError);
         REQUIRE_THROWS_AS(launcher::save_runtime_adjustments(path, snapshot), launcher::ConfigError);
         REQUIRE_THROWS_AS(launcher::set_active_version(path, version_identity(), fixture.path("tool.exe")), launcher::ConfigError);
         REQUIRE_THROWS_AS(launcher::reset_active_version(path, version_identity()), launcher::ConfigError);
@@ -830,17 +830,17 @@ TEST_CASE("Invalid or removed preset slots cannot overwrite runtime data", "[set
     }
     const std::string empty = "[[preset]]\nname='A'\n";
     write(path, empty);
-    REQUIRE_THROWS_AS(launcher::store_adjustment_preset(path, "Removed", snapshot), launcher::ConfigError);
+    REQUIRE_THROWS_AS(launcher::store_adjustment_preset(path, u8"Removed", snapshot), launcher::ConfigError);
     auto incomplete = snapshot;
     incomplete.edge_position.reset();
-    REQUIRE_THROWS_AS(launcher::store_adjustment_preset(path, "A", incomplete), launcher::ConfigError);
+    REQUIRE_THROWS_AS(launcher::store_adjustment_preset(path, u8"A", incomplete), launcher::ConfigError);
     auto invalid_value = snapshot;
     invalid_value.text_scale = 5;
-    REQUIRE_THROWS_AS(launcher::store_adjustment_preset(path, "A", invalid_value), launcher::ConfigError);
+    REQUIRE_THROWS_AS(launcher::store_adjustment_preset(path, u8"A", invalid_value), launcher::ConfigError);
     {
         FileLock lock(path);
         REQUIRE(lock.valid());
-        REQUIRE_THROWS_AS(launcher::store_adjustment_preset(path, "A", snapshot), launcher::ConfigError);
+        REQUIRE_THROWS_AS(launcher::store_adjustment_preset(path, u8"A", snapshot), launcher::ConfigError);
     }
     REQUIRE(read(path) == empty);
     no_staging(fixture.directory());
@@ -858,11 +858,11 @@ TEST_CASE("Active versions retain exact installation paths and reset items indep
     const auto second = fixture.path("Not installed/Tool 2026/tool.exe");
     const auto other = fixture.path("Other/other.exe");
     launcher::set_active_version(path, version_identity(), first);
-    launcher::set_active_version(path, version_identity("Other"), other);
+    launcher::set_active_version(path, version_identity(u8"Other"), other);
     auto restored = launcher::load_active_versions(path);
     REQUIRE(restored.size() == 2);
     REQUIRE(launcher::active_version(restored, version_identity()) == first);
-    REQUIRE(launcher::active_version(restored, version_identity("Other")) == other);
+    REQUIRE(launcher::active_version(restored, version_identity(u8"Other")) == other);
     REQUIRE_FALSE(fs::exists(first)); // A removed installation does not erase the choice.
     REQUIRE(read(path).find("\n[[active_version]]\n") != std::string::npos);
 
@@ -874,8 +874,8 @@ TEST_CASE("Active versions retain exact installation paths and reset items indep
     restored = launcher::load_active_versions(path);
     REQUIRE(restored.size() == 1);
     REQUIRE_FALSE(launcher::active_version(restored, version_identity()));
-    REQUIRE(launcher::active_version(restored, version_identity("Other")) == other);
-    launcher::reset_active_version(path, version_identity("Other"));
+    REQUIRE(launcher::active_version(restored, version_identity(u8"Other")) == other);
+    launcher::reset_active_version(path, version_identity(u8"Other"));
     REQUIRE(launcher::load_active_versions(path).empty());
     REQUIRE(read(path).find("\n[[active_version]]\n") == std::string::npos);
     no_staging(fixture.directory());
@@ -897,11 +897,11 @@ TEST_CASE("Active version changes and adjustment saves preserve each other's run
     REQUIRE(active.thickness_dip == 2.5);
     auto presets = launcher::load_adjustment_presets(path);
     REQUIRE(presets.size() == 1);
-    REQUIRE(presets[0].name == "Normal");
+    REQUIRE(presets[0].name == u8"Normal");
     REQUIRE_FALSE(presets[0].values);
 
     const launcher::RuntimeAdjustments snapshot{1.25, 1.5, 1, 0.7, 12U, 3.5};
-    launcher::store_adjustment_preset(path, "Normal", snapshot);
+    launcher::store_adjustment_preset(path, u8"Normal", snapshot);
     REQUIRE(launcher::active_version(launcher::load_active_versions(path), version_identity()) == executable);
     REQUIRE(launcher::load_runtime_adjustments(path).spacing_scale == 0.5);
     launcher::save_runtime_adjustments(path, {2, 0.75, 1, 0.8, 6U, 0});
@@ -935,12 +935,12 @@ TEST_CASE("Active versions read named TOML tables without an encoded item string
 TEST_CASE("Active version records round trip complete typed identities with literal Unicode paths", "[settings][storage][active-version]") {
     Fixture fixture;
     const auto path = fixture.path("choices.runtime.toml");
-    auto item = version_identity("工具 : | [x] ' \" \n");
-    item.tab = "工作 : | [tools]";
-    item.launch.handler = "custom:handler";
-    item.launch.target = R"(C:\工具\%WINDIR%\$$literal\Tool-$version\tool.exe)";
-    item.launch.arguments = "--label='工具: | []' --literal=$EXE %WINDIR%";
-    item.launch.working_directory = R"(C:\工具\%WINDIR%\$$literal)";
+    auto item = version_identity(u8"工具 : | [x] ' \" \n");
+    item.tab = u8"工作 : | [tools]";
+    item.launch.handler = u8"custom:handler";
+    item.launch.target = u8R"(C:\工具\%WINDIR%\$$literal\Tool-$version\tool.exe)";
+    item.launch.arguments = u8"--label='工具: | []' --literal=$EXE %WINDIR%";
+    item.launch.working_directory = u8R"(C:\工具\%WINDIR%\$$literal)";
     item.launch.show = launcher::LaunchShow::hidden;
     item.launch.include_beta = false;
     item.icon_explicit = true;
@@ -997,8 +997,8 @@ TEST_CASE("Active version records retain Adobe search roots without expanding li
     Fixture fixture;
     const auto path = fixture.path("adobe-roots.runtime.toml");
     auto item = version_identity();
-    item.launch.handler = "adobeCC";
-    item.launch.target = "Photoshop";
+    item.launch.handler = u8"adobeCC";
+    item.launch.target = u8"Photoshop";
     item.launch.root_paths = {L"C:\\Adobe", L"D:\\Adobe\\%WINDIR%\\$literal", L"portable"};
     const auto executable = fixture.path("Photoshop.exe");
     launcher::set_active_version(path, item, executable);
@@ -1057,10 +1057,10 @@ TEST_CASE("Malformed active version entries cannot be loaded or overwritten", "[
         REQUIRE_THROWS_AS(launcher::load_active_versions(path), launcher::ConfigError);
         REQUIRE_THROWS_AS(launcher::load_runtime_adjustments(path), launcher::ConfigError);
         REQUIRE_THROWS_AS(launcher::load_adjustment_presets(path), launcher::ConfigError);
-        REQUIRE_THROWS_AS(launcher::set_active_version(path, version_identity("Other"), executable), launcher::ConfigError);
+        REQUIRE_THROWS_AS(launcher::set_active_version(path, version_identity(u8"Other"), executable), launcher::ConfigError);
         REQUIRE_THROWS_AS(launcher::reset_active_version(path, version_identity()), launcher::ConfigError);
         REQUIRE_THROWS_AS(launcher::save_runtime_adjustments(path, snapshot), launcher::ConfigError);
-        REQUIRE_THROWS_AS(launcher::store_adjustment_preset(path, "Normal", snapshot), launcher::ConfigError);
+        REQUIRE_THROWS_AS(launcher::store_adjustment_preset(path, u8"Normal", snapshot), launcher::ConfigError);
         REQUIRE(read(path) == source);
     }
     no_staging(fixture.directory());
@@ -1074,7 +1074,7 @@ TEST_CASE("Invalid or failed active version updates preserve the runtime documen
     write(path, original);
     REQUIRE_THROWS_AS(launcher::set_active_version(path, {}, executable), launcher::ConfigError);
     auto invalid = version_identity();
-    invalid.tab = std::string("a\0b", 3);
+    invalid.tab = std::u8string(u8"a\0b", 3);
     REQUIRE_THROWS_AS(launcher::set_active_version(path, invalid, executable), launcher::ConfigError);
     REQUIRE_THROWS_AS(launcher::set_active_version(path, version_identity(), "tool.exe"), launcher::ConfigError);
     REQUIRE_THROWS_AS(launcher::reset_active_version(path, invalid), launcher::ConfigError);
@@ -1097,12 +1097,12 @@ TEST_CASE("Invalid or failed active version updates preserve the runtime documen
 
 TEST_CASE("Version item identities follow launch bindings rather than grid positions", "[settings][active-version]") {
     launcher::Item tool;
-    tool.launch = launcher::LaunchAction{"shell", R"(C:\Tools\Tool-$version\tool.exe)"};
+    tool.launch = launcher::LaunchAction{u8"shell", u8R"(C:\Tools\Tool-$version\tool.exe)"};
     launcher::Item unrelated;
-    unrelated.launch = launcher::LaunchAction{"shell", R"(C:\Other\other.exe)"};
+    unrelated.launch = launcher::LaunchAction{u8"shell", u8R"(C:\Other\other.exe)"};
     launcher::Configuration base;
     launcher::Tab tools;
-    tools.name = "Tools";
+    tools.name = u8"Tools";
     tools.items = {tool, unrelated};
     base.tabs.push_back(tools);
     const auto identity = launcher::version_item_identity(base, 0, 0);
@@ -1110,16 +1110,16 @@ TEST_CASE("Version item identities follow launch bindings rather than grid posit
 
     auto moved = base;
     moved.tabs[0].items.insert(moved.tabs[0].items.begin(), unrelated);
-    moved.tabs[0].short_name = "T";
+    moved.tabs[0].short_name = u8"T";
     launcher::Tab other;
-    other.name = "Other";
+    other.name = u8"Other";
     other.items = {tool};
     moved.tabs.insert(moved.tabs.begin(), other);
     REQUIRE(launcher::version_item_identity(moved, 1, 1) == identity);
     std::swap(moved.tabs[1].items[0], moved.tabs[1].items[1]);
     REQUIRE(launcher::version_item_identity(moved, 1, 0) == identity);
     REQUIRE(launcher::version_item_identity(moved, 0, 0) != identity);
-    moved.tabs[1].name = "Renamed";
+    moved.tabs[1].name = u8"Renamed";
     REQUIRE(launcher::version_item_identity(moved, 1, 0) != identity);
 
     auto duplicates = base;
@@ -1130,13 +1130,13 @@ TEST_CASE("Version item identities follow launch bindings rather than grid posit
     REQUIRE(launcher::version_item_identity(duplicates, 1, 0) != launcher::version_item_identity(duplicates, 0, 2));
 
     auto changed = base;
-    SECTION("Arguments distinguish choices") { changed.tabs[0].items[0].launch->arguments = "--preview"; }
-    SECTION("Working directories distinguish choices") { changed.tabs[0].items[0].launch->working_directory = R"(C:\Work)"; }
+    SECTION("Arguments distinguish choices") { changed.tabs[0].items[0].launch->arguments = u8"--preview"; }
+    SECTION("Working directories distinguish choices") { changed.tabs[0].items[0].launch->working_directory = u8R"(C:\Work)"; }
     SECTION("Window states distinguish choices") { changed.tabs[0].items[0].launch->show = launcher::LaunchShow::hidden; }
     SECTION("Beta filters distinguish choices") { changed.tabs[0].items[0].launch->include_beta = false; }
-    SECTION("Handlers distinguish choices") { changed.tabs[0].items[0].launch->handler = "adobeCC"; }
-    SECTION("Targets distinguish choices") { changed.tabs[0].items[0].launch->target += ".other"; }
-    SECTION("Labels distinguish choices") { changed.tabs[0].items[0].label = "Legacy"; }
+    SECTION("Handlers distinguish choices") { changed.tabs[0].items[0].launch->handler = u8"adobeCC"; }
+    SECTION("Targets distinguish choices") { changed.tabs[0].items[0].launch->target += u8".other"; }
+    SECTION("Labels distinguish choices") { changed.tabs[0].items[0].label = u8"Legacy"; }
     SECTION("Explicit labels distinguish choices") { changed.tabs[0].items[0].label_explicit = true; }
     SECTION("Explicit icons distinguish choices") { changed.tabs[0].items[0].icon_explicit = true; }
     SECTION("Stock icons distinguish choices") { changed.tabs[0].items[0].icon_source = launcher::StockIcon::folder; }
@@ -1151,11 +1151,11 @@ TEST_CASE("Active choices follow equal launch actions with distinct labels or ic
     Fixture fixture;
     const auto path = fixture.path("choices.runtime.toml");
     launcher::Item first;
-    first.launch = launcher::LaunchAction{"shell", R"(C:\Tools\Tool-$version\tool.exe)"};
-    first.label = "Stable";
+    first.launch = launcher::LaunchAction{u8"shell", u8R"(C:\Tools\Tool-$version\tool.exe)"};
+    first.label = u8"Stable";
     first.label_explicit = true;
     launcher::Item second = first;
-    SECTION("Labels distinguish equal launch actions") { second.label = "Legacy"; }
+    SECTION("Labels distinguish equal launch actions") { second.label = u8"Legacy"; }
     SECTION("File icons distinguish equal launch actions") { second.icon_source = launcher::FileIcon{L"C:\\Icons\\legacy.ico"}; }
     SECTION("Crop positions distinguish equal file icons") {
         first.icon_source = launcher::FileIcon{L"C:\\Icons\\preview.png", 0};
@@ -1179,7 +1179,7 @@ TEST_CASE("Active choices follow equal launch actions with distinct labels or ic
         second.icon_source = launcher::TargetResourceIcon{std::string("SVG"), std::string("OTHER_ICON"), std::nullopt};
     }
     launcher::Tab tab;
-    tab.name = "Tools";
+    tab.name = u8"Tools";
     tab.items = {first, second};
     launcher::Configuration configuration;
     configuration.tabs.push_back(tab);
@@ -1221,13 +1221,13 @@ items = [
         write(config, source);
         const auto loaded = launcher::load_configuration_files(config, config_dir, executable_dir);
         const auto& items = loaded.configuration.tabs.front().items;
-        REQUIRE(items[0].label == "$EXE stays literal");
-        REQUIRE(items[0].launch->target == text(executable_dir / "LauncherDrop.exe"));
-        REQUIRE(items[0].launch->arguments == text(executable_dir / "Read Me.txt"));
+        REQUIRE(items[0].label == u8"$EXE stays literal");
+        REQUIRE(jmd::operator+(items[0].launch->target) == text(executable_dir / "LauncherDrop.exe"));
+        REQUIRE(jmd::operator+(items[0].launch->arguments) == text(executable_dir / "Read Me.txt"));
         REQUIRE(std::get<launcher::IconGroup>(items[0].icon_source).path == executable_dir / "LauncherDrop.exe");
-        REQUIRE(items[1].launch->target == R"(Documents\notes.txt)");
-        REQUIRE(items[1].launch->working_directory == "Working folder");
-        REQUIRE(items[2].launch->arguments == '"' + text(executable_dir / "docs" / "Launcher.md") + '"');
+        REQUIRE(items[1].launch->target == u8R"(Documents\notes.txt)");
+        REQUIRE(items[1].launch->working_directory == u8"Working folder");
+        REQUIRE(jmd::operator+(items[2].launch->arguments) == '"' + text(executable_dir / "docs" / "Launcher.md") + '"');
     }
 }
 
@@ -1251,13 +1251,13 @@ items = [
     const auto loaded = launcher::load_configuration_files(config, {}, executable_dir);
     const auto& items = loaded.configuration.tabs.front().items;
     const auto utf8 = (executable_dir / "LauncherDrop.exe").u8string();
-    REQUIRE(items[0].launch->target == std::string(utf8.begin(), utf8.end()));
+    REQUIRE(items[0].launch->target == utf8);
     REQUIRE(std::get<launcher::FileIcon>(items[0].icon_source).path == executable_dir / "helper.ico");
     const auto argument = (executable_dir / "Read Me.txt").u8string();
-    REQUIRE(items[0].launch->arguments == std::string(argument.begin(), argument.end()));
-    REQUIRE(items[1].launch->target == R"(Relative folder\notes.txt)");
-    REQUIRE(items[2].launch->target == R"($EXE\literal.txt)");
-    REQUIRE(items[3].launch->arguments == '"' + std::string(argument.begin(), argument.end()) + R"(" --literal %WINDIR% $/)");
+    REQUIRE(items[0].launch->arguments == argument);
+    REQUIRE(items[1].launch->target == u8R"(Relative folder\notes.txt)");
+    REQUIRE(items[2].launch->target == u8R"($EXE\literal.txt)");
+    REQUIRE(items[3].launch->arguments == u8'"' + argument + u8R"(" --literal %WINDIR% $/)");
 }
 
 TEST_CASE("Built-in EXE discovers the running module when no directory is supplied", "[config][paths][storage][exe]") {
@@ -1269,12 +1269,12 @@ TEST_CASE("Built-in EXE discovers the running module when no directory is suppli
     const auto expected = (fs::path(module).parent_path() / "LauncherDrop.exe").u8string();
     const std::string source = "[[tabs]]\nname='General'\nitems=[{target='$EXE\\LauncherDrop.exe'}]\n";
     const auto parsed = launcher::parse_configuration(source);
-    REQUIRE(parsed.tabs.front().items.front().launch->target == std::string(expected.begin(), expected.end()));
+    REQUIRE(parsed.tabs.front().items.front().launch->target == expected);
     Fixture fixture;
     const auto config = fixture.path("Launcher.toml");
     write(config, source);
     const auto loaded = launcher::load_configuration(config);
-    REQUIRE(loaded.tabs.front().items.front().launch->target == std::string(expected.begin(), expected.end()));
+    REQUIRE(loaded.tabs.front().items.front().launch->target == expected);
     REQUIRE_THROWS_AS(launcher::parse_configuration("[paths]\nEXE='elsewhere'\n" + source), launcher::ConfigError);
     REQUIRE_THROWS_AS(launcher::parse_configuration("[[tabs]]\nname='General'\nitems=[{target='$exe\\helper.exe'}]\n"), launcher::ConfigError);
 }
@@ -1306,13 +1306,13 @@ items = [
     const auto& items = loaded.configuration.tabs.front().items;
     const auto utf8 = executable.u8string();
     const std::string expected(utf8.begin(), utf8.end());
-    REQUIRE(items[0].label == "$SELF stays literal");
-    REQUIRE(items[0].launch->target == expected);
-    REQUIRE(items[0].launch->arguments == R"("%LOCALAPPDATA%\Długosz\Launcher\Demos\demo_many_colors.toml")");
-    REQUIRE(items[1].launch->arguments == '"' + expected + R"(" --literal %WINDIR% $/)");
-    REQUIRE(items[2].launch->target == "$SELF");
+    REQUIRE(items[0].label == u8"$SELF stays literal");
+    REQUIRE(jmd::operator+(items[0].launch->target) == expected);
+    REQUIRE(items[0].launch->arguments == u8R"("%LOCALAPPDATA%\Długosz\Launcher\Demos\demo_many_colors.toml")");
+    REQUIRE(jmd::operator+(items[1].launch->arguments) == '"' + expected + R"(" --literal %WINDIR% $/)");
+    REQUIRE(items[2].launch->target == u8"$SELF");
     const auto companion = (portable / "LauncherDrop.exe").u8string();
-    REQUIRE(items[3].launch->target == std::string(companion.begin(), companion.end()));
+    REQUIRE(items[3].launch->target == companion);
 }
 
 TEST_CASE("Built-in SELF discovers the running module and cannot be redefined", "[config][paths][storage][self]") {
@@ -1324,11 +1324,11 @@ TEST_CASE("Built-in SELF discovers the running module and cannot be redefined", 
     const auto utf8 = fs::path(module).u8string();
     const std::string expected(utf8.begin(), utf8.end());
     const std::string source = "[[tabs]]\nname='Launcher'\nitems=[{target='$SELF'}]\n";
-    REQUIRE(launcher::parse_configuration(source).tabs.front().items.front().launch->target == expected);
+    REQUIRE(jmd::operator+(launcher::parse_configuration(source).tabs.front().items.front().launch->target) == expected);
     Fixture fixture;
     const auto config = fixture.path("Launcher.toml");
     write(config, source);
-    REQUIRE(launcher::load_configuration(config).tabs.front().items.front().launch->target == expected);
+    REQUIRE(jmd::operator+(launcher::load_configuration(config).tabs.front().items.front().launch->target) == expected);
     REQUIRE_THROWS_AS(launcher::parse_configuration("[paths]\nSELF='elsewhere'\n" + source), launcher::ConfigError);
     REQUIRE_THROWS_AS(launcher::parse_configuration("[[tabs]]\nname='Launcher'\nitems=[{target='$self'}]\n"), launcher::ConfigError);
 }
@@ -1359,12 +1359,12 @@ items = [
     const auto& items = loaded.configuration.tabs.front().items;
     const auto utf8 = demo.u8string();
     const std::string expected(utf8.begin(), utf8.end());
-    REQUIRE(items[0].launch->arguments == '"' + expected + '"');
-    REQUIRE(items[1].launch->target == "notepad.exe");
-    REQUIRE(items[1].launch->arguments == '"' + expected + '"');
-    REQUIRE(items[2].launch->arguments == "--untouched %LOCALAPPDATA% %WINDIR% $literal %cost");
-    REQUIRE(items[3].launch->target == expected);
-    REQUIRE(items[4].launch->target == "$USERDATA");
+    REQUIRE(jmd::operator+(items[0].launch->arguments) == '"' + expected + '"');
+    REQUIRE(items[1].launch->target == u8"notepad.exe");
+    REQUIRE(jmd::operator+(items[1].launch->arguments) == '"' + expected + '"');
+    REQUIRE(items[2].launch->arguments == u8"--untouched %LOCALAPPDATA% %WINDIR% $literal %cost");
+    REQUIRE(jmd::operator+(items[3].launch->target) == expected);
+    REQUIRE(items[4].launch->target == u8"$USERDATA");
     REQUIRE(fs::exists(demo));
     for (const auto item : {0, 1}) {
         const auto prepared = launcher::prepare_launch_action(*items[item].launch, config.parent_path());
@@ -1395,11 +1395,11 @@ TEST_CASE("Built-in USERDATA discovers the local Launcher profile and cannot be 
     const auto utf8 = (fs::path(local) / L"Długosz" / "Launcher" / "notes.txt").u8string();
     const std::string expected(utf8.begin(), utf8.end());
     const std::string source = "[[tabs]]\nname='Launcher'\nitems=[{target='$USERDATA\\notes.txt'}]\n";
-    REQUIRE(launcher::parse_configuration(source).tabs.front().items.front().launch->target == expected);
+    REQUIRE(jmd::operator+(launcher::parse_configuration(source).tabs.front().items.front().launch->target) == expected);
     Fixture fixture;
     const auto config = fixture.path("Launcher.toml");
     write(config, source);
-    REQUIRE(launcher::load_configuration(config).tabs.front().items.front().launch->target == expected);
+    REQUIRE(jmd::operator+(launcher::load_configuration(config).tabs.front().items.front().launch->target) == expected);
     REQUIRE_THROWS_AS(launcher::parse_configuration("[paths]\nUSERDATA='elsewhere'\n" + source), launcher::ConfigError);
     REQUIRE_THROWS_AS(launcher::parse_configuration("[[tabs]]\nname='Launcher'\nitems=[{target='$userdata'}]\n"), launcher::ConfigError);
 }
@@ -1423,7 +1423,7 @@ TEST_CASE("Selected color files search explicit configuration then portable EXE 
     write(user_dir / "colors-light.toml", palette("#223344"));
     write(config_dir / "colors-light.toml", palette("#334455"));
     auto loaded = launcher::load_configuration_files(config, user_dir, portable_dir);
-    REQUIRE(loaded.configuration.color_sets == std::vector<std::string>{"light"});
+    REQUIRE(loaded.configuration.color_sets == std::vector<std::u8string>{u8"light"});
     REQUIRE(loaded.color_sources.size() == 3);
     REQUIRE(loaded.color_sources[0].ends_with("!resource:basic_colors.toml"));
     REQUIRE(loaded.color_sources[1].ends_with("!resource:extra_colors.toml"));
@@ -1508,7 +1508,7 @@ items=[
         REQUIRE(std::get<launcher::IconGroup>(items[1].icon_source).path == expected / "Icons/catalog.dll");
         REQUIRE(std::get<launcher::PeResourceIcon>(items[2].icon_source).path == expected / "Icons/catalog.dll");
         REQUIRE(std::get<launcher::StockIcon>(items[3].icon_source) == launcher::StockIcon::folder);
-        REQUIRE(items[0].launch->target == R"(Relative\tool.exe)");
+        REQUIRE(items[0].launch->target == u8R"(Relative\tool.exe)");
         REQUIRE(std::holds_alternative<launcher::TargetResourceIcon>(items[4].icon_source));
         REQUIRE(loaded.icon_sources.size() == 2); // One log entry per resolved file.
         REQUIRE(loaded.icon_warnings.empty());
@@ -1599,7 +1599,7 @@ TEST_CASE("Ordered selected color sets add then explicitly override names", "[co
         "page=[{at=0,color='#FFDD88'},{at=1,color='#FFD66B'}]\noutline='#112233'\n");
     write(fixture.path("colors-themed.toml"), "[colors.bespoke]\npartial=true\noutline='#334455'\n");
     const auto loaded = launcher::load_configuration_files(config, fixture.directory(), fixture.directory());
-    REQUIRE(loaded.configuration.color_sets == std::vector<std::string>{"custom", "themed"});
+    REQUIRE(loaded.configuration.color_sets == std::vector<std::u8string>{u8"custom", u8"themed"});
     REQUIRE(loaded.color_sources.size() == 4);
     REQUIRE(fs::path(loaded.color_sources[2]) == fixture.path("colors-custom.toml"));
     REQUIRE(fs::path(loaded.color_sources[3]) == fixture.path("colors-themed.toml"));
@@ -1684,7 +1684,7 @@ TEST_CASE("Configuration file loaders ignore everything below STOP", "[config][s
     REQUIRE(launcher::load_configuration(config).tabs.size() == 1);
     const auto loaded = launcher::load_configuration_files(config, fixture.directory(), fixture.directory());
     REQUIRE(loaded.configuration.tabs.size() == 1);
-    REQUIRE(loaded.configuration.color_sets == std::vector<std::string>{"light"});
+    REQUIRE(loaded.configuration.color_sets == std::vector<std::u8string>{u8"light"});
     REQUIRE(loaded.configuration.tabs.front().colors.outline == 0x112233);
     REQUIRE(fs::path(loaded.color_sources.back()) == fixture.path("colors-light.toml"));
     REQUIRE(read(config) == source);
@@ -1716,9 +1716,9 @@ TEST_CASE("Starter configuration keeps copyable item examples below STOP", "[con
     REQUIRE(marker != source.npos);
     const auto active = launcher::load_configuration(path);
     REQUIRE(active.tabs.size() == 3);
-    REQUIRE(active.tabs[0].name == "Launcher");
-    REQUIRE(active.tabs[1].name == "Windows");
-    REQUIRE(active.tabs[2].name == "Examples");
+    REQUIRE(active.tabs[0].name == u8"Launcher");
+    REQUIRE(active.tabs[1].name == u8"Windows");
+    REQUIRE(active.tabs[2].name == u8"Examples");
     constexpr std::size_t item_counts[] = {7, 7, 6};
     for (std::size_t index = 0; index < active.tabs.size(); ++index) {
         const auto& tab = active.tabs[index];
@@ -1793,9 +1793,9 @@ TEST_CASE("Starter tools, HTML guides and quoted examples follow the shipped pro
         const auto& launcher_items = loaded.configuration.tabs.front().items;
         REQUIRE(launcher_items.size() >= 3);
         REQUIRE(launcher_items[2].launch.has_value());
-        CHECK(launcher_items[2].launch->target == text(program / "LauncherIconBrowser.exe"));
+        CHECK(jmd::operator+(launcher_items[2].launch->target) == text(program / "LauncherIconBrowser.exe"));
         const auto configuration_folder = std::ranges::find_if(launcher_items, [](const auto& item) {
-            return item.label == "Configuration folder";
+            return item.label == u8"Configuration folder";
         });
         REQUIRE(configuration_folder != launcher_items.end());
         CHECK(configuration_folder->icon_source == launcher::IconSource{launcher::PeResourceIcon{
@@ -1809,17 +1809,17 @@ TEST_CASE("Starter tools, HTML guides and quoted examples follow the shipped pro
                 REQUIRE(item.launch.has_value());
                 const auto& action = *item.launch;
                 CAPTURE(item.label, action.target);
-                if (action.handler == "configuration_editor") {
+                if (action.handler == u8"configuration_editor") {
                     CHECK(action.arguments.empty());
-                    edit_targets.push_back(action.target);
+                    edit_targets.emplace_back(jmd::operator+(action.target));
                 } else if (!action.arguments.empty()) {
-                    REQUIRE(action.target == text(program / "Launcher.exe"));
-                    REQUIRE(action.arguments == '"' + text(program / "examples/demo_many_colors.toml") + '"');
+                    REQUIRE(jmd::operator+(action.target) == text(program / "Launcher.exe"));
+                    REQUIRE(jmd::operator+(action.arguments) == '"' + text(program / "examples/demo_many_colors.toml") + '"');
                     ++demo_count;
                 } else {
-                    REQUIRE((std::ranges::find(program_targets, action.target) != program_targets.end() ||
-                        std::ranges::find(windows_targets, action.target) != windows_targets.end()));
-                    if (std::ranges::find(html_targets, action.target) != html_targets.end()) {
+                    REQUIRE((std::ranges::find(program_targets, jmd::operator+(action.target)) != program_targets.end() ||
+                        std::ranges::find(windows_targets, jmd::operator+(action.target)) != windows_targets.end()));
+                    if (std::ranges::find(html_targets, jmd::operator+(action.target)) != html_targets.end()) {
                         ++html_count;
                     }
                 }

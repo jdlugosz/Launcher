@@ -47,13 +47,15 @@ std::string utf8(std::wstring_view source) {
     return result;
 }
 
-std::wstring wide(std::string_view source) {
+std::wstring wide(std::u8string_view source) {
     if (source.empty()) { return {}; }
-    if (source.size() > maximum_scenario_bytes || source.find('\0') != source.npos) { throw std::runtime_error("Invalid scenario text."); }
-    const int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, source.data(), static_cast<int>(source.size()), nullptr, 0);
+    if (source.size() > maximum_scenario_bytes || source.contains(u8'\0')) { throw std::runtime_error("Invalid scenario text."); }
+    const auto bytes = jmd::operator+(source);
+    const auto length = static_cast<int>(bytes.size());
+    const int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(), length, nullptr, 0);
     if (!count) { throw std::system_error(GetLastError(), std::system_category(), "Scenario UTF-8"); }
     std::wstring result(count, L'\0');
-    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, source.data(), static_cast<int>(source.size()), result.data(), count)) {
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(), length, result.data(), count)) {
         throw std::system_error(GetLastError(), std::system_category(), "Scenario UTF-8");
     }
     return result;
@@ -70,6 +72,10 @@ std::string json(std::string_view text) {
     return result + '"';
 }
 
+std::string json(std::u8string_view text) {
+    return json(jmd::operator+(text));
+}
+
 bool identifier(std::string_view text, std::size_t maximum = 48) {
     return !text.empty() && text.size() <= maximum && std::ranges::all_of(text, [](unsigned char c) {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-';
@@ -83,12 +89,12 @@ void check_keys(const toml::table& table, std::initializer_list<std::string_view
     }
 }
 
-std::string text(const toml::table& table, std::string_view key, std::string fallback = {}) {
+std::u8string text(const toml::table& table, std::string_view key, std::u8string fallback = {}) {
     const auto* node = table.get(key);
     if (!node) { return fallback; }
-    const auto value = node->value<std::string>();
-    if (!value || value->find('\0') != value->npos) { throw std::runtime_error("Invalid scenario string: " + std::string(key)); }
-    return *value;
+    auto value = node->value<std::u8string>();
+    if (!value || value->contains(u8'\0')) { throw std::runtime_error("Invalid scenario string: " + std::string(key)); }
+    return std::move(*value);
 }
 
 std::uint32_t number(const toml::table& table, std::string_view key, std::uint32_t fallback, std::uint32_t maximum) {
@@ -255,8 +261,8 @@ Handle event(const std::wstring& name, void* security, bool signaled) {
 }
 
 struct Attempt final {
-    std::string outcome;
-    std::string gate_stage;
+    std::u8string outcome;
+    std::u8string gate_stage;
     DWORD error = ERROR_BAD_NETPATH;
     std::optional<std::uint32_t> fail_after_entries;
     bool gated = false;
@@ -267,7 +273,7 @@ struct Attempt final {
 };
 
 struct Search final {
-    std::string id;
+    std::u8string id;
     VersionSearchKey key;
     fs::path path;
     fs::path fixture;
@@ -280,10 +286,10 @@ struct CursorFault final {
     std::optional<std::uint32_t> fail_after;
     std::uint32_t entries = 0;
     DWORD error;
-    std::string gate_stage;
+    std::u8string gate_stage;
     std::function<void()> gate;
     bool gate_reached = false;
-    void reach(std::string_view stage) {
+    void reach(std::u8string_view stage) {
         if (stage == gate_stage && !std::exchange(gate_reached, true)) { gate(); }
     }
 };
@@ -294,7 +300,7 @@ public:
         : native_(std::move(native)), fault_(std::move(fault)) {}
     std::expected<std::optional<TargetDirectoryEntry>, std::error_code> next() override {
         // The native cursor and Find handle already exist at this boundary.
-        fault_->reach("cursor");
+        fault_->reach(u8"cursor");
         if (fault_->fail_after && fault_->entries >= *fault_->fail_after) {
             return std::unexpected(std::error_code(static_cast<int>(fault_->error), std::system_category()));
         }
@@ -336,12 +342,12 @@ public:
     }
     std::expected<std::optional<TargetVersion>, std::error_code> read_metadata(const fs::path& path) override {
         fixture_path(path, fixture_);
-        fault_->reach("metadata");
+        fault_->reach(u8"metadata");
         return native_->read_metadata(path);
     }
     std::expected<std::optional<TargetVersion>, std::error_code> read_metadata(const fs::path& path, const TargetScanLimits& limits) override {
         fixture_path(path, fixture_);
-        fault_->reach("metadata");
+        fault_->reach(u8"metadata");
         return native_->read_metadata(path, limits);
     }
 private:
@@ -357,7 +363,7 @@ struct VersionScenarios::Impl final {
     fs::path fixture;
     fs::path configuration;
     fs::path output;
-    std::string instance;
+    std::u8string instance;
     std::map<VersionSearchKey, Search> searches;
     std::mutex mutex;
     std::ofstream trace;
@@ -396,18 +402,18 @@ struct VersionScenarios::Impl final {
             }
             record("released", identity);
         };
-        if (attempt->gate_stage == "before") { gate(); }
-        if (attempt->outcome == "throw") { throw std::runtime_error("Injected scenario scanner exception."); }
+        if (attempt->gate_stage == u8"before") { gate(); }
+        if (attempt->outcome == u8"throw") { throw std::runtime_error("Injected scenario scanner exception."); }
         TargetVersionScanResult result;
-        if (attempt->outcome == "failed") {
+        if (attempt->outcome == u8"failed") {
             result.status = TargetScanStatus::failed;
         } else {
             FaultSource source(search->fixture, *attempt, gate);
             result = key.kind == VersionSearchKind::adobe_catalog ? scan_adobe_cc_detailed(search->path, source) :
                 scan_target_versions_detailed(search->path, source);
-            if (attempt->outcome == "incomplete") { result.status = TargetScanStatus::incomplete; }
+            if (attempt->outcome == u8"incomplete") { result.status = TargetScanStatus::incomplete; }
         }
-        if (attempt->outcome == "failed" || attempt->outcome == "incomplete") {
+        if (attempt->outcome == u8"failed" || attempt->outcome == u8"incomplete") {
             if (result.diagnostics.size() < 64) {
                 result.diagnostics.push_back({TargetScanOperation::enumerate, search->path,
                     {static_cast<int>(attempt->error), std::system_category()}});
@@ -432,12 +438,12 @@ std::shared_ptr<VersionScenarios> VersionScenarios::load(const fs::path& scenari
     require_fixture_marker(impl->fixture, impl->files);
     const auto table = config_text_builder(scenario, impl->files).parse();
     check_keys(table, {"schema_version", "instance", "configuration", "output_directory", "dispatch", "notifications", "searches"});
-    if (number(table, "schema_version", 0, 1) != 1 || text(table, "dispatch") != "capture-only") {
+    if (number(table, "schema_version", 0, 1) != 1 || text(table, "dispatch") != u8"capture-only") {
         throw std::runtime_error("Scenario schema 1 and capture-only dispatch are required.");
     }
     impl->instance = text(table, "instance");
     impl->notifications = flag(table, "notifications");
-    if (!identifier(impl->instance)) { throw std::runtime_error("Invalid scenario instance."); }
+    if (!identifier(jmd::operator+(impl->instance))) { throw std::runtime_error("Invalid scenario instance."); }
     impl->configuration = fs::path(wide(text(table, "configuration"))).lexically_normal();
     fixture_path(impl->configuration, impl->fixture);
     if (fs::canonical(impl->configuration) != fs::canonical(explicit_configuration)) {
@@ -463,7 +469,7 @@ std::shared_ptr<VersionScenarios> VersionScenarios::load(const fs::path& scenari
         check_keys(*description, {"id", "provider", "path", "fixture_directory", "attempts"});
         Search search;
         search.id = text(*description, "id");
-        if (!identifier(search.id)) { throw std::runtime_error("Invalid scenario search ID."); }
+        if (!identifier(jmd::operator+(search.id))) { throw std::runtime_error("Invalid scenario search ID."); }
         search.path = fs::path(wide(text(*description, "path")));
         if (!search.path.is_absolute()) { throw std::runtime_error("Scenario search paths must be absolute."); }
         search.explicit_fixture = description->contains("fixture_directory");
@@ -471,9 +477,9 @@ std::shared_ptr<VersionScenarios> VersionScenarios::load(const fs::path& scenari
         if (search.explicit_fixture) { explicit_fixture_path(search.path); }
         search.path = normalize_target_version_pattern(std::move(search.path));
         fixture_path(search.path, search.fixture);
-        const auto provider = text(*description, "provider", "target");
-        if (provider == "adobe") { search.key.kind = VersionSearchKind::adobe_catalog; }
-        else if (provider == "target") {
+        const auto provider = text(*description, "provider", u8"target");
+        if (provider == u8"adobe") { search.key.kind = VersionSearchKind::adobe_catalog; }
+        else if (provider == u8"target") {
             auto key = search.path.native();
             CharLowerBuffW(key.data(), static_cast<DWORD>(key.size()));
             search.key.locations.push_back(std::move(key));
@@ -486,15 +492,15 @@ std::shared_ptr<VersionScenarios> VersionScenarios::load(const fs::path& scenari
             if (!detail) { throw std::runtime_error("A scenario attempt must be a table."); }
             check_keys(*detail, {"outcome", "gate", "gate_stage", "error", "fail_after_entries"});
             Attempt attempt;
-            attempt.outcome = text(*detail, "outcome", "native");
-            if (attempt.outcome != "native" && attempt.outcome != "failed" && attempt.outcome != "incomplete" && attempt.outcome != "throw") {
+            attempt.outcome = text(*detail, "outcome", u8"native");
+            if (attempt.outcome != u8"native" && attempt.outcome != u8"failed" && attempt.outcome != u8"incomplete" && attempt.outcome != u8"throw") {
                 throw std::runtime_error("Unknown scenario outcome.");
             }
-            attempt.gate_stage = text(*detail, "gate_stage", "before");
-            if (attempt.gate_stage != "before" && attempt.gate_stage != "cursor" && attempt.gate_stage != "metadata") {
+            attempt.gate_stage = text(*detail, "gate_stage", u8"before");
+            if (attempt.gate_stage != u8"before" && attempt.gate_stage != u8"cursor" && attempt.gate_stage != u8"metadata") {
                 throw std::runtime_error("Scenario gate_stage must be before, cursor, or metadata.");
             }
-            if (attempt.gate_stage != "before" && (attempt.outcome == "failed" || attempt.outcome == "throw")) {
+            if (attempt.gate_stage != u8"before" && (attempt.outcome == u8"failed" || attempt.outcome == u8"throw")) {
                 throw std::runtime_error("Forced scenario failures require a before gate.");
             }
             attempt.gated = flag(*detail, "gate");

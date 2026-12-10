@@ -45,9 +45,9 @@ Catalog::Snapshot snapshot(std::vector<launcher::TargetVersion> versions) {
     return std::make_shared<const std::vector<launcher::TargetVersion>>(std::move(versions));
 }
 
-launcher::LaunchAction adobe_action(std::string product, bool include_beta = true) {
+launcher::LaunchAction adobe_action(std::u8string product, bool include_beta = true) {
     launcher::LaunchAction action;
-    action.handler = "adobeCC";
+    action.handler = u8"adobeCC";
     action.target = std::move(product);
     action.include_beta = include_beta;
     return action;
@@ -81,7 +81,7 @@ TEST_CASE("Generic item catalog retains the adopted search list and version orde
         edition(L"Editor", 5, L"C:\\Tools\\5\\Editor.exe"),
         edition(L"Editor", 4, L"C:\\Tools\\4\\Editor.exe")});
     launcher::LaunchAction action;
-    action.target = "C:\\Tools\\*\\Editor.exe";
+    action.target = u8"C:\\Tools\\*\\Editor.exe";
     action.include_beta = false;
     const Catalog catalog(action, source);
     REQUIRE(catalog.size() == 2);
@@ -104,7 +104,7 @@ TEST_CASE("Adobe item catalog filters products once and separates menu availabil
         edition(L"Adobe Photoshop 2026 (Beta)", 26, L"C:\\Adobe\\Photoshop Beta\\Photoshop.exe", true),
         edition(L"Adobe Photoshop 2025", 25, L"C:\\Adobe\\Photoshop 2025\\Photoshop.exe"),
         edition(L"Adobe Photoshop 2025", 25, L"c:\\adobe\\photoshop 2025\\PHOTOSHOP.EXE")});
-    const Catalog catalog(adobe_action("Photoshop", false), source);
+    const Catalog catalog(adobe_action(u8"Photoshop", false), source);
     REQUIRE(catalog.size() == 3);
     CHECK(catalog.multiple());
     CHECK(catalog.snapshot() == source);
@@ -123,7 +123,7 @@ TEST_CASE("Adobe item catalog filters products once and separates menu availabil
     CHECK(beta.version == &catalog.versions().front());
     CHECK(beta.version->beta);
 
-    const Catalog with_beta(adobe_action("Photoshop"), source);
+    const Catalog with_beta(adobe_action(u8"Photoshop"), source);
     CHECK(with_beta.latest() == &with_beta.versions().front());
     const Catalog copied = catalog;
     CHECK(copied.snapshot() == source);
@@ -135,14 +135,14 @@ TEST_CASE("Explicit Adobe Beta product remains eligible when include_beta is fal
     const auto source = snapshot({
         edition(L"Adobe Premiere Pro 2025", 25, L"C:\\Adobe\\Premiere 2025\\Premiere.exe"),
         edition(L"Adobe Premiere Pro 2026 (Beta)", 26, L"C:\\Adobe\\Premiere Beta\\Premiere.exe", true)});
-    const Catalog catalog(adobe_action("Premiere (Beta)", false), source);
+    const Catalog catalog(adobe_action(u8"Premiere (Beta)", false), source);
     REQUIRE(catalog.size() == 1);
     REQUIRE(catalog.latest());
     CHECK(catalog.latest()->beta);
     CHECK(catalog.select().state == State::available);
     CHECK(catalog.find(source->front().executable) == nullptr);
 
-    const Catalog stable_only(adobe_action("Premiere", false), snapshot({source->back()}));
+    const Catalog stable_only(adobe_action(u8"Premiere", false), snapshot({source->back()}));
     CHECK(stable_only.size() == 1);
     CHECK(stable_only.latest() == nullptr);
     CHECK(stable_only.select().state == State::no_eligible_version);
@@ -176,6 +176,6 @@ TEST_CASE("Pinned item selection compares exact paths without silently following
 
 TEST_CASE("Adobe item catalog rejects malformed product text", "[item-version-catalog]") {
     const auto source = snapshot({});
-    CHECK_THROWS_AS(Catalog(adobe_action(std::string("Photoshop\0suffix", 16)), source), std::invalid_argument);
-    CHECK_THROWS_AS(Catalog(adobe_action(std::string("\xff")), source), std::invalid_argument);
+    CHECK_THROWS_AS(Catalog(adobe_action(std::u8string(u8"Photoshop\0suffix", 16)), source), std::invalid_argument);
+    CHECK_THROWS_AS(Catalog(adobe_action(std::u8string(1, char8_t{0xff})), source), std::invalid_argument);
 }

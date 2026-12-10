@@ -10,6 +10,7 @@ import std;
 #endif
 
 #include "launcher/config.hpp"
+#include "launcher/jmd_files.hpp"
 #if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
 import launcher.icons;
 #else
@@ -66,7 +67,7 @@ int wmain(int count, wchar_t** arguments)
                 bool visible = false;
                 for (std::size_t alpha = 3; alpha < pixels.size(); alpha += 4) { visible |= pixels[alpha] != 0; }
                 if (!visible) { throw std::runtime_error("Resource decoded to entirely transparent pixels"); }
-                std::cout << index++ << ": " << item.label << ", " << bytes.size() << " bytes, "
+                std::cout << index++ << ": " << jmd::operator+(item.label) << ", " << bytes.size() << " bytes, "
                     << (icons::is_svg_image(bytes) ? "SVG/LunaSVG" : "WIC") << ", 48x48 visible pixels\n";
             }
         }

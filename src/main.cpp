@@ -279,6 +279,11 @@ std::wstring utf16(std::string_view text)
     return result;
 }
 
+std::wstring utf16(std::u8string_view text)
+{
+    return utf16(jmd::operator+(text));
+}
+
 std::string utf8(std::wstring_view text)
 {
     if (text.empty()) {
@@ -969,7 +974,7 @@ public:
                     patterns->try_emplace(*key, key->kind == launcher::VersionSearchKind::target_pattern
                         ? *launcher::version_target_pattern(*item.launch, config_directory_) : std::filesystem::path{});
                 }
-                if (item.shift_launch && item.shift_launch->handler == "adobeCC") {
+                if (item.shift_launch && item.shift_launch->handler == u8"adobeCC") {
                     patterns->try_emplace(launcher::adobe_cc_search_key(*item.shift_launch, config_directory_), std::filesystem::path{});
                 }
             }
@@ -1509,7 +1514,7 @@ private:
         bool saw_status_recovery = false;
         unsigned preset_loads = 0;
         std::vector<launcher::AdjustmentPreset> presets{
-            {"Empty", std::nullopt}, {"Normal", launcher::RuntimeAdjustments{1.5, 1.25, 1, 0.15, 7U, 1.6}}};
+            {u8"Empty", std::nullopt}, {u8"Normal", launcher::RuntimeAdjustments{1.5, 1.25, 1, 0.15, 7U, 1.6}}};
         bool failed = false;
         HWND test_dialog = nullptr;
         const auto status_border = [](HWND label) -> COLORREF {
@@ -1602,8 +1607,8 @@ private:
         callbacks.default_icon_spacing_px = [this] { return configuration_.grid.icon_spacing_px.value_or(8); };
         callbacks.default_thickness_dip = [this] { return configuration_.appearance.thickness_dip; };
         callbacks.load_presets = [&] { ++preset_loads; return presets; };
-        callbacks.store_preset = [&](std::string_view name, const launcher::RuntimeAdjustments& candidate, std::wstring&) {
-            if (name != "Empty" || candidate.text_scale != 1.5 || candidate.icon_scale != 1.25 ||
+        callbacks.store_preset = [&](std::u8string_view name, const launcher::RuntimeAdjustments& candidate, std::wstring&) {
+            if (name != u8"Empty" || candidate.text_scale != 1.5 || candidate.icon_scale != 1.25 ||
                 candidate.icon_spacing_px != 7U || candidate.thickness_dip != 0.6 || candidate.edge_position != 0.15) {
                 failed = true;
             }
@@ -3049,12 +3054,12 @@ private:
         const auto saved_controller = peek_;
         const auto saved_tab = active_tab_;
         const bool required_sample = configuration_.tabs.size() == 4 &&
-            ((configuration_.tabs[0].name == "General" &&
-              configuration_.tabs[1].name == "Documents and References" &&
-              configuration_.tabs[2].name == "Links") ||
-             (configuration_.tabs[0].name == "General utilities" &&
-              configuration_.tabs[1].name == "Documents and reference material" &&
-              configuration_.tabs[2].name == "An empty page"));
+            ((configuration_.tabs[0].name == u8"General" &&
+              configuration_.tabs[1].name == u8"Documents and References" &&
+              configuration_.tabs[2].name == u8"Links") ||
+             (configuration_.tabs[0].name == u8"General utilities" &&
+              configuration_.tabs[1].name == u8"Documents and reference material" &&
+              configuration_.tabs[2].name == u8"An empty page"));
         const auto verify = [&]() -> HRESULT {
             struct Region final {
                 HRGN value = CreateRectRgn(0, 0, 0, 0);
@@ -3272,7 +3277,7 @@ private:
                 requested = numbered_display->source_name;
             }
         } else {
-            requested = utf16(std::get<std::string>(configuration_.dock.display));
+            requested = utf16(std::get<std::u8string>(configuration_.dock.display));
         }
         if (numbered_display && monitor_.numbered_target && !initial && !allow_fallback &&
                 numbered_display->target != *monitor_.numbered_target) {
@@ -3307,7 +3312,7 @@ private:
         if (selected == nullptr) {
             if (initial) {
                 const std::string description = requested_number ? "number " + std::to_string(*requested_number)
-                    : "'" + std::get<std::string>(configuration_.dock.display) + "'";
+                    : "'" + std::string(jmd::operator+(std::get<std::u8string>(configuration_.dock.display))) + "'";
                 throw launcher::ConfigError("Configured display " + description +
                     " is unavailable. Use a display number from Windows Settings, " +
                     "a device name listed in launcher.log, or 'primary'.");
@@ -4085,10 +4090,10 @@ private:
         auto target = utf16(item.launch->target);
         // This path is deliberately lexical; no version resource or Shell
         // provider is consulted while the initial presentation is unavailable.
-        if (item.launch->handler == "shell" && target.find(L':') == 1) {
+        if (item.launch->handler == u8"shell" && target.find(L':') == 1) {
             return std::filesystem::path(target).filename().wstring();
         }
-        if (item.launch->handler == "shell" && target.find(L':') == std::wstring::npos) {
+        if (item.launch->handler == u8"shell" && target.find(L':') == std::wstring::npos) {
             const auto filename = std::filesystem::path(target).filename().wstring();
             if (!filename.empty()) { return filename; }
         }
@@ -4968,7 +4973,7 @@ private:
     std::optional<launcher::VersionSearchKey> version_search(const launcher::Item& item) const
     {
         if (!item.launch) { return std::nullopt; }
-        if (item.launch->handler == "adobeCC") { return launcher::adobe_cc_search_key(*item.launch, config_directory_); }
+        if (item.launch->handler == u8"adobeCC") { return launcher::adobe_cc_search_key(*item.launch, config_directory_); }
         if (const auto pattern = launcher::version_target_pattern(*item.launch, config_directory_)) {
             auto identity = launcher::normalize_target_version_pattern(*pattern).native();
             CharLowerBuffW(identity.data(), static_cast<DWORD>(identity.size()));
@@ -4982,7 +4987,7 @@ private:
         std::vector<launcher::VersionSearchKey> keys;
         for (const auto& item : configuration_.tabs[active_tab_].items) {
             if (const auto key = version_search(item); key && std::find(keys.begin(), keys.end(), *key) == keys.end()) { keys.push_back(*key); }
-            if (item.shift_launch && item.shift_launch->handler == "adobeCC") {
+            if (item.shift_launch && item.shift_launch->handler == u8"adobeCC") {
                 const auto adobe = launcher::adobe_cc_search_key(*item.shift_launch, config_directory_);
                 if (std::find(keys.begin(), keys.end(), adobe) == keys.end()) { keys.push_back(adobe); }
             }
@@ -5144,8 +5149,8 @@ private:
             const auto latest = installation ? std::optional<launcher::TargetVersion>(*installation)
                 : selected_item_version(item);
             if (!latest) { return std::nullopt; }
-            action.handler = "shell";
-            action.target = utf8(latest->executable.wstring());
+            action.handler = u8"shell";
+            action.target = latest->executable.u8string();
             action.include_beta = false;
             action.root_paths.clear();
         }
@@ -5293,7 +5298,7 @@ private:
         for (const auto& tab : configuration_.tabs) {
             for (const auto& item : tab.items) {
                 for (const auto* action : {&item.launch, &item.shift_launch}) {
-                    if (!*action || (*action)->handler != "adobeCC") { continue; }
+                    if (!*action || (*action)->handler != u8"adobeCC") { continue; }
                     if (launcher::adobe_cc_search_key(**action, config_directory_) != key) { continue; }
                     const auto target = utf16((*action)->target);
                     if (std::find(reported_adobe_targets_.begin(), reported_adobe_targets_.end(), std::pair{key, target}) == reported_adobe_targets_.end() &&
@@ -5601,7 +5606,7 @@ private:
     HRESULT verify_installed_versions()
     {
         launcher::Item missing;
-        missing.launch = launcher::LaunchAction{"adobeCC", "Adobe nonexistent fixture product"};
+        missing.launch = launcher::LaunchAction{u8"adobeCC", u8"Adobe nonexistent fixture product"};
         if (resolved_item_action(missing)) { return E_FAIL; }
         for (const auto& icon : icons_) {
             const auto& item = configuration_.tabs[active_tab_].items.at(icon.item_index);
@@ -5612,7 +5617,7 @@ private:
             if (action.has_value() != latest.has_value() || icon.tooltip != expected_tip) { return E_FAIL; }
             if (action) {
                 const auto prepared = launcher::prepare_launch_action(*action, config_directory_);
-                if (action->handler != "shell" || !prepared.action ||
+                if (action->handler != u8"shell" || !prepared.action ||
                         prepared.action->target != latest->executable.wstring()) {
                     return E_FAIL;
                 }
@@ -5648,8 +5653,8 @@ private:
             }
             for (std::size_t index = 0; index < versions.size(); ++index) {
                 auto configured = item;
-                configured.launch->arguments = "\"test project with spaces\"";
-                configured.launch->working_directory = "Tests";
+                configured.launch->arguments = u8"\"test project with spaces\"";
+                configured.launch->working_directory = u8"Tests";
                 configured.launch->show = launcher::LaunchShow::minimized;
                 const auto pinned = resolved_item_action(configured, &versions[index]);
                 const bool selected = latest && versions[index].executable == latest->executable;
@@ -5795,8 +5800,8 @@ private:
             return result;
         };
         const auto frozen_menu_text = menu_text();
-        clicked.launch->arguments = "\"queued project with spaces\"";
-        clicked.launch->working_directory = "Queued project directory";
+        clicked.launch->arguments = u8"\"queued project with spaces\"";
+        clicked.launch->working_directory = u8"Queued project directory";
         clicked.launch->show = launcher::LaunchShow::minimized;
         smoke_cached_launch_.reset();
         smoke_cached_launch_label_.clear();
@@ -6186,7 +6191,7 @@ private:
         // on the UI thread. Its explicit action is prepared by this worker.
         const auto prepared = snapshot && snapshot->action ? std::optional(*snapshot) : std::nullopt;
         const auto directory = config_directory_;
-        const auto editor = action.handler == "configuration_editor" ? std::optional(configuration_.configuration_editor) : std::nullopt;
+        const auto editor = action.handler == u8"configuration_editor" ? std::optional(configuration_.configuration_editor) : std::nullopt;
 #if LAUNCHER_VERSION_TEST_HOOKS
         const auto scenario = scenario_;
 #endif
@@ -6218,8 +6223,9 @@ private:
                 }
                 completion->ready.store(true, std::memory_order_release);
             });
-            log_.write("Launch requested: label=", item.label, "; handler=", action.handler,
-                "; target=", (prepared ? utf8(prepared->action->target) : action.target), ".");
+            const auto native_target = prepared ? utf8(prepared->action->target) : std::string{};
+            const auto logged_target = prepared ? std::string_view(native_target) : jmd::operator+(action.target);
+            log_.write("Launch requested: label=", item.label, "; handler=", action.handler, "; target=", logged_target, ".");
         } catch (const std::exception&) {
             completion->result = {false, ERROR_NOT_ENOUGH_MEMORY, L"Cannot start a launch worker."};
             completion->ready.store(true, std::memory_order_release);
@@ -6515,7 +6521,7 @@ private:
         };
         callbacks.default_thickness_dip = [this] { return configuration_.appearance.thickness_dip; };
         callbacks.load_presets = [this] { return launcher::load_adjustment_presets(runtime_path_, files_); };
-        callbacks.store_preset = [this](std::string_view name, const launcher::RuntimeAdjustments& candidate, std::wstring& error) {
+        callbacks.store_preset = [this](std::u8string_view name, const launcher::RuntimeAdjustments& candidate, std::wstring& error) {
             try {
                 auto snapshot = candidate;
                 snapshot.edge_position = effective_.edge_position;
@@ -6901,7 +6907,7 @@ private:
         else if (choice.command == kVersionPropertiesCommand) { properties(); }
         else if (choice.command >= kVersionConfiguredFirst && choice.command < kVersionShellFirst &&
                 choice.command - kVersionConfiguredFirst < session.item.context_verbs.size()) {
-            launch(session.item.context_verbs[choice.command - kVersionConfiguredFirst].verb);
+            launch(std::string(jmd::operator+(session.item.context_verbs[choice.command - kVersionConfiguredFirst].verb)));
         } else if (choice.shell && choice.shell->shell && choice.shell->shell->owns(choice.command)) {
             const auto canonical = choice.shell->shell->verb(choice.command);
             if (_wcsicmp(canonical.c_str(), L"open") == 0) { launch({}); }
@@ -7097,7 +7103,8 @@ private:
                     launch_icon(index, {}, true, false, &installed_versions[command - kIconVersionFirst]);
                 }
                 else if (command >= kIconConfiguredFirst && command < kIconConfiguredFirst + verb_count) {
-                    launch_icon(index, item.context_verbs[command - kIconConfiguredFirst].verb, true, false, nullptr, &prepared);
+                    const auto& verb = item.context_verbs[command - kIconConfiguredFirst].verb;
+                    launch_icon(index, std::string(jmd::operator+(verb)), true, false, nullptr, &prepared);
                 } else if (lazy.shell && lazy.shell->owns(command)) {
                     const auto canonical = lazy.shell->verb(command);
                     // These two verbs use Launcher preparation to retain arguments
@@ -7198,7 +7205,7 @@ private:
 
         // Simulate the wake interval when Windows hasn't reported the
         // configured monitor yet, without changing the host display setup.
-        auto display = std::exchange(configuration_.dock.display, "Launcher smoke test: missing display");
+        auto display = std::exchange(configuration_.dock.display, u8"Launcher smoke test: missing display");
         display_change_at_ = GetTickCount64() - kDisplaySettleMs;
         SendMessageW(window_, WM_TIMER, kDisplayRefreshTimer, 0);
         configuration_.dock.display = std::move(display);

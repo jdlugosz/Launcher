@@ -8,6 +8,6 @@
 
 namespace launcher {
 
-std::string expand_environment_text(std::string_view text);
+std::u8string expand_environment_text(std::u8string_view text);
 
 } // namespace launcher

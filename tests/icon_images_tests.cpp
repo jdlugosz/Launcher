@@ -419,7 +419,7 @@ TEST_CASE("The ordinary Shell executable icon prefers a renderable SVG APP_ICON"
     request.item.icon_explicit = true;
     request.item.icon_source = resource;
     request.item.launch.emplace();
-    request.item.launch->target = "Original location */tool.exe";
+    request.item.launch->target = u8"Original location */tool.exe";
     request.source = resource;
     request.action = request.item.launch;
     const auto selected = path.u8string();

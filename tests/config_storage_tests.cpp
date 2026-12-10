@@ -176,7 +176,7 @@ TEST_CASE("First startup seeds and validates the user configuration", "[config][
     const auto result = launcher::ensure_user_configuration(directory, bundled);
     REQUIRE(result == directory / "Launcher.toml");
     REQUIRE(read_bytes(result) == source);
-    REQUIRE(launcher::load_configuration(result).tabs[0].name == "General");
+    REQUIRE(launcher::load_configuration(result).tabs[0].name == u8"General");
     require_only_configuration(directory);
 }
 
@@ -319,7 +319,7 @@ TEST_CASE("Selected configuration text remains authoritative after pathname repl
     write_bytes(path, "[[ invalid replacement");
     const auto loaded = launcher::load_configuration_files(std::move(*source), files);
     REQUIRE(loaded.configuration.tabs.size() == 1);
-    REQUIRE(loaded.configuration.tabs.front().name == "General");
+    REQUIRE(loaded.configuration.tabs.front().name == u8"General");
 }
 
 TEST_CASE("Configuration loaders reject embedded NUL before resolving a filename", "[config][storage][arguments]") {
@@ -334,13 +334,13 @@ TEST_CASE("Configuration loaders reject embedded NUL before resolving a filename
     SECTION("Single-configuration convenience loader") {
         const auto loaded = launcher::load_configuration(path);
         REQUIRE(loaded.tabs.size() == 1);
-        REQUIRE(loaded.tabs.front().name == "General");
+        REQUIRE(loaded.tabs.front().name == u8"General");
         REQUIRE_THROWS_AS(launcher::load_configuration(invalid_path), launcher::ConfigError);
     }
     SECTION("Three-argument configuration-files loader") {
         const auto loaded = launcher::load_configuration_files(path, {}, {});
         REQUIRE(loaded.configuration.tabs.size() == 1);
-        REQUIRE(loaded.configuration.tabs.front().name == "General");
+        REQUIRE(loaded.configuration.tabs.front().name == u8"General");
         REQUIRE_THROWS_AS(launcher::load_configuration_files(invalid_path, {}, {}), launcher::ConfigError);
     }
 }
@@ -495,7 +495,7 @@ TEST_CASE("Configuration recovery chooses the installed starter only in installe
         REQUIRE_FALSE(fs::exists(installed_files.runtime_path(demo_configuration)));
         const auto loaded = launcher::load_configuration_files(result, installed_files);
         const auto executable = installed_files.executable().u8string();
-        REQUIRE(loaded.configuration.tabs.back().items.front().launch->target == std::string(executable.begin(), executable.end()));
+        REQUIRE(loaded.configuration.tabs.back().items.front().launch->target == executable);
     }
     SECTION("Portable first use retains the original portable starter") {
         result = launcher::ensure_user_configuration(user, portable_template, portable_files);

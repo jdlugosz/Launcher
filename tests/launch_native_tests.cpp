@@ -10,6 +10,7 @@ import std;
 #endif
 
 #include "launcher/launch.hpp"
+#include "launcher/jmd_files.hpp"
 #include "launcher/target_version_scan.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -321,8 +322,12 @@ Receipt read_receipt(const fs::path& path) {
     throw std::runtime_error("Timed out waiting for launch probe receipt");
 }
 
+std::u8string quoted_utf8(const fs::path& path) {
+    return u8'"' + path.u8string() + u8'"';
+}
+
 std::string quoted(const fs::path& path) {
-    return "\"" + utf8(path.wstring()) + "\"";
+    return std::string(jmd::operator+(quoted_utf8(path)));
 }
 
 bool path_has_directory(std::wstring_view path, std::wstring_view expected) noexcept {
@@ -398,37 +403,37 @@ void shortcut(const fs::path& link, const fs::path& target,
 TEST_CASE("Shell targets resolve relative to the selected configuration", "[launch][native]") {
     const Fixture fixture;
     launcher::LaunchAction action;
-    action.target = "Probe folder 资料/Gui probe.exe";
-    action.arguments = "\"a b\" & %literal%";
+    action.target = u8"Probe folder 资料/Gui probe.exe";
+    action.arguments = u8"\"a b\" & %literal%";
     auto prepared = launcher::prepare_launch_action(action, fixture.directory());
     REQUIRE(prepared.result.success);
     REQUIRE(prepared.action);
     CHECK(prepared.action->target == fixture.path(L"Probe folder 资料/Gui probe.exe").wstring());
     CHECK(prepared.action->working_directory == fixture.path(L"Probe folder 资料").wstring());
     CHECK(prepared.action->arguments == L"\"a b\" & %literal%");
-    action.working_directory = "Working folder 资料";
+    action.working_directory = u8"Working folder 资料";
     prepared = launcher::prepare_launch_action(action, fixture.directory());
     REQUIRE(prepared.result.success);
     CHECK(prepared.action->working_directory == fixture.path(L"Working folder 资料").wstring());
 
     action.working_directory.clear();
-    for (const std::string target : {"https://example.invalid/test", "mailto:test@example.invalid",
-            "shell:AppsFolder", "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"}) {
+    for (const auto target : {u8"https://example.invalid/test", u8"mailto:test@example.invalid",
+            u8"shell:AppsFolder", u8"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"}) {
         action.target = target;
         prepared = launcher::prepare_launch_action(action, fixture.directory());
         REQUIRE(prepared.result.success);
-        CHECK(utf8(prepared.action->target) == target);
+        CHECK(utf8(prepared.action->target) == jmd::operator+(target));
         CHECK(prepared.action->working_directory == fixture.directory().wstring());
     }
-    const auto missing = "LauncherUnresolved-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64());
-    for (const auto& target : {missing, missing + ".exe"}) {
+    const auto missing = jmd::to_u8string("LauncherUnresolved-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()));
+    for (const auto& target : {missing, missing + u8".exe"}) {
         action.target = target;
         const auto unresolved = launcher::prepare_launch_action(action, fixture.directory());
         CHECK_FALSE(unresolved.result.success);
         CHECK(unresolved.result.error_code == ERROR_FILE_NOT_FOUND);
         CHECK_FALSE(unresolved.action);
     }
-    action.target = "Utility.lnk";
+    action.target = u8"Utility.lnk";
     prepared = launcher::prepare_launch_action(action, fixture.directory());
     REQUIRE(prepared.result.success);
     CHECK(prepared.action->target == fixture.path(L"Utility.lnk").wstring());
@@ -438,18 +443,18 @@ TEST_CASE("Shell targets resolve relative to the selected configuration", "[laun
 TEST_CASE("Shell launch preparation validates text and preserves handler boundaries", "[launch][native]") {
     const Fixture fixture;
     launcher::LaunchAction action;
-    action.target = "Example.exe";
-    action.handler = "adobe";
+    action.target = u8"Example.exe";
+    action.handler = u8"adobe";
     CHECK(launcher::prepare_launch_action(action, fixture.directory()).result.error_code == ERROR_NOT_SUPPORTED);
-    action.handler = "shell";
-    action.target = std::string("abc\0def", 7);
+    action.handler = u8"shell";
+    action.target = std::u8string(u8"abc\0def", 7);
     CHECK(launcher::prepare_launch_action(action, fixture.directory()).result.error_code == ERROR_INVALID_PARAMETER);
-    action.target = std::string("\xff", 1);
+    action.target = std::u8string(1, char8_t{0xff});
     CHECK(launcher::prepare_launch_action(action, fixture.directory()).result.error_code == ERROR_NO_UNICODE_TRANSLATION);
-    action.target = "C:relative.exe";
+    action.target = u8"C:relative.exe";
     CHECK(launcher::prepare_launch_action(action, fixture.directory()).result.error_code == ERROR_BAD_PATHNAME);
-    action.target = "Example.exe";
-    action.arguments = std::string("abc\0def", 7);
+    action.target = u8"Example.exe";
+    action.arguments = std::u8string(u8"abc\0def", 7);
     CHECK(launcher::prepare_launch_action(action, fixture.directory()).result.error_code == ERROR_INVALID_PARAMETER);
 }
 
@@ -459,9 +464,9 @@ TEST_CASE("Wildcard shell preparation selects the newest target and preserves la
     const auto newest = fixture.file(L"Tools 5.10/Tool.exe");
     fixture.file(L"Tools 99.0/Unrelated.exe");
     launcher::LaunchAction action;
-    action.target = "Tools */Tool.exe";
-    action.arguments = "\"document with spaces\" --literal=%WINDIR%";
-    action.working_directory = "Working folder 资料";
+    action.target = u8"Tools */Tool.exe";
+    action.arguments = u8"\"document with spaces\" --literal=%WINDIR%";
+    action.working_directory = u8"Working folder 资料";
     action.show = launcher::LaunchShow::minimized;
     const auto pattern = launcher::version_target_pattern(action, fixture.directory());
     REQUIRE(pattern);
@@ -482,7 +487,7 @@ TEST_CASE("Wildcard shell preparation selects the newest target and preserves la
 
     fixture.file(L"Standalone 5.9.pdf");
     const auto standalone = fixture.file(L"Standalone 5.10.pdf");
-    action.target = "Standalone *.pdf";
+    action.target = u8"Standalone *.pdf";
     prepared = launcher::prepare_launch_action(action, fixture.directory());
     REQUIRE(prepared.result.success);
     REQUIRE(prepared.action);
@@ -501,7 +506,7 @@ TEST_CASE("Wildcard shortcuts retain the selected shortcut arguments and Start i
     shortcut(old_link, probe, probe.parent_path(), L"\"" + fixture.path(L"Wrong shortcut receipt.bin").wstring() + L"\"");
     shortcut(newest_link, probe, working, L"\"" + receipt.wstring() + L"\" \"newest stored argument\"");
     launcher::LaunchAction action;
-    action.target = "Version */Utility.lnk";
+    action.target = u8"Version */Utility.lnk";
     const auto prepared = launcher::prepare_launch_action(action, fixture.directory());
     REQUIRE(prepared.result.success);
     REQUIRE(prepared.action);
@@ -539,7 +544,7 @@ items = [{target='$P/App */$/LAUNCHER_VERSION_WORD%.pdf'}]
     CHECK(prepared.action->target == newest.wstring());
 
     auto pinned = action;
-    pinned.target = utf8(old.wstring());
+    pinned.target = old.u8string();
     CHECK_FALSE(launcher::version_target_pattern(pinned, fixture.directory()));
     const auto older = launcher::prepare_launch_action(pinned, fixture.directory());
     REQUIRE(older.result.success);
@@ -550,20 +555,20 @@ items = [{target='$P/App */$/LAUNCHER_VERSION_WORD%.pdf'}]
 TEST_CASE("Wildcard target classification preserves virtual targets and reports absent files", "[launch][native][target-versions]") {
     const Fixture fixture;
     launcher::LaunchAction action;
-    for (const std::string target : {"https://example.invalid/search?query=*", "mailto:test@example.invalid?subject=*",
-            "shell:AppsFolder", "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"}) {
+    for (const auto target : {u8"https://example.invalid/search?query=*", u8"mailto:test@example.invalid?subject=*",
+            u8"shell:AppsFolder", u8"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"}) {
         action.target = target;
         CHECK_FALSE(launcher::version_target_pattern(action, fixture.directory()));
         const auto prepared = launcher::prepare_launch_action(action, fixture.directory());
         REQUIRE(prepared.result.success);
         REQUIRE(prepared.action);
-        CHECK(utf8(prepared.action->target) == target);
+        CHECK(utf8(prepared.action->target) == jmd::operator+(target));
     }
-    action.handler = "adobeCC";
-    action.target = "Anything *";
+    action.handler = u8"adobeCC";
+    action.target = u8"Anything *";
     CHECK_FALSE(launcher::version_target_pattern(action, fixture.directory()));
-    action.handler = "shell";
-    action.target = "Missing */Tool.exe";
+    action.handler = u8"shell";
+    action.target = u8"Missing */Tool.exe";
     REQUIRE(launcher::version_target_pattern(action, fixture.directory()));
     const auto missing = launcher::prepare_launch_action(action, fixture.directory());
     CHECK_FALSE(missing.result.success);
@@ -581,8 +586,8 @@ TEST_CASE("Shell launch uses target and working-directory environment expanded w
             "%/Probe folder 资料/Gui probe.exe',working_directory='%" + utf8(variable) + "%/Working folder 资料'}]\n");
     }();
     const auto& action = *configuration.tabs[0].items[0].launch;
-    CHECK(action.target == utf8(fixture.directory().wstring()) + "/Probe folder 资料/Gui probe.exe");
-    CHECK(action.working_directory == utf8(fixture.directory().wstring()) + "/Working folder 资料");
+    CHECK(action.target == fixture.directory().u8string() + u8"/Probe folder 资料/Gui probe.exe");
+    CHECK(action.working_directory == fixture.directory().u8string() + u8"/Working folder 资料");
     const auto prepared = launcher::prepare_launch_action(action, fixture.directory());
     REQUIRE(prepared.result.success);
     REQUIRE(prepared.action);
@@ -603,13 +608,13 @@ items = [
 )");
     const auto& item = config.tabs[0].items[0];
     REQUIRE(item.launch);
-    CHECK(item.launch->target == R"(before-dollar-decoding\%WINDIR%\$/)");
-    CHECK(item.launch->working_directory == R"(before-dollar-decoding\%WINDIR%)");
-    CHECK(item.launch->arguments == "--raw %WINDIR% $/");
+    CHECK(item.launch->target == u8R"(before-dollar-decoding\%WINDIR%\$/)");
+    CHECK(item.launch->working_directory == u8R"(before-dollar-decoding\%WINDIR%)");
+    CHECK(item.launch->arguments == u8"--raw %WINDIR% $/");
     const auto& icon = std::get<launcher::IconGroup>(item.icon_source);
     CHECK(icon.path == fs::path(L"before-dollar-decoding\\%WINDIR%.dll"));
     const auto plain = launcher::parse_configuration("[[tabs]]\nname='Order'\nitems=[{target='%LAUNCHER_ORDER_$$%'}]\n");
-    CHECK(plain.tabs[0].items[0].launch->target == "before-dollar-decoding");
+    CHECK(plain.tabs[0].items[0].launch->target == u8"before-dollar-decoding");
 }
 
 TEST_CASE("Environment replacements reach the final symbol pass without recursive expansion", "[config][paths][expansion-order]") {
@@ -622,7 +627,7 @@ name = 'Order'
 items = [{target='%LAUNCHER_ORDER_TEXT%'}]
 )");
     const auto& action = *config.tabs[0].items[0].launch;
-    CHECK(action.target == R"(%LAUNCHER_ORDER_NESTED%\%WINDIR%\$/\$P)");
+    CHECK(action.target == u8R"(%LAUNCHER_ORDER_NESTED%\%WINDIR%\$/\$P)");
     const Fixture fixture;
     const auto prepared = launcher::prepare_launch_action(action, fixture.directory());
     REQUIRE(prepared.result.success);
@@ -674,9 +679,9 @@ TEST_CASE("Display labels read a renamed executable description through resolved
     const auto probe = fixture.copy_probe(false);
     const auto receipt = fixture.path(L"Label lookup must not launch.bin");
     launcher::LaunchAction action;
-    action.target = utf8(fs::relative(probe, fixture.directory()).wstring());
-    action.arguments = quoted(receipt);
-    action.working_directory = "Working folder 资料";
+    action.target = fs::relative(probe, fixture.directory()).u8string();
+    action.arguments = quoted_utf8(receipt);
+    action.working_directory = u8"Working folder 资料";
     action.show = launcher::LaunchShow::minimized;
     const auto prepared = launcher::prepare_launch_action(action, fixture.directory());
     REQUIRE(prepared.result.success);
@@ -705,27 +710,27 @@ TEST_CASE("Exact catalog preparation preserves launch options without requiring 
     const Fixture fixture;
     const auto nonexistent = fixture.path(L"Not installed 资料\\Selected %literal% program.exe");
     launcher::LaunchAction action;
-    action.target = utf8(nonexistent.wstring());
-    action.arguments = "\"literal arguments 资料\" %UNCHANGED%";
+    action.target = nonexistent.u8string();
+    action.arguments = u8"\"literal arguments 资料\" %UNCHANGED%";
     action.show = launcher::LaunchShow::minimized;
     std::wstring expected_directory = nonexistent.parent_path().wstring();
     SECTION("An observed executable keeps its selected path and parent") {}
     SECTION("A configured relative working directory is resolved lexically beside the configuration") {
-        action.working_directory = "Working folder 资料/../Selected working folder";
+        action.working_directory = u8"Working folder 资料/../Selected working folder";
         expected_directory = fixture.path(L"Selected working folder").wstring();
     }
     SECTION("A shortcut keeps an omitted Start in directory empty") {
-        action.target = utf8(fixture.path(L"Not installed 资料\\Selected shortcut.LNK").wstring());
+        action.target = fixture.path(L"Not installed 资料\\Selected shortcut.LNK").u8string();
         expected_directory.clear();
     }
     SECTION("A configured working directory retains literal percent text") {
-        action.working_directory = "Working %UNCHANGED%";
+        action.working_directory = u8"Working %UNCHANGED%";
         expected_directory = fixture.path(L"Working %UNCHANGED%").wstring();
     }
     const auto prepared = launcher::prepare_exact_target_action(action, fixture.directory());
     REQUIRE(prepared.result.success);
     REQUIRE(prepared.action);
-    CHECK(utf8(prepared.action->target) == action.target);
+    CHECK(utf8(prepared.action->target) == jmd::operator+(action.target));
     CHECK(prepared.action->arguments == L"\"literal arguments 资料\" %UNCHANGED%");
     CHECK(prepared.action->working_directory == expected_directory);
     CHECK(prepared.action->show == launcher::LaunchShow::minimized);
@@ -742,8 +747,8 @@ TEST_CASE("Exact catalog preparation uses the configured directory without furth
     const TemporaryEnvironment outer_value(outer, expected_directory.wstring());
     const auto configuration = launcher::parse_configuration("[[tabs]]\nname='Test'\nitems=[{target='Missing.exe',working_directory='%" + utf8(outer) + "%'}]\n");
     auto action = *configuration.tabs[0].items[0].launch;
-    action.target = utf8(fixture.path(L"Missing.exe").wstring());
-    CHECK(action.working_directory == utf8(expected_directory.wstring()));
+    action.target = fixture.path(L"Missing.exe").u8string();
+    CHECK(action.working_directory == expected_directory.u8string());
     const auto prepared = launcher::prepare_exact_target_action(action, fixture.directory());
     REQUIRE(prepared.result.success);
     REQUIRE(prepared.action);
@@ -755,7 +760,7 @@ TEST_CASE("Exact catalog preparation preserves extended and unavailable UNC path
     for (const auto target : {L"\\\\?\\C:\\Launcher exact fixture\\tool.exe",
             L"\\\\launcher-exact-must-not-be-contacted.invalid\\share\\tool.exe"}) {
         launcher::LaunchAction action;
-        action.target = utf8(target);
+        action.target = jmd::to_u8string(utf8(target));
         const auto prepared = launcher::prepare_exact_target_action(action, fixture.directory());
         REQUIRE(prepared.result.success);
         REQUIRE(prepared.action);
@@ -766,18 +771,18 @@ TEST_CASE("Exact catalog preparation preserves extended and unavailable UNC path
 TEST_CASE("Exact catalog preparation rejects unresolved and malformed actions", "[launch][exact-target]") {
     const Fixture fixture;
     launcher::LaunchAction action;
-    action.target = utf8(fixture.path(L"Missing.exe").wstring());
+    action.target = fixture.path(L"Missing.exe").u8string();
     auto directory = fixture.directory();
-    SECTION("A version handler cannot reenter discovery") { action.handler = "adobeCC"; }
-    SECTION("A wildcard is not a concrete file") { action.target = "C:\\Program *\\tool.exe"; }
-    SECTION("A protocol is not a filesystem item") { action.target = "https://example.invalid/tool.exe"; }
-    SECTION("A Shell namespace is not a filesystem item") { action.target = "shell:AppsFolder"; }
-    SECTION("A relative target cannot trigger lookup") { action.target = "tool.exe"; }
-    SECTION("A drive-relative target is ambiguous") { action.target = "C:tool.exe"; }
+    SECTION("A version handler cannot reenter discovery") { action.handler = u8"adobeCC"; }
+    SECTION("A wildcard is not a concrete file") { action.target = u8"C:\\Program *\\tool.exe"; }
+    SECTION("A protocol is not a filesystem item") { action.target = u8"https://example.invalid/tool.exe"; }
+    SECTION("A Shell namespace is not a filesystem item") { action.target = u8"shell:AppsFolder"; }
+    SECTION("A relative target cannot trigger lookup") { action.target = u8"tool.exe"; }
+    SECTION("A drive-relative target is ambiguous") { action.target = u8"C:tool.exe"; }
     SECTION("A target with NUL must not be truncated") { action.target.push_back('\0'); }
-    SECTION("A target with invalid UTF-8 is invalid") { action.target = "\xc3\x28"; }
-    SECTION("Arguments with invalid UTF-8 are invalid") { action.arguments = "\xc3\x28"; }
-    SECTION("A working directory with NUL must not be truncated") { action.working_directory = std::string("work\0bad", 8); }
+    SECTION("A target with invalid UTF-8 is invalid") { action.target = {char8_t{0xc3}, u8'('}; }
+    SECTION("Arguments with invalid UTF-8 are invalid") { action.arguments = {char8_t{0xc3}, u8'('}; }
+    SECTION("A working directory with NUL must not be truncated") { action.working_directory = std::u8string(u8"work\0bad", 8); }
     SECTION("A show mode must be supported") { action.show = static_cast<launcher::LaunchShow>(99); }
     SECTION("Configuration directories must be absolute") { directory = L"relative configuration"; }
     const auto prepared = launcher::prepare_exact_target_action(action, directory);
@@ -812,7 +817,7 @@ TEST_CASE("Display labels use the pinned App Paths executable after registration
     const AppPathRegistration registration(name);
     registration.target(probe.wstring(), REG_SZ);
     launcher::LaunchAction action;
-    action.target = utf8(name);
+    action.target = jmd::to_u8string(utf8(name));
     const auto prepared = launcher::prepare_launch_action(action, fixture.directory());
     REQUIRE(prepared.result.success);
     REQUIRE(prepared.action);
@@ -840,7 +845,7 @@ TEST_CASE("Display labels fall back to Unicode filenames when executable metadat
     }
     for (const auto& path : {resource_free, malformed, document, fixture.path(L"Missing 资料.exe")}) {
         launcher::LaunchAction action;
-        action.target = utf8(path.wstring());
+        action.target = path.u8string();
         const auto prepared = launcher::prepare_launch_action(action, fixture.directory());
         REQUIRE(prepared.result.success);
         REQUIRE(prepared.action);
@@ -854,14 +859,14 @@ TEST_CASE("Display labels fall back to Unicode filenames when executable metadat
 
 TEST_CASE("Display labels retain protocol and Shell namespace targets literally", "[launch][native][display-label]") {
     const Fixture fixture;
-    for (const std::string target : {"https://example.invalid/test.exe", "mailto:test@example.invalid",
-            "shell:AppsFolder", "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"}) {
+    for (const auto target : {u8"https://example.invalid/test.exe", u8"mailto:test@example.invalid",
+            u8"shell:AppsFolder", u8"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"}) {
         launcher::LaunchAction action;
         action.target = target;
         const auto prepared = launcher::prepare_launch_action(action, fixture.directory());
         REQUIRE(prepared.result.success);
         REQUIRE(prepared.action);
-        CHECK(utf8(launcher::launch_display_label(*prepared.action)) == target);
+        CHECK(utf8(launcher::launch_display_label(*prepared.action)) == jmd::operator+(target));
     }
 }
 
@@ -905,9 +910,9 @@ TEST_CASE("Launching a GUI executable delivers literal arguments and the configu
     const auto probe = fixture.copy_probe(false);
     const auto receipt = fixture.path(L"GUI receipt 资料.bin");
     launcher::LaunchAction action;
-    action.target = utf8(fs::relative(probe, fixture.directory()).wstring());
-    action.working_directory = "Working folder 资料";
-    action.arguments = quoted(receipt) + " \"two words\" \"资料 & reference\" \"\" %literal%";
+    action.target = fs::relative(probe, fixture.directory()).u8string();
+    action.working_directory = u8"Working folder 资料";
+    action.arguments = quoted_utf8(receipt) + u8" \"two words\" \"资料 & reference\" \"\" %literal%";
     const auto result = launcher::launch_action(action, fixture.directory());
     INFO(utf8(result.message));
     REQUIRE(result.success);
@@ -926,11 +931,11 @@ TEST_CASE("Configuration edit launches the selected action with exact file and p
     const auto probe = fixture.copy_probe(false);
     const auto config = fixture.file(L"Settings 资料 {line}.toml");
     const auto receipt = fixture.path(L"Editor receipt.bin");
-    const auto target = utf8(probe.native());
-    const auto receipt_text = utf8(receipt.native());
+    const auto target = probe.u8string();
+    const auto receipt_text = receipt.u8string();
     const launcher::ConfigurationEditor editor{
-        launcher::ConfigurationEditorAction{target, {receipt_text, "plain edit", "{file}"}},
-        launcher::ConfigurationEditorAction{target, {receipt_text, "--goto", "{file}:{line}:{col0}", "{{line}}"}}};
+        launcher::ConfigurationEditorAction{target, {receipt_text, u8"plain edit", u8"{file}"}},
+        launcher::ConfigurationEditorAction{target, {receipt_text, u8"--goto", u8"{file}:{line}:{col0}", u8"{{line}}"}}};
     SECTION("ordinary edit") {
         REQUIRE(launcher::edit_configuration_file(editor, fixture.directory(), config, 0, 0).success);
         const auto report = read_receipt(receipt);
@@ -989,9 +994,9 @@ TEST_CASE("Explicit Shell verbs preserve launch data and reject invalid text", "
     const auto probe = fixture.copy_probe(false);
     const auto receipt = fixture.path(L"Explicit verb receipt 资料.bin");
     launcher::LaunchAction action;
-    action.target = utf8(fs::relative(probe, fixture.directory()).wstring());
-    action.working_directory = "Working folder 资料";
-    action.arguments = quoted(receipt) + " \"two words\" \"资料 & reference\"";
+    action.target = fs::relative(probe, fixture.directory()).u8string();
+    action.working_directory = u8"Working folder 资料";
+    action.arguments = quoted_utf8(receipt) + u8" \"two words\" \"资料 & reference\"";
     const auto prepared = launcher::prepare_launch_action(action, fixture.directory());
     REQUIRE(prepared.result.success);
     REQUIRE(prepared.action);
@@ -1008,7 +1013,7 @@ TEST_CASE("Explicit Shell verbs preserve launch data and reject invalid text", "
     CHECK_FALSE(report.console_attached);
 
     const auto invalid_receipt = fixture.path(L"Invalid verb must not launch.bin");
-    action.arguments = quoted(invalid_receipt);
+    action.arguments = quoted_utf8(invalid_receipt);
     const auto invalid = launcher::launch_action(action, fixture.directory(), 0,
         std::string_view("open\0runas", 10));
     CHECK_FALSE(invalid.success);
@@ -1017,13 +1022,13 @@ TEST_CASE("Explicit Shell verbs preserve launch data and reject invalid text", "
     CHECK(launcher::launch_action(action, fixture.directory(), 0,
         std::string_view("\xff", 1)).error_code == ERROR_NO_UNICODE_TRANSLATION);
 
-    action.target = "https://example.invalid/test";
+    action.target = u8"https://example.invalid/test";
     const auto protocol = launcher::prepare_launch_action(action, fixture.directory());
     REQUIRE(protocol.result.success);
     REQUIRE(protocol.action);
     CHECK_FALSE(launcher::can_run_as_administrator(*protocol.action));
     CHECK(launcher::reveal_launch_target(*protocol.action).error_code == ERROR_NOT_SUPPORTED);
-    action.target = utf8(fixture.path(L"Missing probe.exe").wstring());
+    action.target = fixture.path(L"Missing probe.exe").u8string();
     const auto missing = launcher::prepare_launch_action(action, fixture.directory());
     REQUIRE(missing.result.success);
     REQUIRE(missing.action);
@@ -1039,8 +1044,8 @@ TEST_CASE("Console launches create a console and apply explicit show modes", "[l
         const auto receipt = fixture.path(L"Console receipt " +
             std::to_wstring(static_cast<int>(show)) + L".bin");
         launcher::LaunchAction action;
-        action.target = utf8(probe.wstring());
-        action.arguments = quoted(receipt);
+        action.target = probe.u8string();
+        action.arguments = quoted_utf8(receipt);
         action.show = show;
         const auto result = launcher::launch_action(action, fixture.directory());
         INFO(utf8(result.message));
@@ -1068,7 +1073,7 @@ TEST_CASE("Launching a shortcut preserves its stored arguments and Start in", "[
     const std::wstring arguments = L"\"" + receipt.wstring() + L"\" \"stored link argument\"";
     shortcut(link, probe, working, arguments);
     launcher::LaunchAction action;
-    action.target = utf8(link.filename().wstring());
+    action.target = link.filename().u8string();
     const auto result = launcher::launch_action(action, fixture.directory());
     INFO(utf8(result.message));
     REQUIRE(result.success);
@@ -1081,12 +1086,12 @@ TEST_CASE("Launching a shortcut preserves its stored arguments and Start in", "[
 TEST_CASE("Shell launch failures return a code and message without invoking another handler", "[launch][native]") {
     const Fixture fixture;
     launcher::LaunchAction action;
-    action.target = utf8(fixture.path(L"Missing own probe.exe").wstring());
+    action.target = fixture.path(L"Missing own probe.exe").u8string();
     auto result = launcher::launch_action(action, fixture.directory());
     CHECK_FALSE(result.success);
     CHECK(result.error_code != 0);
     CHECK_FALSE(result.message.empty());
-    action.handler = "future-special-handler";
+    action.handler = u8"future-special-handler";
     result = launcher::launch_action(action, fixture.directory());
     CHECK_FALSE(result.success);
     CHECK(result.error_code == ERROR_NOT_SUPPORTED);
@@ -1102,12 +1107,12 @@ TEST_CASE("Bare executable icons use the configured working directory before App
     const auto local_probe = fixture.path(name);
     REQUIRE(fs::copy_file(registered_probe, local_probe));
     launcher::LaunchAction action;
-    action.target = utf8(name);
+    action.target = jmd::to_u8string(utf8(name));
     const auto prepared = launcher::prepare_launch_action(action, fixture.directory());
     REQUIRE(prepared.result.success);
     CHECK(prepared.action->target == local_probe.wstring());
     const auto receipt = fixture.path(L"Bare executable receipt.bin");
-    action.arguments = quoted(receipt);
+    action.arguments = quoted_utf8(receipt);
     REQUIRE(launcher::launch_action(action, fixture.directory()).success);
     const auto report = read_receipt(receipt);
     CHECK(report.directory == fixture.directory());
@@ -1129,7 +1134,7 @@ TEST_CASE("EXE helper targets launch beside the executable from a separate confi
     REQUIRE(prepared.result.success);
     REQUIRE(prepared.action->target == probe.wstring());
     const auto receipt = fixture.path(L"EXE helper receipt.bin");
-    action.arguments = quoted(receipt);
+    action.arguments = quoted_utf8(receipt);
     REQUIRE(launcher::launch_action(action, fixture.directory()).success);
     const auto report = read_receipt(receipt);
     CHECK(fs::path(report.arguments.front()) == probe);
@@ -1147,12 +1152,12 @@ TEST_CASE("App Paths executables are pinned for launch and metadata", "[launch][
     const auto controlled_path = fixture.path(L"Working folder 资料").wstring();
     registration.path_environment(controlled_path);
     launcher::LaunchAction action;
-    action.target = utf8(name);
+    action.target = jmd::to_u8string(utf8(name));
     const auto prepared = launcher::prepare_launch_action(action, fixture.directory());
     REQUIRE(prepared.result.success);
     CHECK(prepared.action->target == probe.wstring());
     const auto receipt = fixture.path(L"Registered executable receipt.bin");
-    action.arguments = quoted(receipt);
+    action.arguments = quoted_utf8(receipt);
     REQUIRE(launcher::launch_action(action, fixture.directory()).success);
     const auto report = read_receipt(receipt);
     CHECK(fs::path(report.arguments.front()) == probe);
@@ -1207,9 +1212,9 @@ TEST_CASE("Prepared executable dispatch cannot be redirected by later App Paths 
     registration.target(original.wstring(), REG_SZ);
     const auto receipt = fixture.path(L"Pinned executable receipt.bin");
     launcher::LaunchAction action;
-    action.target = utf8(name);
-    action.arguments = quoted(receipt) + " \"same arguments\"";
-    action.working_directory = "Working folder 资料";
+    action.target = jmd::to_u8string(utf8(name));
+    action.arguments = quoted_utf8(receipt) + u8" \"same arguments\"";
+    action.working_directory = u8"Working folder 资料";
     action.show = launcher::LaunchShow::hidden;
     const auto prepared = launcher::prepare_launch_action(action, fixture.directory());
     REQUIRE(prepared.result.success);
@@ -1265,7 +1270,7 @@ TEST_CASE("Wildcard launch targets verify matching components before following t
         REQUIRE(file.good());
     }
     launcher::LaunchAction action;
-    action.target = "Missing */../Version parent.pdf";
+    action.target = u8"Missing */../Version parent.pdf";
     const auto pattern = launcher::version_target_pattern(action, fixture.directory());
     REQUIRE(pattern);
     CHECK(pattern->wstring().find(L"Missing *") != std::wstring::npos);
@@ -1273,7 +1278,7 @@ TEST_CASE("Wildcard launch targets verify matching components before following t
     CHECK_FALSE(missing.result.success);
     CHECK(missing.result.error_code == ERROR_FILE_NOT_FOUND);
     REQUIRE(fs::create_directory(fixture.path(L"Installed 5.2")));
-    action.target = "Installed */../Version parent.pdf";
+    action.target = u8"Installed */../Version parent.pdf";
     const auto prepared = launcher::prepare_launch_action(action, fixture.directory());
     REQUIRE(prepared.result.success);
     REQUIRE(prepared.action);
@@ -1291,12 +1296,12 @@ TEST_CASE("Bare executable icons search quoted PATH entries before App Paths", "
     REQUIRE(fs::copy_file(registered_probe, path_probe));
     const TemporaryEnvironment environment(L"PATH", L"\"" + path_probe.parent_path().wstring() + L"\"");
     launcher::LaunchAction action;
-    action.target = utf8(name);
+    action.target = jmd::to_u8string(utf8(name));
     const auto prepared = launcher::prepare_launch_action(action, fixture.directory());
     REQUIRE(prepared.result.success);
     CHECK(prepared.action->target == path_probe.wstring());
     const auto receipt = fixture.path(L"PATH executable receipt.bin");
-    action.arguments = quoted(receipt);
+    action.arguments = quoted_utf8(receipt);
     REQUIRE(launcher::launch_action(action, fixture.directory()).success);
     const auto report = read_receipt(receipt);
     CHECK(fs::path(report.arguments.front()) == path_probe);

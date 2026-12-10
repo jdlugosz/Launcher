@@ -32,13 +32,16 @@ public:
     // Views need only survive this call; deferred records own their text.
     template<class... Parts>
     void write(std::string_view first, const Parts&... rest) noexcept {
-        const std::string_view parts[]{first, rest...};
+        const std::string_view parts[]{first, bytes(rest)...};
         write_parts(parts);
     }
 
     void result(std::string_view operation, std::int32_t value) noexcept;
 
 private:
+    static std::string_view bytes(std::string_view text) noexcept { return text; }
+    static std::string_view bytes(std::u8string_view text) noexcept { return jmd::operator+(text); }
+
     struct CloseHandle final {
         void operator()(void* handle) const noexcept;
     };

@@ -248,7 +248,7 @@ void choose_preset(HWND dialog, DialogContext& context)
         return;
     }
     const auto& preset = context.presets[static_cast<std::size_t>(index)];
-    const auto name = wide_text(preset.name);
+    const auto name = wide_text(jmd::operator+(preset.name));
     std::wstring error;
     if (context.preset_action == PresetAction::store) {
         if (!preview(dialog, context)) { return; }
@@ -285,7 +285,7 @@ void show_presets(HWND dialog, DialogContext& context, PresetAction action)
     }
     SendDlgItemMessageW(dialog, IDC_PRESET_LIST, LB_RESETCONTENT, 0, 0);
     for (const auto& preset : presets) {
-        const auto label = wide_text(preset.name) + (preset.values ? L"" : L" (empty)");
+        const auto label = wide_text(jmd::operator+(preset.name)) + (preset.values ? L"" : L" (empty)");
         const auto result = SendDlgItemMessageW(dialog, IDC_PRESET_LIST, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
         if (result == LB_ERR || result == LB_ERRSPACE) { throw ConfigError("Could not display the preset list"); }
     }

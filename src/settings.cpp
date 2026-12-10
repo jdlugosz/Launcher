@@ -21,6 +21,7 @@ import std;
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <format>
 #include <initializer_list>
 #include <limits>
 #include <locale>
@@ -155,18 +156,20 @@ fs::path runtime_settings_path(const fs::path& configuration_path) {
 
 namespace {
 
-void validate_identity_text(std::string_view text, std::string_view field, bool allow_empty = true) {
-    if ((!allow_empty && text.empty()) || text.find('\0') != std::string_view::npos) {
+using jmd::operator+;
+
+void validate_identity_text(std::u8string_view text, std::string_view field, bool allow_empty = true) {
+    if ((!allow_empty && text.empty()) || text.contains(u8'\0')) {
         throw ConfigError("Runtime active version '" + std::string(field) + "' must be a " +
             (allow_empty ? "string" : "nonempty string") + " without NUL characters");
     }
 }
 
-std::string identity_string(const toml::table& table, std::string_view key, bool allow_empty = true) {
-    const auto value = table[key].value<std::string>();
+std::u8string identity_string(const toml::table& table, std::string_view key, bool allow_empty = true) {
+    auto value = table[key].value<std::u8string>();
     if (!value) { throw ConfigError("Runtime active version '" + std::string(key) + "' must be a string"); }
     validate_identity_text(*value, key, allow_empty);
-    return *value;
+    return std::move(*value);
 }
 
 bool identity_boolean(const toml::table& table, std::string_view key) {
@@ -195,8 +198,7 @@ const toml::table& identity_table(const toml::table& table, std::string_view key
 fs::path identity_path(const toml::table& table, std::string_view key) {
     // These are already-resolved identity fields, not authored configuration
     // paths. Environment variables and dollar symbols must remain literal.
-    const auto text = identity_string(table, key, false);
-    return fs::path(std::u8string(text.begin(), text.end()));
+    return fs::path(identity_string(table, key, false));
 }
 
 LaunchAction read_identity_launch(const toml::table& table) {
@@ -207,20 +209,20 @@ LaunchAction read_identity_launch(const toml::table& table) {
     launch.arguments = identity_string(table, "arguments");
     launch.working_directory = identity_string(table, "working_directory");
     const auto show = identity_string(table, "show");
-    if (show == "normal") { launch.show = LaunchShow::normal; }
-    else if (show == "hidden") { launch.show = LaunchShow::hidden; }
-    else if (show == "minimized") { launch.show = LaunchShow::minimized; }
+    if (show == u8"normal") { launch.show = LaunchShow::normal; }
+    else if (show == u8"hidden") { launch.show = LaunchShow::hidden; }
+    else if (show == u8"minimized") { launch.show = LaunchShow::minimized; }
     else { throw ConfigError("Runtime active version 'show' must be normal, hidden, or minimized"); }
     launch.include_beta = identity_boolean(table, "include_beta");
     if (const auto* node = table.get("root_path")) {
         const auto* roots = node->as_array();
         if (!roots) { throw ConfigError("Runtime active version 'root_path' must be an array of strings"); }
         for (const auto& entry : *roots) {
-            const auto text = entry.value<std::string>();
-            if (!entry.is_string() || !text || text->empty() || text->find('\0') != std::string::npos) {
+            const auto text = entry.value<std::u8string_view>();
+            if (!text || text->empty() || text->contains(u8'\0')) {
                 throw ConfigError("Runtime active version 'root_path' entries must be nonempty strings without NUL");
             }
-            launch.root_paths.emplace_back(std::u8string(text->begin(), text->end()));
+            launch.root_paths.emplace_back(*text);
         }
     }
     return launch;
@@ -228,7 +230,7 @@ LaunchAction read_identity_launch(const toml::table& table) {
 
 ResourceIdentifier read_identity_resource(const toml::table& table, std::string_view key) {
     const auto* node = table.get(key);
-    if (node && node->is_string()) { return identity_string(table, key, false); }
+    if (node && node->is_string()) { return std::string(+identity_string(table, key, false)); }
     return static_cast<std::uint16_t>(identity_integer(table, key, 65535));
 }
 
@@ -251,7 +253,7 @@ TargetResourceIcon read_identity_resource_selector(const toml::table& table) {
 IconSource read_identity_icon(const toml::table& table) {
     if (table.contains("stock")) {
         known_keys(table, {"stock"}, "runtime active version stock icon");
-        const auto stock = stock_icon_named(identity_string(table, "stock", false));
+        const auto stock = stock_icon_named(+identity_string(table, "stock", false));
         if (!stock) { throw ConfigError("Unknown runtime active version stock icon"); }
         return *stock;
     }
@@ -318,7 +320,7 @@ ActiveVersions read_active_versions(const toml::table& document) {
         auto executable = identity_path(*table, "executable");
         validate_active_executable(executable);
         if (std::ranges::any_of(versions, [&](const ActiveVersion& value) { return value.item == identity; })) {
-            throw ConfigError("Duplicate runtime active version item in tab '" + identity.tab + "'");
+            throw ConfigError(std::format("Duplicate runtime active version item in tab '{}'", +identity.tab));
         }
         versions.push_back({std::move(identity), std::move(executable)});
     }
@@ -402,21 +404,23 @@ std::vector<AdjustmentPreset> read_presets(const toml::table& document) {
     const auto* entries = node->as_array();
     if (!entries) { throw ConfigError("runtime 'preset' must be an array of tables"); }
     std::vector<AdjustmentPreset> presets;
-    std::set<std::string> names;
+    std::set<std::u8string> names;
     for (const auto& entry : *entries) {
         const auto* table = entry.as_table();
         if (!table) { throw ConfigError("Each runtime preset must be a table with a name"); }
         known_keys(*table, {"name", "adjustments", "grid", "dock", "appearance"}, "runtime preset");
-        const auto name = (*table)["name"].value<std::string>();
-        if (!name || name->find_first_not_of(" \t\r\n") == std::string::npos) {
+        auto name = (*table)["name"].value<std::u8string>();
+        if (!name || name->find_first_not_of(u8" \t\r\n") == std::u8string::npos) {
             throw ConfigError("Each runtime preset must have a nonempty string name");
         }
-        if (!names.insert(*name).second) { throw ConfigError("Duplicate runtime preset name: '" + *name + "'"); }
-        AdjustmentPreset preset{*name, std::nullopt};
+        if (!names.insert(*name).second) {
+            throw ConfigError(std::format("Duplicate runtime preset name: '{}'", jmd::operator+(*name)));
+        }
+        AdjustmentPreset preset{std::move(*name), std::nullopt};
         if (table->size() > 1) {
             if (!(*table)["adjustments"]["text_scale"] || !(*table)["adjustments"]["icon_scale"] ||
                 (*table)["adjustments"]["spacing_scale"]) {
-                throw ConfigError("Preset '" + *name + "' must contain both scale factors and use pixel spacing");
+                throw ConfigError(std::format("Preset '{}' must contain both scale factors and use pixel spacing", jmd::operator+(preset.name)));
             }
             preset.values = read_runtime_values(*table);
             require_snapshot(*preset.values);
@@ -519,11 +523,11 @@ void set_active_versions(toml::table& document, const ActiveVersions& versions) 
     document.insert_or_assign("active_version", std::move(entries));
 }
 
-VersionItemIdentity item_identity(std::string_view tab, const Item& item) {
+VersionItemIdentity item_identity(std::u8string_view tab, const Item& item) {
     if (item.kind != ItemKind::icon || !item.launch) {
         throw ConfigError("An active version identity requires a launchable icon");
     }
-    return {std::string(tab), *item.launch, item.label, item.label_explicit, item.icon_explicit, item.icon_source};
+    return {std::u8string(tab), *item.launch, item.label, item.label_explicit, item.icon_explicit, item.icon_source};
 }
 
 void write_runtime_document(const fs::path& path, const toml::table& document, const FileLookup& files) {
@@ -583,20 +587,20 @@ std::vector<AdjustmentPreset> load_adjustment_presets(const fs::path& path, cons
     return read_presets(read_runtime_document(path, files));
 }
 
-void store_adjustment_preset(const fs::path& path, std::string_view name, const RuntimeAdjustments& values, const FileLookup& files) {
+void store_adjustment_preset(const fs::path& path, std::u8string_view name, const RuntimeAdjustments& values, const FileLookup& files) {
     require_snapshot(values);
     auto document = read_runtime_document(path, files);
     if (auto* entries = document["preset"].as_array()) {
         for (auto& entry : *entries) {
             auto& table = *entry.as_table();
-            if (table["name"].value<std::string>() == name) {
+            if (table["name"].value<std::u8string_view>() == name) {
                 set_runtime_values(table, values);
                 write_runtime_document(path, document, files);
                 return;
             }
         }
     }
-    throw ConfigError("Runtime preset no longer exists: '" + std::string(name) + "'");
+    throw ConfigError(std::format("Runtime preset no longer exists: '{}'", jmd::operator+(name)));
 }
 
 ActiveVersions load_active_versions(const fs::path& path, const FileLookup& files) {

@@ -261,6 +261,7 @@ TEST_CASE("Color names normalize ASCII at ingestion and reject non-ASCII or cont
     PaletteFixture fixture;
     REQUIRE(launcher::normalize_color_name("OrAnGe") == "orange");
     REQUIRE(launcher::normalize_color_name("#A1B2c3") == "#a1b2c3");
+    REQUIRE(launcher::normalize_color_name(u8"OrAnGe") == u8"orange");
     for (const std::string invalid : {std::string{}, std::string("a\0b", 3), std::string("a\nb"),
             std::string("a\x7f"), std::string("caf\xc3\xa9"), std::string(1, static_cast<char>(0xff))}) {
         REQUIRE_THROWS_AS(launcher::normalize_color_name(invalid), launcher::ConfigError);
@@ -334,7 +335,7 @@ TEST_CASE("Each configuration load starts a fresh library and applies selected s
     REQUIRE_FALSE(launcher::color_library.contains("#123456"));
     REQUIRE(launcher::color_library.contains("copper"));
     const auto second = launcher::parse_configuration("colors=['dark','light']\n[[tabs]]\nname='Light'\ncolor='orange'\n");
-    REQUIRE(second.color_sets == std::vector<std::string>{"dark", "light"});
+    REQUIRE(second.color_sets == std::vector<std::u8string>{u8"dark", u8"light"});
     REQUIRE(second.tabs.front().colors.page.gradient.front().rgb == 0xffe0b7);
     REQUIRE_THROWS_AS(launcher::parse_configuration("colors='absent'\n[[tabs]]\nname='Bad'\n"), launcher::ConfigError);
 }

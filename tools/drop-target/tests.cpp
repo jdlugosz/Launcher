@@ -171,7 +171,7 @@ TEST_CASE("Drop configuration shares portable lookup and first-use seeding", "[d
         fixture.write(fixture.program / "Launcher.default.toml", starter);
         REQUIRE(launcher::drop::default_configuration(fixture.program, user_directory) == portable);
         REQUIRE(fixture.read(portable) == starter);
-        REQUIRE(launcher::load_configuration(portable).tabs.front().name == "Starter");
+        REQUIRE(launcher::load_configuration(portable).tabs.front().name == u8"Starter");
         REQUIRE_FALSE(std::filesystem::exists(fixture.user));
     }
     SECTION("An unusable local configuration does not silently select AppData") {
@@ -247,7 +247,7 @@ TEST_CASE("Dropped targets survive TOML parsing and Launcher's macro processing"
     REQUIRE(config.tabs.front().items.size() == targets.size());
     for (std::size_t index = 0; index < targets.size(); ++index) {
         REQUIRE(config.tabs.front().items[index].launch.has_value());
-        REQUIRE(config.tabs.front().items[index].launch->target == utf8(targets[index]));
+        REQUIRE(jmd::operator+(config.tabs.front().items[index].launch->target) == utf8(targets[index]));
     }
     REQUIRE(launcher::drop::format_entry(targets.front()) == L"    { target = 'C:\\Program Files\\Example\\Example.exe' },\r\n");
     REQUIRE(launcher::drop::format_entry(targets[1]).find(L"target = \"") != std::wstring::npos);
@@ -336,9 +336,9 @@ TEST_CASE("Applications drops retain registered identities without shortcut file
         REQUIRE_FALSE(target.empty());
         const auto entry = launcher::drop::shell_entry(item.Get());
         const auto config = launcher::parse_configuration("[[tabs]]\nname='Dropped'\nitems=[\n" + utf8(entry) + "]\n");
-        REQUIRE(config.tabs.front().items.front().launch->target == utf8(target));
+        REQUIRE(jmd::operator+(config.tabs.front().items.front().launch->target) == utf8(target));
         if (target.starts_with(L"shell:AppsFolder\\") && caption && *caption) {
-            REQUIRE(config.tabs.front().items.front().label == utf8(caption));
+            REQUIRE(jmd::operator+(config.tabs.front().items.front().label) == utf8(caption));
         }
         ComPtr<IShellItem> recovered;
         REQUIRE(SUCCEEDED(SHCreateItemFromParsingName(target.c_str(), nullptr, IID_PPV_ARGS(&recovered))));
@@ -459,18 +459,18 @@ TEST_CASE("Dropped shortcuts emit the link and its direct launch settings", "[dr
     const auto& items = config.tabs.front().items;
     REQUIRE(items.size() == 2);
     REQUIRE(items[0].launch.has_value());
-    CHECK(items[0].launch->target == utf8(shortcut.wstring()));
+    CHECK(jmd::operator+(items[0].launch->target) == utf8(shortcut.wstring()));
     CHECK(items[0].launch->arguments.empty());
     CHECK(items[0].launch->working_directory.empty());
     CHECK_FALSE(items[0].icon_explicit);
     REQUIRE(items[1].launch.has_value());
-    CHECK(items[1].launch->target == utf8(module));
-    CHECK(items[1].launch->arguments == utf8(arguments));
-    CHECK(items[1].launch->working_directory == utf8(working.wstring()));
+    CHECK(jmd::operator+(items[1].launch->target) == utf8(module));
+    CHECK(jmd::operator+(items[1].launch->arguments) == utf8(arguments));
+    CHECK(jmd::operator+(items[1].launch->working_directory) == utf8(working.wstring()));
     CHECK(items[1].launch->show == expected_show);
     CHECK(items[1].icon_explicit == custom_icon);
     if (unsupported_settings) {
-        CHECK(items[1].label == "Custom shortcut tooltip");
+        CHECK(items[1].label == u8"Custom shortcut tooltip");
     }
     if (custom_icon) {
         const auto& icon = std::get<launcher::IconGroup>(items[1].icon_source);
@@ -497,7 +497,7 @@ TEST_CASE("Dropped shortcuts retain an entry when the link cannot be read", "[dr
     const auto config = launcher::parse_configuration("[[tabs]]\nname='Dropped'\nitems=[\n" + utf8(entries) + "]\n");
     REQUIRE(config.tabs.front().items.size() == 1);
     REQUIRE(config.tabs.front().items[0].launch.has_value());
-    CHECK(config.tabs.front().items[0].launch->target == utf8(shortcut.wstring()));
+    CHECK(jmd::operator+(config.tabs.front().items[0].launch->target) == utf8(shortcut.wstring()));
 }
 
 TEST_CASE("Editor discovery excludes missing programs and passes executable paths intact", "[drop-target][editors]") {

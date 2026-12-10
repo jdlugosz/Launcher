@@ -63,7 +63,7 @@ std::wstring utf16(std::string_view text)
 std::wstring unresolved_label(const Item& item)
 {
     if (!item.launch) { return {}; }
-    auto text = utf16(item.launch->target);
+    auto text = utf16(jmd::operator+(item.launch->target));
     // This fallback is lexical. launch_display_label could read an absolute
     // .exe's metadata, including an unresolved pattern or an unavailable drive.
     const auto letter = [](wchar_t value) { return (value >= L'A' && value <= L'Z') || (value >= L'a' && value <= L'z'); };
@@ -72,7 +72,7 @@ std::wstring unresolved_label(const Item& item)
         std::all_of(text.begin() + 1, text.begin() + colon, [&](wchar_t value) {
             return letter(value) || (value >= L'0' && value <= L'9') || value == L'+' || value == L'-' || value == L'.';
         });
-    if (item.launch->handler == "shell" && !protocol) {
+    if (item.launch->handler == u8"shell" && !protocol) {
         try {
             if (const auto filename = std::filesystem::path(text).filename().wstring(); !filename.empty()) { return filename; }
         } catch (const std::filesystem::filesystem_error&) {}
@@ -118,14 +118,14 @@ ItemPresentation prepare_item_presentation(const ItemPresentationRequest& reques
     ItemPresentation result;
     if (!request.action) {
         result.launch.result = {false, ERROR_NOT_READY, L"No resolved launch target is available."};
-    } else if (request.action->handler == "adobeCC" || version_target_pattern(*request.action, request.configuration_directory)) {
+    } else if (request.action->handler == u8"adobeCC" || version_target_pattern(*request.action, request.configuration_directory)) {
         result.launch.result = {false, ERROR_INVALID_PARAMETER, L"Presentation requires an already selected concrete version target."};
         result.diagnostics.push_back("Rejected an unresolved version action during presentation preparation.");
     } else {
         result.launch = prepare_launch_action(*request.action, request.configuration_directory);
     }
     result.label = request.item.label_explicit || !request.item.label.empty() || !request.item.launch
-        ? utf16(request.item.label)
+        ? utf16(jmd::operator+(request.item.label))
         : result.launch.action ? launch_display_label(*result.launch.action) : unresolved_label(request.item);
     if (result.launch.action) {
         result.can_admin = can_run_as_administrator(*result.launch.action);
@@ -149,7 +149,7 @@ ItemPresentation prepare_item_presentation(const ItemPresentationRequest& reques
     ComPtr<IWICBitmapSource> image;
     const auto& icon_action = request.item.launch ? request.item.launch : request.item.shift_launch;
     const bool automatic = !request.item.icon_explicit && icon_action &&
-        (icon_action->handler == "shell" || icon_action->handler == "adobeCC");
+        (icon_action->handler == u8"shell" || icon_action->handler == u8"adobeCC");
     const auto* target_resource = std::get_if<TargetResourceIcon>(&request.source);
     const auto stock_fallback = [&](const std::exception& error) {
         result.diagnostics.push_back(std::string("Presentation icon unavailable; stock fallback: ") + error.what());

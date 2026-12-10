@@ -45,11 +45,11 @@ enum class Edge { top, bottom, left, right };
 enum class TabTextDirection { automatic, top_to_bottom, bottom_to_top };
 enum class LaunchShow { normal, hidden, minimized };
 
-using DockDisplay = std::variant<std::string, std::int64_t>;
+using DockDisplay = std::variant<std::u8string, std::int64_t>;
 
 struct DockOptions {
     Edge edge = Edge::right;
-    DockDisplay display = std::string("primary");
+    DockDisplay display = std::u8string(u8"primary");
     bool auto_hide = true;
     std::uint32_t hover_delay_ms = 180;
     std::uint32_t hide_delay_ms = 350;
@@ -69,7 +69,7 @@ struct GridOptions {
 };
 
 struct AppearanceOptions {
-    std::string font_family = "Segoe UI Variable";
+    std::u8string font_family = u8"Segoe UI Variable";
     std::uint32_t font_weight = 600;
     float text_size_pt = 9.0F;
     float panel_padding_dip = 8.0F; // Parsed for compatibility; no longer a grid margin.
@@ -91,8 +91,8 @@ struct LoggingOptions {
 };
 
 struct ConfigurationEditorAction {
-    std::string target;
-    std::vector<std::string> arguments{"{file}"};
+    std::u8string target;
+    std::vector<std::u8string> arguments{u8"{file}"};
 };
 
 struct ConfigurationEditor {
@@ -100,15 +100,15 @@ struct ConfigurationEditor {
     std::optional<ConfigurationEditorAction> edit_at;
 };
 
-std::string expand_editor_argument(std::string_view text, std::string_view file,
+std::u8string expand_editor_argument(std::u8string_view text, std::u8string_view file,
     std::uint32_t line = 0, std::uint32_t column = 0);
 
 struct LaunchAction {
     // Configuration substitutions are complete before an action is stored.
-    std::string handler = "shell";
-    std::string target;
-    std::string arguments;
-    std::string working_directory;
+    std::u8string handler = u8"shell";
+    std::u8string target;
+    std::u8string arguments;
+    std::u8string working_directory;
     LaunchShow show = LaunchShow::normal;
     bool include_beta = true; // Adobe CC selects the newest installed edition, including Beta.
     std::vector<std::filesystem::path> root_paths{}; // Additional Adobe search directories; relative to the configuration.
@@ -116,13 +116,13 @@ struct LaunchAction {
 };
 
 struct ContextVerb {
-    std::string label;
-    std::string verb;
+    std::u8string label;
+    std::u8string verb;
 };
 
 struct Item {
     ItemKind kind = ItemKind::icon;
-    std::string label;
+    std::u8string label;
     IconSource icon_source = StockIcon::application;
     std::optional<LaunchAction> launch;
     bool icon_explicit = false;
@@ -133,8 +133,8 @@ struct Item {
 };
 
 struct Tab {
-    std::string name;
-    std::string short_name;
+    std::u8string name;
+    std::u8string short_name;
     rgb_t color_rgb = 0xf2a5a5;
     std::vector<Item> items;
     ColorScheme colors = adhoc_color(color_rgb);
@@ -148,7 +148,7 @@ struct Configuration {
     LoggingOptions logging;
     ConfigurationEditor configuration_editor;
     std::vector<Tab> tabs;
-    std::vector<std::string> color_sets; // Applied in order after basic_colors and extra_colors.
+    std::vector<std::u8string> color_sets; // Applied in order after basic_colors and extra_colors.
 };
 
 struct ItemPlacement {

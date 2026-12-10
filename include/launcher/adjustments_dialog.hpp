@@ -26,7 +26,7 @@ struct AdjustmentCallbacks {
     std::function<void(HWND)> dialog_window;
     std::function<double()> default_thickness_dip;
     std::function<std::vector<AdjustmentPreset>()> load_presets;
-    std::function<bool(std::string_view, const RuntimeAdjustments&, std::wstring&)> store_preset;
+    std::function<bool(std::u8string_view, const RuntimeAdjustments&, std::wstring&)> store_preset;
 };
 
 // Preview continuously; Apply/OK commit, and Cancel restores the last Apply.

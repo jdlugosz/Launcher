@@ -9,6 +9,7 @@ import std;
 
 #include "launcher/config.hpp"
 #include "launcher/hover.hpp"
+#include "launcher/jmd_files.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
@@ -25,7 +26,7 @@ std::string icon_path(const launcher::Item& item) {
     return {path.begin(), path.end()};
 }
 
-launcher::Item icon(std::string label = "Dummy") {
+launcher::Item icon(std::u8string label = u8"Dummy") {
     return {launcher::ItemKind::icon, std::move(label), launcher::StockIcon::folder};
 }
 
@@ -40,7 +41,7 @@ launcher::Item line_break() {
 launcher::Configuration configuration(std::initializer_list<launcher::Item> items) {
     launcher::Configuration result;
     result.grid.columns = 3;
-    result.tabs.push_back({"General", "Gen", 0xffaabb, items});
+    result.tabs.push_back({u8"General", u8"Gen", 0xffaabb, items});
     return result;
 }
 
@@ -73,7 +74,7 @@ TEST_CASE("Adobe root_path rejects malformed directories and non Adobe handlers"
 
 TEST_CASE("Adobe executable targets accept filename patterns and reject paths", "[config][adobe-executable]") {
     const auto config = parse_single_item("kind='adobeCC', target='Dreamweaver*.EXE', root_path=['C:\\Apps', 'D:\\Apps']");
-    REQUIRE(config.tabs[0].items[0].launch->target == "Dreamweaver*.EXE");
+    REQUIRE(config.tabs[0].items[0].launch->target == u8"Dreamweaver*.EXE");
     CHECK_THROWS_AS(parse_single_item("kind='adobeCC', target='D:\\Apps\\Dreamweaver.exe'"), launcher::ConfigError);
     CHECK_THROWS_AS(parse_single_item("kind='adobeCC', target='subdir/Dreamweaver*.exe'"), launcher::ConfigError);
 }
@@ -90,8 +91,8 @@ void require_position(const launcher::ItemPlacement& placement,
 } // namespace
 
 TEST_CASE("Row-major layout wraps and every tab shares the largest required grid", "[layout]") {
-    auto config = configuration({icon("One")});
-    config.tabs.push_back({"Documents", "Docs", 0xffffaa,
+    auto config = configuration({icon(u8"One")});
+    config.tabs.push_back({u8"Documents", u8"Docs", 0xffffaa,
                            {icon(), icon(), icon(), icon(), icon(), icon(), icon()}});
 
     const auto layout = launcher::layout_configuration(config);
@@ -347,8 +348,8 @@ items = [
     REQUIRE(config.grid.columns == 4);
     REQUIRE_FALSE(config.grid.rows.has_value());
     REQUIRE(config.grid.icon_size_dip == 72.0F);
-    REQUIRE(config.tabs[0].name == "Documents");
-    REQUIRE(config.tabs[0].short_name == "Docs");
+    REQUIRE(config.tabs[0].name == u8"Documents");
+    REQUIRE(config.tabs[0].short_name == u8"Docs");
     REQUIRE(config.tabs[0].color_rgb == 0xa1b2c3);
     REQUIRE(icon_path(config.tabs[0].items[0]) == R"(C:\Tools\document.ico)");
     REQUIRE(config.tabs[0].items[0].icon_explicit);
@@ -384,7 +385,7 @@ TEST_CASE("STOP directive excludes the example section before TOML parsing", "[c
         const auto config = launcher::parse_configuration(active + marker +
             (marker.back() == '\n' ? "Uncommented prose and { incomplete examples" : ""));
         REQUIRE(config.tabs.size() == 1);
-        REQUIRE(config.tabs.front().name == "Active");
+        REQUIRE(config.tabs.front().name == u8"Active");
         REQUIRE(config.tabs.front().items.size() == 1);
     }
     REQUIRE(launcher::parse_configuration("\xEF\xBB\xBF" + active + "%STOP\nInvalid TOML[").tabs.size() == 1);
@@ -404,15 +405,15 @@ TEST_CASE("STOP text away from column one remains TOML string or comment content
         const auto config = launcher::parse_configuration("# %STOP ignored; quotes here: \"\"\" '''\n"
             "[[tabs]]\nname = " + quote + content + quote + "\nitems=[{label='STOP'}]\n"
             "%STOP ===========real end\nThis is not TOML");
-        REQUIRE(config.tabs.front().name == std::string(multiline ? " " : "") + "%STOP ===========examples below");
-        REQUIRE(config.tabs.front().items.front().label == "STOP");
+        REQUIRE(config.tabs.front().name == std::u8string(multiline ? u8" " : u8"") + u8"%STOP ===========examples below");
+        REQUIRE(config.tabs.front().items.front().label == u8"STOP");
     }
     for (const std::string quote : {"'''", "\"\"\""}) {
         for (const auto extra : {0, 1, 2}) {
             const auto config = launcher::parse_configuration("[paths]\nExample=" + quote +
                 "\n %STOP inside the string\n" + quote + std::string(extra, quote.front()) +
                 "\n[[tabs]]\nname='Active'\n%STOP\nInvalid TOML[");
-            REQUIRE(config.tabs.front().name == "Active");
+            REQUIRE(config.tabs.front().name == u8"Active");
         }
     }
     const auto escaped = launcher::parse_configuration(R"toml(
@@ -424,7 +425,7 @@ An escaped triple quote: \"""
 %STOP ===========examples below
 Invalid TOML[
 )toml");
-    REQUIRE(escaped.tabs.front().name == "An escaped triple quote: \"\"\"\n %STOP is still part of this string\n");
+    REQUIRE(escaped.tabs.front().name == u8"An escaped triple quote: \"\"\"\n %STOP is still part of this string\n");
 }
 
 TEST_CASE("STOP preprocessing ignores TOML string and container context", "[config][stop]") {
@@ -447,7 +448,7 @@ name = """
 %STOP
 Unparsed examples
 )toml");
-    REQUIRE(config.tabs.front().name == "%INCLUDE \"novel.txt\"\n");
+    REQUIRE(config.tabs.front().name == u8"%INCLUDE \"novel.txt\"\n");
 }
 
 TEST_CASE("Icon-only placeholders and target-derived icons preserve stable defaults", "[config][launch]") {
@@ -464,8 +465,8 @@ TEST_CASE("Icon-only placeholders and target-derived icons preserve stable defau
     REQUIRE(std::get<launcher::StockIcon>(new_item.icon_source) == launcher::StockIcon::application);
     REQUIRE_FALSE(new_item.icon_explicit);
     REQUIRE(new_item.launch.has_value());
-    REQUIRE(new_item.launch->target == R"(C:\Program Files\Editor\editor.exe)");
-    REQUIRE(new_item.launch->handler == "shell");
+    REQUIRE(new_item.launch->target == u8R"(C:\Program Files\Editor\editor.exe)");
+    REQUIRE(new_item.launch->handler == u8"shell");
     REQUIRE(new_item.launch->show == launcher::LaunchShow::normal);
     REQUIRE(new_item.launch->arguments.empty());
     REQUIRE(new_item.launch->working_directory.empty());
@@ -553,7 +554,7 @@ TEST_CASE("Target resource icon spellings share the same selector", "[config][ic
     CHECK(shifted.icon_source == numeric_selector);
     CHECK_FALSE(shifted.launch);
     REQUIRE(shifted.shift_launch);
-    CHECK(shifted.shift_launch->target == "relative.exe");
+    CHECK(shifted.shift_launch->target == u8"relative.exe");
     const auto edit = parse_single_item("kind='edit', target='readme.toml', icon='{SVG}'");
     CHECK(edit.tabs[0].items[0].icon_source == expected);
     REQUIRE_THROWS_WITH(parse_single_item("icon='{SVG}'"), Catch::Matchers::ContainsSubstring("requires 'target' or 'shift_target'"));
@@ -575,7 +576,7 @@ TEST_CASE("Icon placeholders are limited to whole authored icon fields", "[confi
     const auto path = parse_single_item(R"(icon={file='Sub\{target}.dll',type='SVG'})");
     CHECK(std::get<launcher::PeResourceIcon>(path.tabs[0].items[0].icon_source).path == L"Sub\\{target}.dll");
     const auto shell = parse_single_item("target='shell:::{20D04FE0-3AEA-1069-A2D8-08002B30309D}', icon='{SVG}'");
-    CHECK(shell.tabs[0].items[0].launch->target == "shell:::{20D04FE0-3AEA-1069-A2D8-08002B30309D}");
+    CHECK(shell.tabs[0].items[0].launch->target == u8"shell:::{20D04FE0-3AEA-1069-A2D8-08002B30309D}");
 }
 
 TEST_CASE("PE icon tables reject incomplete conflicting and invalid resource selectors", "[config][icon-source][pe-resource]") {
@@ -612,13 +613,13 @@ TEST_CASE("Adobe CC product entries derive labels and remain regular grid icons"
     const auto config = parse_single_item("kind = 'adobeCC', target = 'Adobe After Effects'");
     const auto& item = config.tabs[0].items[0];
     REQUIRE(item.kind == launcher::ItemKind::icon);
-    REQUIRE(item.label == "Adobe After Effects");
+    REQUIRE(item.label == u8"Adobe After Effects");
     REQUIRE_FALSE(item.label_explicit);
     REQUIRE(std::get<launcher::StockIcon>(item.icon_source) == launcher::StockIcon::application);
     REQUIRE_FALSE(item.icon_explicit);
     REQUIRE(item.launch.has_value());
-    REQUIRE(item.launch->handler == "adobeCC");
-    REQUIRE(item.launch->target == "Adobe After Effects");
+    REQUIRE(item.launch->handler == u8"adobeCC");
+    REQUIRE(item.launch->target == u8"Adobe After Effects");
     REQUIRE(item.launch->include_beta);
     REQUIRE(item.launch->arguments.empty());
     REQUIRE(item.launch->working_directory.empty());
@@ -635,11 +636,11 @@ TEST_CASE("Item labels are optional and explicit empty labels remain distinct", 
     REQUIRE_FALSE(inferred.label_explicit);
     REQUIRE_FALSE(inferred.icon_explicit);
     REQUIRE(std::get<launcher::StockIcon>(inferred.icon_source) == launcher::StockIcon::application);
-    REQUIRE(inferred.launch->target == R"(C:\Tools\Editor.exe)");
-    REQUIRE(inferred.launch->handler == "shell");
+    REQUIRE(inferred.launch->target == u8R"(C:\Tools\Editor.exe)");
+    REQUIRE(inferred.launch->handler == u8"shell");
 
     const auto named = parse_single_item(R"(target = 'C:\Tools\Editor.exe', label = '编辑器')");
-    REQUIRE(named.tabs[0].items[0].label == "编辑器");
+    REQUIRE(named.tabs[0].items[0].label == u8"编辑器");
     REQUIRE(named.tabs[0].items[0].label_explicit);
 
     const auto unnamed = parse_single_item(R"(target = 'C:\Tools\Editor.exe', label = '')");
@@ -659,7 +660,7 @@ TEST_CASE("Item labels are optional and explicit empty labels remain distinct", 
     const auto adobe = parse_single_item("kind = 'adobeCC', target = 'Adobe Audition', label = ''");
     REQUIRE(adobe.tabs[0].items[0].label.empty());
     REQUIRE(adobe.tabs[0].items[0].label_explicit);
-    REQUIRE(adobe.tabs[0].items[0].launch->handler == "adobeCC");
+    REQUIRE(adobe.tabs[0].items[0].launch->handler == u8"adobeCC");
 
     REQUIRE_THROWS_WITH(parse_single_item("target = 'Editor.exe', icon = ''"),
         Catch::Matchers::ContainsSubstring("'icon' must not be empty"));
@@ -672,17 +673,17 @@ TEST_CASE("Adobe CC entries preserve launch options and configured context verbs
         R"(working_directory = 'D:\项目 Files', show = 'minimized', include_beta = true, )"
         R"(context_verbs = [{label = 'Open project', verb = 'open'}])");
     const auto& item = config.tabs[0].items[0];
-    REQUIRE(item.label == "Audio 资料");
+    REQUIRE(item.label == u8"Audio 资料");
     REQUIRE(item.icon_explicit);
     REQUIRE(icon_path(item) == R"(D:\Icons\Audio.ico)");
-    REQUIRE(item.launch->handler == "adobeCC");
+    REQUIRE(item.launch->handler == u8"adobeCC");
     REQUIRE(item.launch->include_beta);
-    REQUIRE(item.launch->arguments == R"("D:\资料 Files\sample.wav")");
-    REQUIRE(item.launch->working_directory == R"(D:\项目 Files)");
+    REQUIRE(item.launch->arguments == u8R"("D:\资料 Files\sample.wav")");
+    REQUIRE(item.launch->working_directory == u8R"(D:\项目 Files)");
     REQUIRE(item.launch->show == launcher::LaunchShow::minimized);
     REQUIRE(item.context_verbs.size() == 1);
-    REQUIRE(item.context_verbs[0].label == "Open project");
-    REQUIRE(item.context_verbs[0].verb == "open");
+    REQUIRE(item.context_verbs[0].label == u8"Open project");
+    REQUIRE(item.context_verbs[0].verb == u8"open");
 }
 
 TEST_CASE("Adobe CC entries reject missing products and conflicting handlers", "[config][adobe-cc]") {
@@ -733,12 +734,12 @@ TEST_CASE("Context verbs preserve Unicode labels and canonical Shell names", "[c
         R"({label = '打印', verb = 'print'}, {label = 'Custom & action', verb = 'vendor.custom-command'}])");
     const auto& item = config.tabs[0].items[0];
     REQUIRE(item.context_verbs.size() == 2);
-    REQUIRE(item.context_verbs[0].label == "打印");
-    REQUIRE(item.context_verbs[0].verb == "print");
-    REQUIRE(item.context_verbs[1].label == "Custom & action");
-    REQUIRE(item.context_verbs[1].verb == "vendor.custom-command");
-    REQUIRE(item.launch->arguments == R"(--example "quoted")");
-    REQUIRE(item.launch->working_directory == R"(D:\项目)");
+    REQUIRE(item.context_verbs[0].label == u8"打印");
+    REQUIRE(item.context_verbs[0].verb == u8"print");
+    REQUIRE(item.context_verbs[1].label == u8"Custom & action");
+    REQUIRE(item.context_verbs[1].verb == u8"vendor.custom-command");
+    REQUIRE(item.launch->arguments == u8R"(--example "quoted")");
+    REQUIRE(item.launch->working_directory == u8R"(D:\项目)");
     REQUIRE(item.launch->show == launcher::LaunchShow::minimized);
 }
 
@@ -776,10 +777,10 @@ TEST_CASE("Launch strings retain Unicode paths, literal arguments and future han
     REQUIRE(item.icon_explicit);
     REQUIRE(icon_path(item) == R"(D:\Icons\资料图标.ico)");
     REQUIRE(item.launch.has_value());
-    REQUIRE(item.launch->target == R"(C:\Program Files\资料 Tools\viewer.exe)");
-    REQUIRE(item.launch->arguments == R"("资料 文件.txt" /mode=read & | > output.txt)");
-    REQUIRE(item.launch->working_directory == R"(D:\项目 Files)");
-    REQUIRE(item.launch->handler == "adobe-cc");
+    REQUIRE(item.launch->target == u8R"(C:\Program Files\资料 Tools\viewer.exe)");
+    REQUIRE(item.launch->arguments == u8R"("资料 文件.txt" /mode=read & | > output.txt)");
+    REQUIRE(item.launch->working_directory == u8R"(D:\项目 Files)");
+    REQUIRE(item.launch->handler == u8"adobe-cc");
     REQUIRE(item.launch->show == launcher::LaunchShow::hidden);
 }
 
@@ -794,12 +795,12 @@ C = 'D:\Project Files\资料'
 Args = '--open "D:\Project Files\资料'
 )");
     const auto& item = config.tabs[0].items[0];
-    REQUIRE(item.label == "$P literal label");
+    REQUIRE(item.label == u8"$P literal label");
     REQUIRE(item.icon_explicit);
     REQUIRE(icon_path(item) == R"(D:\Project Files\资料/icons/资料.ico)");
-    REQUIRE(item.launch->target == R"(C:\Program Files\CrystalDiskInfo\DiskInfo64.exe)");
-    REQUIRE(item.launch->arguments == R"(--open "D:\Project Files\资料\file.txt" /mode=read & | > output.txt)");
-    REQUIRE(item.launch->working_directory == "$C");
+    REQUIRE(item.launch->target == u8R"(C:\Program Files\CrystalDiskInfo\DiskInfo64.exe)");
+    REQUIRE(item.launch->arguments == u8R"(--open "D:\Project Files\资料\file.txt" /mode=read & | > output.txt)");
+    REQUIRE(item.launch->working_directory == u8"$C");
 }
 
 TEST_CASE("Leading path identifiers are case sensitive and stop at punctuation", "[config][paths]") {
@@ -818,7 +819,7 @@ _Root = 'underscored'
     for (const auto& [source, expected] : values) {
         CAPTURE(source);
         const auto config = parse_single_item("label = 'File', target = '" + std::string(source) + "'", paths);
-        REQUIRE(config.tabs[0].items[0].launch->target == expected);
+        REQUIRE(jmd::operator+(config.tabs[0].items[0].launch->target) == expected);
     }
 }
 
@@ -842,7 +843,7 @@ Other = 'must not expand'
     for (const auto& [source, expected] : values) {
         CAPTURE(source);
         const auto config = parse_single_item("target='notepad.exe', arguments='" + std::string(source) + "'", paths);
-        REQUIRE(config.tabs[0].items[0].launch->arguments == expected);
+        REQUIRE(jmd::operator+(config.tabs[0].items[0].launch->arguments) == expected);
     }
     REQUIRE_THROWS_WITH(parse_single_item(R"(target='notepad.exe', arguments='"$Missing\Read Me.md"')", paths),
         "tabs[0].items[0]: 'arguments' refers to undefined path 'Missing'");
@@ -864,17 +865,17 @@ TEST_CASE("Dollar symbols decode once without recursively expanding inserted pat
         R"(label = 'File', target = '$$P\file$$_tail$$$$.exe', icon = 'Icons\cost$$.ico', )"
         R"(arguments = '--price $$5 --macro $$P')");
     const auto& item = escaped.tabs[0].items[0];
-    REQUIRE(item.launch->target == R"($P\file$_tail$$.exe)");
+    REQUIRE(item.launch->target == u8R"($P\file$_tail$$.exe)");
     REQUIRE(icon_path(item) == R"(Icons\cost$.ico)");
-    REQUIRE(item.launch->arguments == "--price $5 --macro $P");
+    REQUIRE(item.launch->arguments == u8"--price $5 --macro $P");
 
     const auto literal = parse_single_item("label = 'File', target = '$P', arguments = '$P/$$C'",
         R"([paths]
 P = '$C\literal$$.exe'
 C = 'must not expand'
 )");
-    REQUIRE(literal.tabs[0].items[0].launch->target == R"($C\literal$.exe)");
-    REQUIRE(literal.tabs[0].items[0].launch->arguments == R"($C\literal$.exe/$C)");
+    REQUIRE(literal.tabs[0].items[0].launch->target == u8R"($C\literal$.exe)");
+    REQUIRE(literal.tabs[0].items[0].launch->arguments == u8R"($C\literal$.exe/$C)");
 }
 
 TEST_CASE("Path macros work for icon-only entries and Adobe default labels", "[config][paths][adobe-cc]") {
@@ -885,8 +886,8 @@ TEST_CASE("Path macros work for icon-only entries and Adobe default labels", "[c
     REQUIRE_FALSE(placeholder.tabs[0].items[0].launch);
     const auto adobe = parse_single_item("kind = 'adobeCC', target = '$A'",
         "[paths]\nA = 'Adobe Audition'\n");
-    REQUIRE(adobe.tabs[0].items[0].label == "Adobe Audition");
-    REQUIRE(adobe.tabs[0].items[0].launch->target == "Adobe Audition");
+    REQUIRE(adobe.tabs[0].items[0].label == u8"Adobe Audition");
+    REQUIRE(adobe.tabs[0].items[0].launch->target == u8"Adobe Audition");
     REQUIRE_FALSE(adobe.tabs[0].items[0].icon_explicit);
 }
 
@@ -895,13 +896,13 @@ TEST_CASE("Percent escapes follow TOML decoding and preserve literal dollar esca
         R"(label = 'File', target = "C:\\Literal\\\u0024/WINDIR\u0024/\\$$/file.txt", )"
         R"(icon = 'Icons\$/WINDIR$/.ico', arguments = '--raw %WINDIR% --escaped $/WINDIR$/ --dollar $$/' )");
     const auto& item = config.tabs[0].items[0];
-    REQUIRE(item.launch->target == R"(C:\Literal\%WINDIR%\$/file.txt)");
+    REQUIRE(item.launch->target == u8R"(C:\Literal\%WINDIR%\$/file.txt)");
     REQUIRE(icon_path(item) == R"(Icons\%WINDIR%.ico)");
-    REQUIRE(item.launch->arguments == "--raw %WINDIR% --escaped %WINDIR% --dollar $/");
+    REQUIRE(item.launch->arguments == u8"--raw %WINDIR% --escaped %WINDIR% --dollar $/");
     const auto dollar = parse_single_item("label = 'File', target = '$$/WINDIR$$/.txt'");
-    REQUIRE(dollar.tabs[0].items[0].launch->target == "$/WINDIR$/.txt");
+    REQUIRE(dollar.tabs[0].items[0].launch->target == u8"$/WINDIR$/.txt");
     const auto opening_only = parse_single_item("target = 'C:\\Literal\\$/WINDIR%.txt'");
-    REQUIRE(opening_only.tabs[0].items[0].launch->target == R"(C:\Literal\%WINDIR%.txt)");
+    REQUIRE(opening_only.tabs[0].items[0].launch->target == u8R"(C:\Literal\%WINDIR%.txt)");
 }
 
 TEST_CASE("Percent escapes in substituted path prefixes decode in the final symbol pass", "[config][paths][percent]") {
@@ -911,10 +912,10 @@ TEST_CASE("Percent escapes in substituted path prefixes decode in the final symb
 P = 'C:\预算$2026\literal$$'
 )");
     const auto& action = *config.tabs[0].items[0].launch;
-    REQUIRE(action.target == R"(C:\预算$2026\literal$\%PATH%.exe)");
-    REQUIRE(action.working_directory == "Working %PATH%");
+    REQUIRE(action.target == u8R"(C:\预算$2026\literal$\%PATH%.exe)");
+    REQUIRE(action.working_directory == u8"Working %PATH%");
     const auto literal = parse_single_item("label = 'File', target = '$P'", "[paths]\nP = 'C:\\literal$/.exe'\n");
-    REQUIRE(literal.tabs[0].items[0].launch->target == R"(C:\literal%.exe)");
+    REQUIRE(literal.tabs[0].items[0].launch->target == u8R"(C:\literal%.exe)");
 }
 
 TEST_CASE("Percent escapes remain protected in each explicit icon-source form", "[config][paths][percent]") {
@@ -993,11 +994,11 @@ TEST_CASE("Shift targets are independent actions sharing launch options", "[conf
         const auto& item = config.tabs[0].items[0];
         REQUIRE(item.launch.has_value() == normal);
         REQUIRE(item.shift_launch);
-        CHECK(item.shift_launch->target == R"(C:\Tools\edit-资料.exe)");
-        CHECK(item.shift_launch->arguments == "--edit");
-        CHECK(item.shift_launch->working_directory == "Work");
+        CHECK(item.shift_launch->target == u8R"(C:\Tools\edit-资料.exe)");
+        CHECK(item.shift_launch->arguments == u8"--edit");
+        CHECK(item.shift_launch->working_directory == u8"Work");
         CHECK(item.shift_launch->show == launcher::LaunchShow::minimized);
-        CHECK(item.shift_launch->handler == "shell");
+        CHECK(item.shift_launch->handler == u8"shell");
         if (normal) {
             auto expected = *item.launch;
             expected.target = item.shift_launch->target;
@@ -1011,7 +1012,7 @@ TEST_CASE("Shift targets are independent actions sharing launch options", "[conf
     CHECK_FALSE(neither.tabs[0].items[0].shift_launch);
     const auto adobe = parse_single_item("kind = 'adobeCC', shift_target = 'Adobe Photoshop', include_beta = false");
     REQUIRE(adobe.tabs[0].items[0].shift_launch);
-    CHECK(adobe.tabs[0].items[0].shift_launch->handler == "adobeCC");
+    CHECK(adobe.tabs[0].items[0].shift_launch->handler == u8"adobeCC");
     CHECK_FALSE(adobe.tabs[0].items[0].shift_launch->include_beta);
 }
 
@@ -1022,7 +1023,7 @@ TEST_CASE("Shift targets validate strings and path substitutions", "[config][lau
     }
     const auto escaped = parse_single_item(R"(shift_target = 'C:\资料\$/PATH$/-$$.exe')");
     REQUIRE(escaped.tabs[0].items[0].shift_launch);
-    CHECK(escaped.tabs[0].items[0].shift_launch->target == R"(C:\资料\%PATH%-$.exe)");
+    CHECK(escaped.tabs[0].items[0].shift_launch->target == u8R"(C:\资料\%PATH%-$.exe)");
 }
 
 TEST_CASE("Launch options require a target even when their value is empty", "[config][launch]") {
@@ -1183,7 +1184,7 @@ TEST_CASE("Dock settings have stable defaults when omitted", "[config][dock]") {
 name = "General"
 )toml");
     REQUIRE(config.dock.edge == launcher::Edge::right);
-    REQUIRE(std::get<std::string>(config.dock.display) == "primary");
+    REQUIRE(std::get<std::u8string>(config.dock.display) == u8"primary");
     REQUIRE(config.dock.auto_hide);
     REQUIRE(config.dock.hover_delay_ms == 180);
     REQUIRE(config.dock.hide_delay_ms == 350);
@@ -1205,7 +1206,7 @@ TEST_CASE("TOML accepts each dock edge and retains omitted defaults", "[config][
                             "'\n[[tabs]]\nname = 'General'\n";
         const auto config = launcher::parse_configuration(source);
         REQUIRE(config.dock.edge == expected);
-        REQUIRE(std::get<std::string>(config.dock.display) == "primary");
+        REQUIRE(std::get<std::u8string>(config.dock.display) == u8"primary");
         REQUIRE(config.dock.hover_delay_ms == 180);
         REQUIRE(config.dock.hide_delay_ms == 350);
     }
@@ -1258,7 +1259,7 @@ suppress_fullscreen = false
 name = "General"
 )toml");
     REQUIRE(config.dock.edge == launcher::Edge::left);
-    REQUIRE(std::get<std::string>(config.dock.display) == R"(\\.\DISPLAY2)");
+    REQUIRE(std::get<std::u8string>(config.dock.display) == u8R"(\\.\DISPLAY2)");
     REQUIRE_FALSE(config.dock.auto_hide);
     REQUIRE(config.dock.hover_delay_ms == 0);
     REQUIRE(config.dock.hide_delay_ms == launcher::max_dock_delay_ms);
@@ -1269,7 +1270,7 @@ TEST_CASE("Dock settings accept positive integers as Windows Settings display nu
     const auto config = launcher::parse_configuration("[dock]\ndisplay = 1\n[[tabs]]\nname = 'General'\n");
     REQUIRE(std::get<std::int64_t>(config.dock.display) == 1);
     const auto quoted = launcher::parse_configuration("[dock]\ndisplay = '1'\n[[tabs]]\nname = 'General'\n");
-    REQUIRE(std::get<std::string>(quoted.dock.display) == "1");
+    REQUIRE(std::get<std::u8string>(quoted.dock.display) == u8"1");
 }
 
 TEST_CASE("Dock settings reject unknown values and incorrect TOML types", "[config][dock]") {

@@ -20,6 +20,7 @@ import std;
 #include <cmath>
 #include <initializer_list>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -35,17 +36,21 @@ namespace launcher {
 using std::size_t;
 using std::string;
 using std::string_view;
+using std::u8string;
+using std::u8string_view;
+using jmd::operator+;
 
-string expand_environment_text(string_view text) {
+u8string expand_environment_text(u8string_view text) {
     if (text.empty()) { return {}; }
-    if (text.size() > INT_MAX || text.contains('\0')) {
+    if (text.size() > INT_MAX || text.contains(u8'\0')) {
         throw std::system_error(ERROR_INVALID_PARAMETER, std::system_category(), "Environment text");
     }
     const int length = static_cast<int>(text.size());
-    const int wide_size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), length, nullptr, 0);
+    const auto bytes = +text;
+    const int wide_size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(), length, nullptr, 0);
     if (!wide_size) { throw jmd::last_error("Environment text UTF-8"); }
     std::wstring source(wide_size, L'\0');
-    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), length, source.data(), wide_size)) {
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(), length, source.data(), wide_size)) {
         throw jmd::last_error("Environment text UTF-8");
     }
     const auto wide = jmd::expand_environment_strings(source);
@@ -56,19 +61,28 @@ string expand_environment_text(string_view text) {
     const auto wide_length = static_cast<int>(wide.size());
     const int utf8_size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.data(), wide_length, nullptr, 0, nullptr, nullptr);
     if (!utf8_size) { throw jmd::last_error("Expanded environment UTF-8"); }
-    string result(utf8_size, '\0');
-    if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.data(), wide_length, result.data(), utf8_size, nullptr, nullptr)) {
-        throw jmd::last_error("Expanded environment UTF-8");
-    }
+    DWORD error = ERROR_SUCCESS;
+    u8string result;
+    result.resize_and_overwrite(utf8_size, [&](char8_t* data, size_t) noexcept {
+        const auto written = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.data(), wide_length,
+            reinterpret_cast<char*>(data), utf8_size, nullptr, nullptr);
+        if (!written) { error = GetLastError(); }
+        return static_cast<size_t>(written);
+    });
+    if (result.empty()) { throw std::system_error(static_cast<int>(error), std::system_category(), "Expanded environment UTF-8"); }
     return result;
 }
 
-string expand_editor_argument(string_view text, string_view file, std::uint32_t line, std::uint32_t column) {
-    string result;
+u8string expand_editor_argument(u8string_view text, u8string_view file, std::uint32_t line, std::uint32_t column) {
+    u8string result;
     result.reserve(text.size());
+    const auto append_number = [&](std::uint32_t number) {
+        const auto digits = std::to_string(number);
+        result.append(digits.begin(), digits.end());
+    };
     for (size_t index = 0; index < text.size(); ++index) {
         const auto character = text[index];
-        if (character != '{' && character != '}') {
+        if (character != u8'{' && character != u8'}') {
             result += character;
             continue;
         }
@@ -77,18 +91,18 @@ string expand_editor_argument(string_view text, string_view file, std::uint32_t 
             ++index;
             continue;
         }
-        if (character == '}') { throw ConfigError("Unmatched '}' in editor argument."); }
-        const auto end = text.find_first_of("{}", index + 1);
-        if (end == text.npos || text[end] != '}') { throw ConfigError("Unmatched '{' in editor argument."); }
+        if (character == u8'}') { throw ConfigError("Unmatched '}' in editor argument."); }
+        const auto end = text.find_first_of(u8"{}", index + 1);
+        if (end == text.npos || text[end] != u8'}') { throw ConfigError("Unmatched '{' in editor argument."); }
         const auto field = text.substr(index + 1, end - index - 1);
-        if (field == "file") { result += file; }
-        else if (field == "line" || field == "line0") {
+        if (field == u8"file") { result += file; }
+        else if (field == u8"line" || field == u8"line0") {
             if (!line) { throw ConfigError("Editor argument requires a line number."); }
-            result += std::to_string(line - (field == "line0"));
-        } else if (field == "col" || field == "column" || field == "col0" || field == "column0") {
+            append_number(line - (field == u8"line0"));
+        } else if (field == u8"col" || field == u8"column" || field == u8"col0" || field == u8"column0") {
             if (!column) { throw ConfigError("Editor argument requires a column number."); }
-            result += std::to_string(column - (field == "col0" || field == "column0"));
-        } else { throw ConfigError("Unknown editor argument field '{" + string(field) + "}'."); }
+            append_number(column - (field == u8"col0" || field == u8"column0"));
+        } else { throw ConfigError("Unknown editor argument field '{" + string(+field) + "}'."); }
         index = end;
     }
     return result;
@@ -112,10 +126,10 @@ void check_keys(const toml::table& table,
     }
 }
 
-string read_string(const toml::table& table,
+u8string read_string(const toml::table& table,
                         string_view key,
                         string_view location,
-                        string fallback = {}) {
+                         u8string fallback = {}) {
     const auto* node = table.get(key);
     if (!node) {
         return fallback;
@@ -123,38 +137,43 @@ string read_string(const toml::table& table,
     if (!node->is_string()) {
         invalid(location, "'" + string(key) + "' must be a string");
     }
-    return *node->value<string>();
+    return *node->value<u8string>();
 }
 
-string read_launch_string(const toml::table& table,
-                               string_view key,
-                               string_view location,
-                               string fallback = {}) {
-    auto value = read_string(table, key, location, std::move(fallback));
-    if (value.find('\0') != string::npos) {
+void check_launch_string(u8string_view value, string_view key, string_view location) {
+    if (value.contains(u8'\0')) {
         invalid(location, "'" + string(key) + "' contains embedded NUL");
     }
+}
+
+u8string read_launch_string(const toml::table& table,
+                               string_view key,
+                               string_view location,
+                               u8string fallback = {}) {
+    auto value = read_string(table, key, location, std::move(fallback));
+    check_launch_string(value, key, location);
     return value;
 }
 
-constexpr bool identifier_start(char character) noexcept {
+constexpr bool identifier_start(char8_t character) noexcept {
     return (character >= 'A' && character <= 'Z') ||
         (character >= 'a' && character <= 'z') || character == '_';
 }
 
-constexpr bool identifier_character(char character) noexcept {
+constexpr bool identifier_character(char8_t character) noexcept {
     return identifier_start(character) || (character >= '0' && character <= '9');
 }
 
-constexpr bool braced_identifier(string_view text) noexcept {
-    return text.size() >= 3 && text.front() == '{' && text.back() == '}' &&
+constexpr bool braced_identifier(u8string_view text) noexcept {
+    return text.size() >= 3 && text.front() == u8'{' && text.back() == u8'}' &&
         identifier_start(text[1]) && std::ranges::all_of(text.substr(2, text.size() - 3), identifier_character);
 }
 
 enum class TextUse { path, arguments, directory };
+using PathVariables = std::map<string, u8string, std::less<>>;
 
-string decode_dollar_symbols(string_view value) {
-    string result;
+u8string decode_dollar_symbols(u8string_view value) {
+    u8string result;
     result.reserve(value.size());
     for (size_t position = 0; position < value.size(); ++position) {
         if (value[position] == '$' && position + 1 < value.size()) {
@@ -170,23 +189,23 @@ string decode_dollar_symbols(string_view value) {
     return result;
 }
 
-string read_path_string(const toml::table& table, string_view key,
-    string_view location, const toml::table* paths, TextUse use = TextUse::path) {
-    const auto value = read_launch_string(table, key, location);
-    string expanded;
+u8string expand_path_string(u8string_view value, string_view key,
+    string_view location, const PathVariables& paths, TextUse use = TextUse::path) {
+    check_launch_string(value, key, location);
+    u8string expanded;
     size_t position = 0;
     const size_t prefix = use == TextUse::arguments && !value.empty() && value.front() == '"' ? 1 : 0;
     if (use != TextUse::directory && value.size() > prefix + 1 && value[prefix] == '$' && identifier_start(value[prefix + 1])) {
         size_t end = prefix + 2;
         while (end < value.size() && identifier_character(value[end])) { ++end; }
-        const auto identifier = string_view(value).substr(prefix + 1, end - prefix - 1);
-        const auto* replacement = paths ? paths->get(identifier) : nullptr;
-        if (!replacement) {
+        const auto identifier = +value.substr(prefix + 1, end - prefix - 1);
+        const auto replacement = paths.find(identifier);
+        if (replacement == paths.end()) {
             invalid(location, "'" + string(key) + "' refers to undefined path '" +
                 string(identifier) + "'");
         }
-        expanded = string_view(value).substr(0, prefix);
-        expanded += *replacement->value<string>();
+        expanded = value.substr(0, prefix);
+        expanded += replacement->second;
         position = end;
     }
     // Validate item syntax without decoding it. Inserted values are data, and
@@ -200,33 +219,37 @@ string read_path_string(const toml::table& table, string_view key,
                 "use '$$' for a literal dollar sign or '$/' for a literal percent");
         }
     }
-    expanded += string_view(value).substr(position);
+    expanded += value.substr(position);
     // Keep $/ and $$ intact for the complete Windows environment pass. Decode
     // symbols only afterward, once; neither replacement is rescanned.
     if (use != TextUse::arguments) { expanded = expand_environment_text(expanded); }
     return decode_dollar_symbols(expanded);
 }
 
-IconSource read_icon_source(const toml::table& item, string_view location, const toml::table* paths)
+u8string read_path_string(const toml::table& table, string_view key,
+    string_view location, const PathVariables& paths, TextUse use = TextUse::path) {
+    return expand_path_string(read_string(table, key, location), key, location, paths, use);
+}
+
+IconSource read_icon_source(const toml::table& item, string_view location, const PathVariables& paths)
 {
     const auto* node = item.get("icon");
     if (!node) { return StockIcon::application; }
     const auto icon_location = string(location) + ".icon";
-    const auto reject_unknown_placeholder = [&](string_view text) {
+    const auto reject_unknown_placeholder = [&](u8string_view text) {
         if (braced_identifier(text)) {
-            invalid(icon_location, "unknown icon placeholder '" + string(text) + "'; use '.\\" + string(text) + "' for a literal filename");
+            invalid(icon_location, "unknown icon placeholder '" + string(+text) + "'; use '.\\" + string(+text) + "' for a literal filename");
         }
     };
     const auto file_path = [&](const toml::table& table, string_view key) {
         const auto field_location = key == "icon" ? location : string_view(icon_location);
         const auto text = read_path_string(table, key, field_location, paths);
         if (text.empty()) { invalid(icon_location, "'" + string(key) + "' must not be empty"); }
-        // Construct from UTF-8 explicitly, independently of Windows' ANSI code page.
-        return std::filesystem::path(std::u8string(text.begin(), text.end()));
+        return std::filesystem::path(text);
     };
     if (node->is_string()) {
-        const auto text = *node->value<string>();
-        if (text == "{SVG}") { return TargetResourceIcon{string("SVG"), string("APP_ICON"), std::nullopt}; }
+        const auto text = *node->value<u8string_view>();
+        if (text == u8"{SVG}") { return TargetResourceIcon{string("SVG"), string("APP_ICON"), std::nullopt}; }
         reject_unknown_placeholder(text);
         return FileIcon{file_path(item, "icon")};
     }
@@ -236,8 +259,8 @@ IconSource read_icon_source(const toml::table& item, string_view location, const
     if (table->contains("stock")) {
         if (table->size() != 1) { invalid(icon_location, "'stock' cannot be combined with file or icon selectors"); }
         const auto name = read_launch_string(*table, "stock", icon_location);
-        const auto stock = stock_icon_named(name);
-        if (!stock) { invalid(icon_location, "unknown stock icon '" + name + "'"); }
+        const auto stock = stock_icon_named(+name);
+        if (!stock) { invalid(icon_location, "unknown stock icon '" + string(+name) + "'"); }
         return *stock;
     }
     double crop = centered_icon_crop;
@@ -249,8 +272,8 @@ IconSource read_icon_source(const toml::table& item, string_view location, const
         crop = *value;
     }
     const auto* file = table->get("file");
-    const auto configured_file = file ? file->value<string>() : std::nullopt;
-    const bool use_target = !file || configured_file == "{target}";
+    const auto configured_file = file ? file->value<u8string_view>() : std::nullopt;
+    const bool use_target = !file || configured_file == u8"{target}";
     if (!use_target && configured_file) { reject_unknown_placeholder(*configured_file); }
     if (table->contains("type")) {
         const auto numeric = [&](string_view key) {
@@ -266,7 +289,7 @@ IconSource read_icon_source(const toml::table& item, string_view location, const
             if (text.empty() || text.front() == '#') {
                 invalid(icon_location, "'" + string(key) + "' must be a nonempty literal name without a leading '#'; use integers for numeric IDs");
             }
-            return text;
+            return string(+text);
         };
         const bool has_name = table->contains("name");
         const bool has_id = table->contains("id");
@@ -388,7 +411,7 @@ std::optional<size_t> read_dimension(const toml::table& table,
     if (!node) {
         return fallback;
     }
-    if (node->is_string() && node->value<string>() == "auto") {
+    if (node->value<std::u8string_view>() == u8"auto") {
         return std::nullopt;
     }
     if (node->is_integer()) {
@@ -472,43 +495,48 @@ std::filesystem::path process_user_data_directory() try {
     throw ConfigError("Cannot locate the Launcher profile for '$USERDATA': " + error.code().message());
 }
 
-string literal_path_prefix(const std::filesystem::path& path) {
-    string result;
+u8string literal_path_prefix(const std::filesystem::path& path) {
+    u8string result;
     // Actual executable and profile paths are data. Protect their symbols from the
     // environment expansion and final dollar decoding used by authored prefixes.
     for (const auto character : path.u8string()) {
-        if (character == u8'$') { result += "$$"; }
-        else if (character == u8'%') { result += "$/"; }
-        else { result += static_cast<char>(character); }
+        if (character == u8'$') { result += u8"$$"; }
+        else if (character == u8'%') { result += u8"$/"; }
+        else { result += character; }
     }
     return result;
 }
 
-toml::table read_paths(const toml::table& document, const FileLookup& files) {
+PathVariables read_paths(const toml::table& document, const FileLookup& files) {
     const auto* paths = document["paths"].as_table();
     if (document.contains("paths") && !paths) {
         invalid("configuration", "'paths' must be a table");
     }
-    toml::table result = paths ? *paths : toml::table{};
-    for (const auto& [key, _] : result) {
-        const auto identifier = key.str();
-        if (identifier == "EXE" || identifier == "SELF" || identifier == "USERDATA") {
-            invalid("paths", "'" + string(identifier) + "' is built in and cannot be redefined");
+    PathVariables result;
+    if (paths) {
+        for (const auto& [key, node] : *paths) {
+            const auto identifier = key.str();
+            if (identifier == "EXE" || identifier == "SELF" || identifier == "USERDATA") {
+                invalid("paths", "'" + string(identifier) + "' is built in and cannot be redefined");
+            }
+            if (identifier.empty() || !identifier_start(identifier.front()) ||
+                !std::all_of(identifier.begin() + 1, identifier.end(), identifier_character)) {
+                invalid("paths", "'" + string(identifier) + "' must be an identifier "
+                    "starting with a letter or underscore, followed by letters, digits or underscores");
+            }
+            auto value = node.value<u8string>();
+            if (!value) { invalid("paths", "'" + string(identifier) + "' must be a string"); }
+            check_launch_string(*value, identifier, "paths");
+            result.emplace(identifier, std::move(*value));
         }
-        if (identifier.empty() || !identifier_start(identifier.front()) ||
-            !std::all_of(identifier.begin() + 1, identifier.end(), identifier_character)) {
-            invalid("paths", "'" + string(identifier) + "' must be an identifier "
-                "starting with a letter or underscore, followed by letters, digits or underscores");
-        }
-        (void)read_launch_string(result, identifier, "paths");
     }
     const auto executable = files.executable().empty() ? process_executable_path() :
         std::filesystem::absolute(files.executable()).lexically_normal();
     const auto user_directory = files.user_directory().empty() ? process_user_data_directory() :
         std::filesystem::absolute(files.user_directory()).lexically_normal();
-    result.insert("EXE", literal_path_prefix(executable.parent_path()));
-    result.insert("SELF", literal_path_prefix(executable));
-    result.insert("USERDATA", literal_path_prefix(user_directory));
+    result.emplace("EXE", literal_path_prefix(executable.parent_path()));
+    result.emplace("SELF", literal_path_prefix(executable));
+    result.emplace("USERDATA", literal_path_prefix(user_directory));
     return result;
 }
 
@@ -522,14 +550,14 @@ void read_dock(const toml::table& document, DockOptions& options) {
     check_keys(*dock, {"edge", "display", "auto_hide", "hover_delay_ms",
                        "hide_delay_ms", "reveal_duration_ms", "hide_duration_ms",
                        "suppress_fullscreen", "position"}, "dock");
-    const auto edge = read_string(*dock, "edge", "dock", "right");
-    if (edge == "top") {
+    const auto edge = read_string(*dock, "edge", "dock", u8"right");
+    if (edge == u8"top") {
         options.edge = Edge::top;
-    } else if (edge == "bottom") {
+    } else if (edge == u8"bottom") {
         options.edge = Edge::bottom;
-    } else if (edge == "left") {
+    } else if (edge == u8"left") {
         options.edge = Edge::left;
-    } else if (edge == "right") {
+    } else if (edge == u8"right") {
         options.edge = Edge::right;
     } else {
         invalid("dock", "'edge' must be 'top', 'bottom', 'left', or 'right'");
@@ -537,8 +565,8 @@ void read_dock(const toml::table& document, DockOptions& options) {
     if (const auto* display = dock->get("display")) {
         if (const auto* number = display->as_integer(); number && number->get() > 0) {
             options.display = number->get();
-        } else if (const auto* name = display->as_string(); name && !name->get().empty()) {
-            options.display = name->get();
+        } else if (auto name = display->value<u8string>(); name && !name->empty()) {
+            options.display = std::move(*name);
         } else {
             invalid("dock", "'display' must be a positive integer, 'primary', or a nonempty display name");
         }
@@ -563,16 +591,16 @@ void read_grid(const toml::table& document, GridOptions& options) {
                       "icon_spacing_px"}, "grid");
     options.columns = read_dimension(*grid, "columns", options.columns);
     options.rows = read_dimension(*grid, "rows", options.rows);
-    const auto flow = read_string(*grid, "flow", "grid", "row-major");
-    if (flow == "row-major") {
+    const auto flow = read_string(*grid, "flow", "grid", u8"row-major");
+    if (flow == u8"row-major") {
         options.flow = Flow::row_major;
-    } else if (flow == "column-major") {
+    } else if (flow == u8"column-major") {
         options.flow = Flow::column_major;
     } else {
         invalid("grid", "'flow' must be 'row-major' or 'column-major'");
     }
     if (const auto* icon_size = grid->get("icon_size_dip")) {
-        if (icon_size->is_string() && icon_size->value<string>() == "desktop") {
+        if (icon_size->value<std::u8string_view>() == u8"desktop") {
             options.icon_size_dip = std::nullopt;
         } else {
             options.icon_size_dip = static_cast<float>(read_number(*grid, "icon_size_dip", "grid", 0, 0, max_icon_size_dip, true));
@@ -620,12 +648,12 @@ void read_appearance(const toml::table& document, AppearanceOptions& options) {
     options.panel_padding_dip = static_cast<float>(read_number(*appearance, "panel_padding_dip", "appearance", 8, 0, max_padding_dip));
     options.thickness_dip = read_number(*appearance, "thickness", "appearance", 2, 0, max_thickness_dip);
     options.reverse_thickness = read_boolean(*appearance, "reverse_thickness", "appearance", false);
-    const auto direction = read_string(*appearance, "tab_text_direction", "appearance", "auto");
-    if (direction == "auto") {
+    const auto direction = read_string(*appearance, "tab_text_direction", "appearance", u8"auto");
+    if (direction == u8"auto") {
         options.tab_text_direction = TabTextDirection::automatic;
-    } else if (direction == "top-to-bottom") {
+    } else if (direction == u8"top-to-bottom") {
         options.tab_text_direction = TabTextDirection::top_to_bottom;
-    } else if (direction == "bottom-to-top") {
+    } else if (direction == u8"bottom-to-top") {
         options.tab_text_direction = TabTextDirection::bottom_to_top;
     } else {
         invalid("appearance", "'tab_text_direction' must be 'auto', 'top-to-bottom', or 'bottom-to-top'");
@@ -655,7 +683,7 @@ void read_logging(const toml::table& document, LoggingOptions& options) {
     if (!logging->contains("file")) { return; }
     const auto text = read_launch_string(*logging, "file", "logging");
     if (text.empty()) { invalid("logging", "'file' must not be empty"); }
-    const std::filesystem::path file(std::u8string(text.begin(), text.end()));
+    const std::filesystem::path file(text);
     if (file.has_root_path() && !file.is_absolute()) {
         invalid("logging", "'file' must be absolute or relative without a drive or root");
     }
@@ -683,25 +711,24 @@ void read_configuration_options(const toml::table& document, Configuration& conf
     }
 }
 
-LaunchAction read_launch_action(const toml::table& table, const string& location, const toml::table* paths, string target, bool adobe_cc) {
+LaunchAction read_launch_action(const toml::table& table, const string& location, const PathVariables& paths, u8string target, bool adobe_cc) {
     LaunchAction action;
-    action.target = std::move(target);
-    action.handler = read_launch_string(table, "handler", location, adobe_cc ? "adobeCC" : action.handler);
-    if (adobe_cc && action.handler != "adobeCC") {
+    auto handler = read_launch_string(table, "handler", location, adobe_cc ? u8string(u8"adobeCC") : std::move(action.handler));
+    if (adobe_cc && handler != u8"adobeCC") {
         invalid(location, "Adobe CC entries cannot override handler 'adobeCC'");
     }
-    if (table.contains("include_beta") && action.handler != "adobeCC") {
+    if (table.contains("include_beta") && handler != u8"adobeCC") {
         invalid(location, "'include_beta' requires handler 'adobeCC'");
     }
-    action.include_beta = read_boolean(table, "include_beta", location, action.handler == "adobeCC");
+    action.include_beta = read_boolean(table, "include_beta", location, handler == u8"adobeCC");
     if (const auto* roots = table.get("root_path")) {
-        if (action.handler != "adobeCC") { invalid(location, "'root_path' requires handler 'adobeCC'"); }
+        if (handler != u8"adobeCC") { invalid(location, "'root_path' requires handler 'adobeCC'"); }
         const auto append = [&](const toml::node& node) {
-            if (!node.is_string()) { invalid(location, "'root_path' must be a string or an array of strings"); }
-            const toml::table field{{"root_path", *node.value<string>()}};
-            const auto text = read_path_string(field, "root_path", location, paths);
+            const auto value = node.value<u8string_view>();
+            if (!value) { invalid(location, "'root_path' must be a string or an array of strings"); }
+            const auto text = expand_path_string(*value, "root_path", location, paths);
             if (text.empty()) { invalid(location, "'root_path' entries must not be empty"); }
-            const std::filesystem::path path(std::u8string(text.begin(), text.end()));
+            const std::filesystem::path path(text);
             const auto& native = path.native();
             const auto start = native.starts_with(L"\\\\?\\") ? 4U : 0U;
             if (native.find_first_of(L"*?", start) != std::wstring::npos || (!path.is_absolute() && (path.has_root_name() || path.has_root_directory()))) {
@@ -714,34 +741,36 @@ LaunchAction read_launch_action(const toml::table& table, const string& location
     }
     action.arguments = read_path_string(table, "arguments", location, paths, TextUse::arguments);
     action.working_directory = read_path_string(table, "working_directory", location, paths, TextUse::directory);
-    const auto show = read_launch_string(table, "show", location, "normal");
-    if (action.target.empty() || action.handler.empty()) {
+    const auto show = read_launch_string(table, "show", location, u8"normal");
+    if (target.empty() || handler.empty()) {
         invalid(location, "launch entries need a nonempty target and handler");
     }
-    if (action.handler == "adobeCC") {
-        const std::filesystem::path target_path(std::u8string(action.target.begin(), action.target.end()));
+    if (handler == u8"adobeCC") {
+        const std::filesystem::path target_path(target);
         const auto extension = target_path.extension().native();
         if (CompareStringOrdinal(extension.c_str(), static_cast<int>(extension.size()), L".exe", 4, TRUE) == CSTR_EQUAL &&
-                (target_path.has_parent_path() || action.target.find(':') != string::npos)) {
+                (target_path.has_parent_path() || target.contains(u8':'))) {
             invalid(location, "Adobe executable targets must be filenames; put search directories in 'root_path'");
         }
     }
-    if (show == "normal") {
+    if (show == u8"normal") {
         action.show = LaunchShow::normal;
-    } else if (show == "hidden") {
+    } else if (show == u8"hidden") {
         action.show = LaunchShow::hidden;
-    } else if (show == "minimized") {
+    } else if (show == u8"minimized") {
         action.show = LaunchShow::minimized;
     } else {
         invalid(location, "'show' must be 'normal', 'hidden', or 'minimized'");
     }
+    action.target = std::move(target);
+    action.handler = std::move(handler);
     return action;
 }
 
 void read_context_verbs(const toml::table& table, Item& item, const string& location) {
     const auto* verbs_node = table.get("context_verbs");
     if (!verbs_node) { return; }
-    if (!item.launch || (item.launch->handler != "shell" && item.launch->handler != "adobeCC")) {
+    if (!item.launch || (item.launch->handler != u8"shell" && item.launch->handler != u8"adobeCC")) {
         invalid(location, "'context_verbs' requires a target with handler 'shell' or 'adobeCC'");
     }
     const auto* verbs = verbs_node->as_array();
@@ -765,19 +794,19 @@ void read_context_verbs(const toml::table& table, Item& item, const string& loca
     }
 }
 
-Item read_item(const toml::table& table, const string& location, const toml::table* paths) {
+Item read_item(const toml::table& table, const string& location, const PathVariables& paths) {
     check_keys(table, {"kind", "label", "icon", "target", "shift_target", "arguments",
         "working_directory", "show", "handler", "context_verbs", "include_beta", "root_path", "flags"}, location);
     Item item;
     item.flags = read_item_flags(table, location);
-    const auto kind = read_string(table, "kind", location, "icon");
-    if (kind == "icon" || kind == "adobeCC") {
-        const bool adobe_cc = kind == "adobeCC";
+    const auto kind = read_string(table, "kind", location, u8"icon");
+    if (kind == u8"icon" || kind == u8"adobeCC") {
+        const bool adobe_cc = kind == u8"adobeCC";
         if (adobe_cc && !table.contains("target") && !table.contains("shift_target")) {
             invalid(location, "Adobe CC entries require 'target' or 'shift_target' with a product name");
         }
         auto target = read_path_string(table, "target", location, paths);
-        item.label = read_string(table, "label", location, adobe_cc ? target : "");
+        item.label = read_string(table, "label", location, adobe_cc ? target : u8string{});
         item.label_explicit = table.contains("label");
         item.icon_source = read_icon_source(table, location, paths);
         item.icon_explicit = table.contains("icon");
@@ -795,12 +824,12 @@ Item read_item(const toml::table& table, const string& location, const toml::tab
             invalid(location, "launch settings require 'target' or 'shift_target'");
         }
         read_context_verbs(table, item, location);
-    } else if (kind == "edit") {
+    } else if (kind == u8"edit") {
         check_keys(table, {"kind", "label", "icon", "target", "shift_target", "flags"}, location);
         const auto read_target = [&](string_view key) -> std::optional<LaunchAction> {
             if (!table.contains(key)) { return std::nullopt; }
             LaunchAction action;
-            action.handler = "configuration_editor";
+            action.handler = u8"configuration_editor";
             action.target = read_path_string(table, key, location, paths);
             if (action.target.empty()) { invalid(location, "'" + string(key) + "' must name a file to edit"); }
             return action;
@@ -812,8 +841,8 @@ Item read_item(const toml::table& table, const string& location, const toml::tab
         item.label_explicit = table.contains("label");
         item.icon_explicit = table.contains("icon");
         item.icon_source = item.icon_explicit ? read_icon_source(table, location, paths) : IconSource{StockIcon::document};
-    } else if (kind == "spacer" || kind == "break") {
-        item.kind = kind == "spacer" ? ItemKind::spacer : ItemKind::line_break;
+    } else if (kind == u8"spacer" || kind == u8"break") {
+        item.kind = kind == u8"spacer" ? ItemKind::spacer : ItemKind::line_break;
         if (table.size() != 1U + static_cast<unsigned>(table.contains("flags"))) {
             invalid(location, "structural entries accept only 'kind' and 'flags'");
         }
@@ -826,7 +855,7 @@ Item read_item(const toml::table& table, const string& location, const toml::tab
     return item;
 }
 
-std::vector<Item> read_items(const toml::table& table, const string& location, const toml::table* paths) {
+std::vector<Item> read_items(const toml::table& table, const string& location, const PathVariables& paths) {
     std::vector<Item> result;
     const auto* items_node = table.get("items");
     if (!items_node) { return result; }
@@ -846,7 +875,7 @@ std::vector<Item> read_items(const toml::table& table, const string& location, c
     return result;
 }
 
-Tab read_tab(const toml::table& table, const string& location, const toml::table* paths) {
+Tab read_tab(const toml::table& table, const string& location, const PathVariables& paths) {
     check_keys(table, {"name", "short_name", "color", "items"}, location);
     Tab tab;
     tab.name = read_string(table, "name", location);
@@ -855,7 +884,7 @@ Tab read_tab(const toml::table& table, const string& location, const toml::table
         invalid(location, "'name' and 'short_name' must not be empty");
     }
     try {
-        const auto color_name = normalize_color_name(read_string(table, "color", location, "salmon"));
+        const auto color_name = normalize_color_name(read_string(table, "color", location, u8"salmon"));
         tab.colors = find_color(color_name);
         tab.color_rgb = tab.colors.page.gradient.front().rgb;
     } catch (const UnknownColorError& error) {
@@ -867,7 +896,7 @@ Tab read_tab(const toml::table& table, const string& location, const toml::table
     return tab;
 }
 
-std::vector<Tab> read_tabs(const toml::table& document, const toml::table* paths) {
+std::vector<Tab> read_tabs(const toml::table& document, const PathVariables& paths) {
     std::vector<Tab> result;
     const auto* tabs = document["tabs"].as_array();
     if (!tabs || tabs->empty()) {
@@ -886,7 +915,7 @@ std::vector<Tab> read_tabs(const toml::table& document, const toml::table* paths
 }
 
 std::optional<ConfigurationEditorAction> read_editor_action(const toml::table& editor,
-    string_view key, const toml::table& paths, bool positioned) {
+    string_view key, const PathVariables& paths, bool positioned) {
     const auto* node = editor.get(key);
     if (!node) { return std::nullopt; }
     const auto location = "configuration_editor." + string(key);
@@ -894,7 +923,7 @@ std::optional<ConfigurationEditorAction> read_editor_action(const toml::table& e
     if (!table) { invalid(location, "must be a table"); }
     check_keys(*table, {"target", "arguments"}, location);
     ConfigurationEditorAction action;
-    action.target = read_path_string(*table, "target", location, &paths);
+    action.target = read_path_string(*table, "target", location, paths);
     if (action.target.empty()) { invalid(location, "'target' must name an executable"); }
     if (const auto* arguments = table->get("arguments")) {
         const auto* array = arguments->as_array();
@@ -902,9 +931,9 @@ std::optional<ConfigurationEditorAction> read_editor_action(const toml::table& e
         action.arguments.clear();
         for (const auto& item : *array) {
             if (!item.is_string()) { invalid(location, "'arguments' must be an array of strings"); }
-            auto argument = *item.value<string>();
-            if (argument.find('\0') != string::npos) { invalid(location, "'arguments' contains embedded NUL"); }
-            try { (void)expand_editor_argument(argument, "", positioned ? 1 : 0, positioned ? 1 : 0); }
+            auto argument = *item.value<u8string>();
+            check_launch_string(argument, "arguments", location);
+            try { (void)expand_editor_argument(argument, u8"", positioned ? 1 : 0, positioned ? 1 : 0); }
             catch (const ConfigError& error) { invalid(location, error.what()); }
             action.arguments.push_back(std::move(argument));
         }
@@ -931,21 +960,21 @@ Configuration read_configuration(const toml::table& document, const FileLookup& 
         configuration.configuration_editor = {read_editor_action(*table, "edit", paths, false),
             read_editor_action(*table, "edit_at", paths, true)};
     }
-    configuration.tabs = read_tabs(document, &paths);
+    configuration.tabs = read_tabs(document, paths);
     return configuration;
 }
 
-std::vector<string> read_color_sets(const toml::table& document, const std::filesystem::path& source_file) try {
-    std::vector<string> sets;
+std::vector<u8string> read_color_sets(const toml::table& document, const std::filesystem::path& source_file) try {
+    std::vector<u8string> sets;
     const auto* node = document.get("colors");
     if (!node) { return sets; }
     const auto append = [&](const toml::node& value) {
         if (!value.is_string()) { invalid("configuration", "'colors' must be a string or an array of strings"); }
-        auto name = normalize_color_name(*value.value<string>());
-        if (name.find_first_of("/\\:<>\"|?*") != string::npos) {
+        auto name = normalize_color_name(*value.value<u8string_view>());
+        if (name.find_first_of(u8"/\\:<>\"|?*") != u8string::npos) {
             invalid("configuration", "'colors' entries must be basenames without filename separators");
         }
-        if (name == "." || name == ".." || name.back() == '.' || name.back() == ' ') {
+        if (name == u8"." || name == u8".." || name.back() == u8'.' || name.back() == u8' ') {
             invalid("configuration", "'colors' basenames must not end in a period or space");
         }
         sets.push_back(std::move(name));
@@ -999,7 +1028,7 @@ ConfigurationFiles read_configuration_files(const toml::table& document, const F
         sources.push_back(load_colors(filename, files));
     }
     for (const auto& basename : sets) {
-        sources.push_back(load_colors("colors-" + basename + ".toml", files));
+        sources.push_back(load_colors(u8"colors-" + basename + u8".toml", files));
     }
     try {
         ConfigurationFiles loaded{read_configuration(document, files), std::move(sources), {}, {}};
@@ -1091,7 +1120,7 @@ Layout layout_configuration(const Configuration& configuration) {
     for (const auto& tab : configuration.tabs) {
         max_cells = std::max(max_cells, cell_count(tab));
         if (max_cells > max_grid_dimension * max_grid_dimension) {
-            invalid("tab '" + tab.name + "'", "too many cells for the maximum " +
+            invalid("tab '" + string(+tab.name) + "'", "too many cells for the maximum " +
                         std::to_string(max_grid_dimension) + " by " +
                         std::to_string(max_grid_dimension) + " grid");
         }
@@ -1136,7 +1165,7 @@ Layout layout_configuration(const Configuration& configuration) {
         auto result = place_tab(tab, configuration.grid.flow, run_capacity,
                                 fixed_cross.value_or(max_grid_dimension));
         if (result.overflow) {
-            invalid("tab '" + tab.name + "'", fixed_cross
+            invalid("tab '" + string(+tab.name) + "'", fixed_cross
                         ? "items exceed the fixed grid dimensions"
                         : "automatic dimension exceeds " + std::to_string(max_grid_dimension));
         }

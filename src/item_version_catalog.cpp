@@ -11,6 +11,7 @@ import std;
 
 #include "launcher/item_version_catalog.hpp"
 #include "launcher/adobe_cc.hpp"
+#include "launcher/jmd_files.hpp"
 
 #include <algorithm>
 #include <climits>
@@ -22,16 +23,17 @@ import std;
 namespace launcher {
 namespace {
 
-std::wstring product_name(std::string_view text) {
+std::wstring product_name(std::u8string_view text) {
     if (text.empty()) { return {}; }
-    if (text.size() > INT_MAX || text.find('\0') != std::string_view::npos) {
+    if (text.size() > INT_MAX || text.contains(u8'\0')) {
         throw std::invalid_argument("Invalid Adobe product name.");
     }
     const auto length = static_cast<int>(text.size());
-    const auto count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), length, nullptr, 0);
+    const auto bytes = jmd::operator+(text);
+    const auto count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(), length, nullptr, 0);
     if (!count) { throw std::invalid_argument("Adobe product name is not valid UTF-8."); }
     std::wstring result(static_cast<std::size_t>(count), L'\0');
-    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), length, result.data(), count)) {
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(), length, result.data(), count)) {
         throw std::invalid_argument("Cannot convert Adobe product name to Unicode.");
     }
     return result;
@@ -47,7 +49,7 @@ bool same_executable(const std::filesystem::path& left, const std::filesystem::p
 } // namespace
 
 ItemVersionCatalog::ItemVersionCatalog(const LaunchAction& action, Snapshot snapshot) : snapshot_(std::move(snapshot)), versions_(snapshot_) {
-    if (!snapshot_ || action.handler != "adobeCC") { return; }
+    if (!snapshot_ || action.handler != u8"adobeCC") { return; }
     const auto product = product_name(action.target);
     include_beta_ = action.include_beta || adobe_cc_is_beta_product(product);
     versions_ = std::make_shared<const std::vector<TargetVersion>>(adobe_cc_versions(*snapshot_, product));

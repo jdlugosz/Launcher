@@ -28,9 +28,10 @@ namespace {
     throw ConfigError(std::string(location) + ": " + std::string(message));
 }
 
-char lower(char character) noexcept {
+template<class Char>
+Char lower(Char character) noexcept {
     return character >= 'A' && character <= 'Z'
-        ? static_cast<char>(character - 'A' + 'a') : character;
+        ? static_cast<Char>(character - 'A' + 'a') : character;
 }
 
 void check_keys(const toml::table& table, std::initializer_list<std::string_view> allowed, std::string_view location) {
@@ -42,10 +43,11 @@ void check_keys(const toml::table& table, std::initializer_list<std::string_view
     }
 }
 
-std::optional<rgb_t> hex_rgb(std::string_view text) noexcept {
+template<class Char>
+std::optional<rgb_t> hex_rgb(std::basic_string_view<Char> text) noexcept {
     if (text.size() != 7 || text.front() != '#') { return std::nullopt; }
     rgb_t result = 0;
-    for (const char character : text.substr(1)) {
+    for (const auto character : text.substr(1)) {
         unsigned digit = 0;
         if (character >= '0' && character <= '9') {
             digit = static_cast<unsigned>(character - '0');
@@ -60,11 +62,10 @@ std::optional<rgb_t> hex_rgb(std::string_view text) noexcept {
 }
 
 rgb_t read_rgb(const toml::node& node, std::string_view location) {
-    const auto text = node.value<std::string>();
+    auto text = node.value<std::u8string>();
     if (!text) { invalid(location, "color must use #RRGGBB hexadecimal syntax"); }
-    std::string normalized(*text);
-    std::transform(normalized.begin(), normalized.end(), normalized.begin(), lower);
-    const auto rgb = hex_rgb(normalized);
+    std::ranges::transform(*text, text->begin(), lower<char8_t>);
+    const auto rgb = hex_rgb(std::u8string_view(*text));
     if (!rgb) { invalid(location, "color must use #RRGGBB hexadecimal syntax with six hexadecimal digits"); }
     return *rgb;
 }
@@ -221,11 +222,10 @@ std::string color_filename(std::string_view filename) {
     return name;
 }
 
-} // namespace
-
-std::string normalize_color_name(std::string_view name) {
+template<class Char>
+std::basic_string<Char> normalized_color_name(std::basic_string_view<Char> name) {
     if (name.empty()) { invalid("color name", "must not be empty"); }
-    std::string result;
+    std::basic_string<Char> result;
     result.reserve(name.size());
     for (std::size_t index = 0; index < name.size(); ++index) {
         const auto byte = static_cast<unsigned char>(name[index]);
@@ -235,9 +235,19 @@ std::string normalize_color_name(std::string_view name) {
         if (byte < 32 || byte == 127) {
             invalid("color name", "control byte " + std::to_string(byte) + " at byte " + std::to_string(index + 1));
         }
-        result.push_back(lower(static_cast<char>(byte)));
+        result.push_back(lower(static_cast<Char>(byte)));
     }
     return result;
+}
+
+} // namespace
+
+std::string normalize_color_name(std::string_view name) {
+    return normalized_color_name(name);
+}
+
+std::u8string normalize_color_name(std::u8string_view name) {
+    return normalized_color_name(name);
 }
 
 ColorScheme adhoc_color(rgb_t rgb) {
@@ -251,6 +261,10 @@ const ColorScheme& find_color(std::string_view normalized_name) {
         return color_library.emplace(std::string(normalized_name), adhoc_color(*rgb)).first->second;
     }
     throw UnknownColorError(std::string(normalized_name));
+}
+
+const ColorScheme& find_color(std::u8string_view normalized_name) {
+    return find_color(jmd::operator+(normalized_name));
 }
 
 void parse_colors(std::string_view source, std::string_view source_name) {
@@ -269,6 +283,10 @@ std::string load_colors(std::string_view filename_text, const FileLookup& files)
         throw;
     }
     return source_name;
+}
+
+std::string load_colors(std::u8string_view filename, const FileLookup& files) {
+    return load_colors(jmd::operator+(filename), files);
 }
 
 std::string load_colors(std::string_view filename, const std::filesystem::path& configuration_directory, const std::filesystem::path& user_directory) {

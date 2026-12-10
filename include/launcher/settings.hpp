@@ -20,14 +20,14 @@ struct RuntimeAdjustments {
 };
 
 struct AdjustmentPreset {
-    std::string name;
+    std::u8string name;
     std::optional<RuntimeAdjustments> values; // A name-only entry is an empty slot.
 };
 
 struct VersionItemIdentity {
-    std::string tab;
+    std::u8string tab;
     LaunchAction launch;
-    std::string label;
+    std::u8string label;
     bool label_explicit = false;
     bool icon_explicit = false;
     IconSource icon = StockIcon::application;
@@ -45,7 +45,7 @@ struct ActiveVersion {
 using ActiveVersions = std::vector<ActiveVersion>;
 
 struct EffectiveSettings {
-    std::string font_family;
+    std::u8string font_family;
     std::uint32_t font_weight = 600;
     float text_size_dip = 12.0F;
     float icon_size_dip = 0;
@@ -67,7 +67,7 @@ void save_runtime_adjustments(const std::filesystem::path& path,
 // Read afresh so hand-edited slots appear without restarting Launcher.
 std::vector<AdjustmentPreset> load_adjustment_presets(const std::filesystem::path& path, const FileLookup& files = FileLookup({}, {}));
 // Replace an existing named slot, preserving the active settings and other slots.
-void store_adjustment_preset(const std::filesystem::path& path, std::string_view name, const RuntimeAdjustments& values, const FileLookup& files = FileLookup({}, {}));
+void store_adjustment_preset(const std::filesystem::path& path, std::u8string_view name, const RuntimeAdjustments& values, const FileLookup& files = FileLookup({}, {}));
 ActiveVersions load_active_versions(const std::filesystem::path& path, const FileLookup& files = FileLookup({}, {}));
 std::optional<std::filesystem::path> active_version(const ActiveVersions& versions, const VersionItemIdentity& item_identity);
 // These actions preserve the active adjustments, preset slots, and other items.

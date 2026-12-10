@@ -125,11 +125,11 @@ TEST_CASE("Deferred logging owns complete fragmented records and follows the con
         log.configure(options, fixture.directory());
         CHECK(log.filesystem_error_path() == fixture.path("diagnostics/chosen.trace.filesystem-errors.log"));
         {
-            std::string part = "original";
+            std::u8string part = u8"資料";
             const std::string surrounded = "[slice]";
             log.write("first ", std::string("temporary "), part, " ",
                 std::string_view(surrounded).substr(1, 5), std::string_view{}, "!");
-            part.assign("changed");
+            part.assign(u8"changed");
         }
         log.write("second");
         CHECK_FALSE(fs::exists(destination));
@@ -142,7 +142,7 @@ TEST_CASE("Deferred logging owns complete fragmented records and follows the con
     CHECK_FALSE(fs::exists(fallback));
     const auto bodies = record_bodies(read_file(destination));
     REQUIRE(bodies.size() == 3);
-    CHECK(bodies[0] == "first temporary original slice!");
+    CHECK(bodies[0] == "first temporary 資料 slice!");
     CHECK(bodies[1] == "second");
     CHECK(bodies[2] == "third");
 }

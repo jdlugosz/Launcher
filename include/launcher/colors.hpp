@@ -42,13 +42,16 @@ extern ColorLibrary color_library;
 
 // Definitions and references are normalized when read, before map lookup.
 std::string normalize_color_name(std::string_view name);
+std::u8string normalize_color_name(std::u8string_view name);
 ColorScheme adhoc_color(rgb_t rgb);
 const ColorScheme& find_color(std::string_view normalized_name);
+const ColorScheme& find_color(std::u8string_view normalized_name);
 
 // Each document is validated completely before publishing its definitions.
 void parse_colors(std::string_view source, std::string_view source_name = {});
 // All disk locations and bundled fallback follow the shared file search policy.
 std::string load_colors(std::string_view filename, const FileLookup& files);
+std::string load_colors(std::u8string_view filename, const FileLookup& files);
 // Compatibility entry point for callers with an explicit configuration directory.
 std::string load_colors(std::string_view filename, const std::filesystem::path& configuration_directory, const std::filesystem::path& user_directory);
 std::string color_library_report(std::string_view missing_name, std::span<const std::string> sources = {});

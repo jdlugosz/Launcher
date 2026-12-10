@@ -131,7 +131,7 @@ TEST_CASE("Unresolved presentation never discovers its item's original version t
     fixture.write(L"Blender 5.9/blender.exe", "A matching file must not become a presentation action.");
     auto request = fixture.request();
     launcher::LaunchAction original;
-    original.target = utf8((fixture.root / L"Blender */blender.exe").wstring());
+    original.target = (fixture.root / L"Blender */blender.exe").u8string();
     request.item.launch = original;
     const auto result = launcher::prepare_item_presentation(request);
     CHECK_FALSE(result.launch.action);
@@ -142,8 +142,8 @@ TEST_CASE("Unresolved presentation never discovers its item's original version t
     CHECK_FALSE(result.can_reveal);
     complete_pixels(result, request.pixel_size);
 
-    request.item.launch->handler = "adobeCC";
-    request.item.launch->target = "Photoshop";
+    request.item.launch->handler = u8"adobeCC";
+    request.item.launch->target = u8"Photoshop";
     const auto adobe = launcher::prepare_item_presentation(request);
     CHECK_FALSE(adobe.launch.action);
     CHECK(adobe.launch.result.error_code == ERROR_NOT_READY);
@@ -156,7 +156,7 @@ TEST_CASE("Presentation rejects unresolved actions supplied accidentally", "[pre
     fixture.write(L"Version 2/tool.exe", "This matching target must not be discovered.");
     auto request = fixture.request();
     launcher::LaunchAction action;
-    action.target = "Version */tool.exe";
+    action.target = u8"Version */tool.exe";
     request.item.launch = action;
     request.action = action;
     const auto wildcard = launcher::prepare_item_presentation(request);
@@ -164,8 +164,8 @@ TEST_CASE("Presentation rejects unresolved actions supplied accidentally", "[pre
     CHECK(wildcard.launch.result.error_code == ERROR_INVALID_PARAMETER);
     CHECK_FALSE(wildcard.diagnostics.empty());
 
-    request.action->handler = "adobeCC";
-    request.action->target = "Photoshop";
+    request.action->handler = u8"adobeCC";
+    request.action->target = u8"Photoshop";
     const auto adobe = launcher::prepare_item_presentation(request);
     CHECK_FALSE(adobe.launch.action);
     CHECK(adobe.launch.result.error_code == ERROR_INVALID_PARAMETER);
@@ -178,9 +178,9 @@ TEST_CASE("Presentation keeps configured launch options and executable metadata"
     REQUIRE(fs::create_directory(fixture.root / L"Working folder"));
     auto request = fixture.request();
     launcher::LaunchAction action;
-    action.target = "./" + utf8(probe.filename().wstring());
-    action.arguments = "\"A test argument\" --presentation-only";
-    action.working_directory = "Working folder";
+    action.target = u8"./" + probe.filename().u8string();
+    action.arguments = u8"\"A test argument\" --presentation-only";
+    action.working_directory = u8"Working folder";
     action.show = launcher::LaunchShow::minimized;
     request.item.launch = action;
     request.item.icon_explicit = true;
@@ -205,7 +205,7 @@ TEST_CASE("Alternate-only items infer their program icon without a normal action
     const auto probe = fixture.probe();
     auto request = fixture.request();
     launcher::LaunchAction action;
-    action.target = utf8(probe.filename().wstring());
+    action.target = probe.filename().u8string();
     request.item.launch = action;
     request.item.shift_launch = action;
     request.action = action;
@@ -237,7 +237,7 @@ TEST_CASE("Presentation honors explicit empty labels and explicit icon artwork",
     const auto svg = fixture.write(L"Color 资料.svg", "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24'><rect width='24' height='24' fill='#204080' fill-opacity='.5'/></svg>");
     auto request = fixture.request();
     launcher::LaunchAction action;
-    action.target = "https://example.invalid/presentation-test";
+    action.target = u8"https://example.invalid/presentation-test";
     request.item.launch = action;
     request.item.label_explicit = true;
     request.item.icon_explicit = true;
@@ -254,7 +254,7 @@ TEST_CASE("Presentation honors explicit empty labels and explicit icon artwork",
     for (std::size_t channel = 0; channel < expected.size(); ++channel) {
         CHECK(std::abs(static_cast<int>(result.pixels[center + channel]) - static_cast<int>(expected[channel])) <= 2);
     }
-    request.item.label = "A supplied label";
+    request.item.label = u8"A supplied label";
     result = launcher::prepare_item_presentation(request);
     CHECK(result.label == L"A supplied label");
 }
@@ -263,7 +263,7 @@ TEST_CASE("Presentation pixels remain owned after the worker apartment exits", "
 {
     Fixture fixture;
     auto request = fixture.request();
-    request.item.label = "An owned pixel snapshot";
+    request.item.label = u8"An owned pixel snapshot";
     auto result = std::async(std::launch::async, [request] { return launcher::prepare_item_presentation(request); }).get();
     complete_pixels(result, request.pixel_size);
     const auto expected = result.pixels;
@@ -287,7 +287,7 @@ TEST_CASE("Presentation icon failures retain prepared actions and use a stock im
     const auto probe = fixture.probe();
     auto request = fixture.request();
     launcher::LaunchAction action;
-    action.target = utf8(probe.wstring());
+    action.target = probe.u8string();
     request.item.launch = action;
     request.item.icon_explicit = true;
     request.source = launcher::FileIcon{fixture.root / L"Missing artwork.svg"};
@@ -310,7 +310,7 @@ TEST_CASE("Presentation caches file action capabilities without requiring an ima
     const auto document = fixture.write(L"Document 资料.txt", "A document can be revealed but not elevated.");
     auto request = fixture.request();
     launcher::LaunchAction action;
-    action.target = utf8(document.wstring());
+    action.target = document.u8string();
     request.item.launch = action;
     request.item.icon_explicit = true;
     request.action = action;
@@ -342,7 +342,7 @@ TEST_CASE("Presentation apartment failure does not invalidate a prepared action"
     Fixture fixture;
     auto request = fixture.request();
     launcher::LaunchAction action;
-    action.target = "https://example.invalid/presentation-test";
+    action.target = u8"https://example.invalid/presentation-test";
     request.item.launch = action;
     request.action = action;
     const auto result = std::async(std::launch::async, [request] {

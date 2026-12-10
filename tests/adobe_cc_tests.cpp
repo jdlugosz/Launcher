@@ -159,7 +159,7 @@ TEST_CASE("Adobe CC registry locations distinguish stale paths from unavailable 
 }
 
 TEST_CASE("Adobe root paths identify independent normalized catalog searches", "[adobe-cc][adobe-roots]") {
-    launcher::LaunchAction action{"adobeCC", "Photoshop"};
+    launcher::LaunchAction action{u8"adobeCC", u8"Photoshop"};
     action.root_paths = {L"D:\\Apps\\Adobe\\", L"C:\\Apps\\Adobe", L"d:\\apps\\adobe", L"portable"};
     const auto key = launcher::adobe_cc_search_key(action, L"C:\\Config");
     REQUIRE(key.locations.size() == 3);
@@ -167,13 +167,13 @@ TEST_CASE("Adobe root paths identify independent normalized catalog searches", "
     CHECK(key.locations[1] == L"c:\\config\\portable");
     CHECK(key.locations[2] == L"d:\\apps\\adobe");
     auto alias = action;
-    alias.target = "Adobe Photoshop (Beta)";
+    alias.target = u8"Adobe Photoshop (Beta)";
     alias.root_paths = {L"portable", L"d:\\apps\\Adobe", L"c:\\apps\\adobe"};
     CHECK(launcher::adobe_cc_search_key(alias, L"C:\\Config") == key);
     alias.root_paths = {L"E:\\Other"};
     CHECK(launcher::adobe_cc_search_key(alias, L"C:\\Config") != key);
     alias = action;
-    alias.target = "Adobe Animate";
+    alias.target = u8"Adobe Animate";
     CHECK(launcher::adobe_cc_search_key(alias, L"C:\\Config") != key);
 }
 
@@ -223,9 +223,9 @@ TEST_CASE("Adobe configured roots reach native discovery and launch preparation"
     fs::copy_file(probe, executable, fs::copy_options::overwrite_existing);
     const auto product = metadata->product_name;
     const auto bytes = WideCharToMultiByte(CP_UTF8, 0, product.data(), static_cast<int>(product.size()), nullptr, 0, nullptr, nullptr);
-    std::string target(static_cast<std::size_t>(bytes), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, product.data(), static_cast<int>(product.size()), target.data(), bytes, nullptr, nullptr);
-    launcher::LaunchAction action{"adobeCC", target};
+    std::u8string target(static_cast<std::size_t>(bytes), u8'\0');
+    WideCharToMultiByte(CP_UTF8, 0, product.data(), static_cast<int>(product.size()), reinterpret_cast<char*>(target.data()), bytes, nullptr, nullptr);
+    launcher::LaunchAction action{u8"adobeCC", target};
     action.root_paths = {temporary.path};
     const auto catalog = launcher::scan_adobe_cc_for_action(action, temporary.path.parent_path());
     const auto selected = launcher::adobe_cc_latest(catalog, product);
@@ -236,7 +236,7 @@ TEST_CASE("Adobe configured roots reach native discovery and launch preparation"
     CHECK(fs::equivalent(prepared.action->target, executable));
     const auto custom_executable = directory / L"SpecialTool.exe";
     fs::copy_file(probe, custom_executable, fs::copy_options::overwrite_existing);
-    action.target = "Special*.exe";
+    action.target = u8"Special*.exe";
     const auto explicit_prepared = launcher::prepare_launch_action(action, temporary.path.parent_path());
     REQUIRE(explicit_prepared.action);
     CHECK(fs::equivalent(explicit_prepared.action->target, custom_executable));
@@ -273,7 +273,7 @@ TEST_CASE("Adobe executable patterns discover versions by filename across roots"
     CHECK(launcher::adobe_cc_latest(result.versions, L"CustomHost*.exe")->executable == beta);
     CHECK(launcher::adobe_cc_latest(result.versions, L"CustomHost*.exe", false)->executable == stable);
     auto snapshot = std::make_shared<const std::vector<launcher::TargetVersion>>(result.versions);
-    launcher::LaunchAction catalog_action{"adobeCC", "CustomHost*.exe"};
+    launcher::LaunchAction catalog_action{u8"adobeCC", u8"CustomHost*.exe"};
     catalog_action.include_beta = false;
     const launcher::ItemVersionCatalog catalog(catalog_action, snapshot);
     REQUIRE(catalog.size() == 3);
@@ -281,10 +281,10 @@ TEST_CASE("Adobe executable patterns discover versions by filename across roots"
     CHECK(catalog.latest()->executable == stable);
     CHECK(launcher::adobe_cc_versions(result.versions, L"Different Product Name").empty());
     CHECK(std::ranges::find(source.metadata_read, stable_dir / L"Helper.exe") == source.metadata_read.end());
-    launcher::LaunchAction action{"adobeCC", "CustomHost*.exe"};
+    launcher::LaunchAction action{u8"adobeCC", u8"CustomHost*.exe"};
     auto key = launcher::adobe_cc_search_key(action, L"C:\\Config");
     CHECK(key.product == L"customhost*.exe");
-    action.target = "CustomHost.exe";
+    action.target = u8"CustomHost.exe";
     CHECK(key != launcher::adobe_cc_search_key(action, L"C:\\Config"));
 }
 
@@ -331,12 +331,12 @@ TEST_CASE("Adobe CC report is pasteable TOML with exact discovered family and Be
     REQUIRE(config.tabs.front().items.size() == 3);
     for (const auto& item : config.tabs.front().items) {
         REQUIRE(item.launch);
-        CHECK(item.launch->handler == "adobeCC");
-        CHECK((item.launch->target == "Adobe Animate" || item.launch->target == "Adobe Photoshop" || item.launch->target == "Adobe Photoshop (Beta)"));
+        CHECK(item.launch->handler == u8"adobeCC");
+        CHECK((item.launch->target == u8"Adobe Animate" || item.launch->target == u8"Adobe Photoshop" || item.launch->target == u8"Adobe Photoshop (Beta)"));
     }
     const std::vector unusual{installation(L"Adobe \u30c6\u30b9\u30c8 \"Special\"\\Edition", {1, 0, 0, 0}, L"D:\\Other.exe")};
     const auto unicode = launcher::parse_configuration(launcher::adobe_cc_tab_report(unusual));
-    CHECK(unicode.tabs.front().items.front().launch->target == "Adobe \xE3\x83\x86\xE3\x82\xB9\xE3\x83\x88 \"Special\"\\Edition");
+    CHECK(unicode.tabs.front().items.front().launch->target == u8"Adobe テスト \"Special\"\\Edition");
     CHECK(launcher::adobe_cc_tab_report({}).find("No installed Adobe applications were discovered") != std::string::npos);
 }
 
@@ -701,8 +701,8 @@ TEST_CASE("Adobe CC prepares the installed stable application with configured la
     const auto catalog = launcher::scan_adobe_cc();
     const auto latest = launcher::adobe_cc_latest(catalog, L"Adobe After Effects", false);
     if (!latest) { SKIP("After Effects is not installed on this test machine."); }
-    const launcher::LaunchAction action{"adobeCC", "Adobe After Effects", "\"project with spaces.aep\"",
-        "Projects", launcher::LaunchShow::minimized, false};
+    const launcher::LaunchAction action{u8"adobeCC", u8"Adobe After Effects", u8"\"project with spaces.aep\"",
+        u8"Projects", launcher::LaunchShow::minimized, false};
     const auto base = std::filesystem::temp_directory_path();
     const auto prepared = launcher::prepare_launch_action(action, base);
     REQUIRE(prepared.result.success);
@@ -722,18 +722,18 @@ TEST_CASE("Adobe CC prepares the installed stable application with configured la
     const auto beta = launcher::adobe_cc_latest(catalog, L"Adobe After Effects (Beta)");
     if (beta) {
         beta_action.include_beta = false;
-        beta_action.target = "Adobe After Effects (Beta)";
+        beta_action.target = u8"Adobe After Effects (Beta)";
         const auto explicit_beta = launcher::prepare_launch_action(beta_action, base);
         REQUIRE(explicit_beta.action.has_value());
         REQUIRE(explicit_beta.action->target == beta->executable.wstring());
     }
     const auto missing = launcher::prepare_launch_action(
-        launcher::LaunchAction{"adobeCC", "Adobe nonexistent fixture product"}, base);
+        launcher::LaunchAction{u8"adobeCC", u8"Adobe nonexistent fixture product"}, base);
     REQUIRE_FALSE(missing.action.has_value());
     REQUIRE(missing.result.error_code == ERROR_FILE_NOT_FOUND);
     if (std::filesystem::is_regular_file(latest->executable.parent_path() / L"aerender.exe")) {
         auto exact = action;
-        exact.target = "aerender.exe";
+        exact.target = u8"aerender.exe";
         const auto renderer = launcher::prepare_launch_action(exact, base);
         REQUIRE(renderer.action);
         CHECK(std::filesystem::path(renderer.action->target).filename() == L"aerender.exe");

@@ -76,7 +76,9 @@ The explicit distribution targets are `LauncherPackagePrerelease`,
 `LauncherPackageBeta`, and `LauncherPackageRelease`, with a shared driver taking
 `-Kind Prerelease|Beta|Release`.
 These names distinguish distribution type from the optimized `Release` compiler
-configuration used by all three. They call `tools/package-distribution.ps1`, which
+configuration used by all three. Release builds compile the in-tree C++ code
+with MSVC `/GL` and link the C++ executables with `/LTCG` for whole-program
+optimization. The targets call `tools/package-distribution.ps1`, which
 uses the pending number in a separate tree under `build/packages`. Retrying
 the same candidate reuses that tree and number.
 The driver uses the checkout's `build/tmp` for temporary files during the build,

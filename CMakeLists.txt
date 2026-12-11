@@ -37,6 +37,13 @@ endif()
 
 project(Launcher VERSION 1.1.0 LANGUAGES CXX RC)
 
+if(MSVC)
+    # Apply to Release objects in the app, its static libraries, and companion tools.
+    # Keep the flags in the configuration values used by the build stamp.
+    string(APPEND CMAKE_CXX_FLAGS_RELEASE " /GL")
+    string(APPEND CMAKE_EXE_LINKER_FLAGS_RELEASE " /LTCG")
+endif()
+
 set(LAUNCHER_PACKAGE_REVISION "0" CACHE STRING "Explicit fourth version component; zero selects the default")
 set(LAUNCHER_RELEASE_VERSION "" CACHE STRING "Explicit four-component package version for a signed Release")
 option(LAUNCHER_PACKAGE_CANDIDATE "Prepare a package under the build tree for a separate handoff" OFF)

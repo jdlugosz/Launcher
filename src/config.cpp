@@ -1063,7 +1063,7 @@ ConfigurationFiles load_configuration_files(const std::filesystem::path& path,
 }
 
 ConfigurationFiles load_configuration_files(const std::filesystem::path& path, const FileLookup& files) {
-    return load_configuration_files(files.read_text(path, FileFallback::none), files);
+    return load_configuration_files(files.read_text(path, FileLookupMode::search_roots), files);
 }
 
 ConfigurationFiles load_configuration_files(FileText loaded, const FileLookup& files) {

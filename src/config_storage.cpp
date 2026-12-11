@@ -87,7 +87,7 @@ private:
 namespace {
 fs::path seed_file(const fs::path& configuration_path, const std::function<std::u8string()>& contents,
     const FileLookup& lookup, bool configuration = true, const std::function<void()>& before_publish = {}) {
-    if (lookup.find(configuration_path, FileFallback::exact_file)) {
+    if (lookup.find(configuration_path, FileLookupMode::exact_path)) {
         return configuration_path;
     }
     const auto user_directory = configuration_path.parent_path();
@@ -105,7 +105,7 @@ fs::path seed_file(const fs::path& configuration_path, const std::function<std::
     }
 
     // Another first launch may have finished while the directory was created.
-    if (lookup.find(configuration_path, FileFallback::exact_file)) {
+    if (lookup.find(configuration_path, FileLookupMode::exact_path)) {
         return configuration_path;
     }
 
@@ -127,7 +127,7 @@ fs::path seed_file(const fs::path& configuration_path, const std::function<std::
         return configuration_path;
     }
     const std::error_code publish_error(static_cast<int>(GetLastError()), std::system_category());
-    if (lookup.find(configuration_path, FileFallback::exact_file)) {
+    if (lookup.find(configuration_path, FileLookupMode::exact_path)) {
         return configuration_path;
     }
     storage_error("Cannot publish user configuration", configuration_path, publish_error);
@@ -258,14 +258,14 @@ fs::path ensure_user_configuration(const fs::path& user_directory,
     const fs::path& bundled_default_path, const FileLookup& lookup) {
     if (user_directory.empty()) { throw ConfigError("User configuration directory must not be empty"); }
     const auto destination = user_directory / L"Launcher.toml";
-    if (lookup.find(destination, FileFallback::exact_file)) { return destination; }
+    if (lookup.find(destination, FileLookupMode::exact_path)) { return destination; }
     auto template_path = bundled_default_path;
     if (!lookup.portable() && bundled_default_path.filename() == L"Launcher.default.toml") {
         const auto installed = bundled_default_path.parent_path() / L"Launcher.installed.default.toml";
-        if (lookup.find(installed, FileFallback::exact_file)) { template_path = installed; }
+        if (lookup.find(installed, FileLookupMode::exact_path)) { template_path = installed; }
     }
     const auto files = lookup.executable().empty() ? FileLookup(bundled_default_path.parent_path() / L"Launcher.exe", user_directory) : lookup;
-    return seed_file(destination, [&] { return files.read_text(template_path, FileFallback::exact_file).text; }, files, true, [&] {
+    return seed_file(destination, [&] { return files.read_text(template_path, FileLookupMode::exact_path).text; }, files, true, [&] {
         if (template_path != bundled_default_path) {
             (void)resolve_color_demo_configuration(bundled_default_path.parent_path() / L"examples" / L"demo_many_colors.toml", files);
         }
@@ -287,35 +287,35 @@ std::optional<FileText> resolve_configuration_source(const fs::path& argument, c
     if (auto source = files.read_optional_text(L"Launcher.toml")) { return source; }
     const auto created = create_default_configuration(files, offer_creation);
     if (created.empty()) { return std::nullopt; }
-    return files.read_text(created, FileFallback::exact_file);
+    return files.read_text(created, FileLookupMode::exact_path);
 }
 
 FileText resolve_color_demo_source(const fs::path& bundled_demo_path, const FileLookup& files) {
-    if (files.portable()) { return files.read_text(bundled_demo_path, FileFallback::exact_file); }
+    if (files.portable()) { return files.read_text(bundled_demo_path, FileLookupMode::exact_path); }
     if (files.user_directory().empty()) { throw ConfigError("No user directory is available for the color demo"); }
     const auto destination = files.user_directory() / L"Demos" / L"demo_many_colors.toml";
-    if (auto source = files.read_optional_text(destination, FileFallback::exact_file)) {
+    if (auto source = files.read_optional_text(destination, FileLookupMode::exact_path)) {
         seed_starter_icons(bundled_demo_path.parent_path(), files.user_directory());
         return std::move(*source);
     }
     const auto created = resolve_color_demo_configuration(bundled_demo_path, files);
-    return files.read_text(created, FileFallback::exact_file);
+    return files.read_text(created, FileLookupMode::exact_path);
 }
 
 std::filesystem::path resolve_color_demo_configuration(const fs::path& bundled_demo_path, const FileLookup& files) {
-    if (files.portable()) { return files.require(bundled_demo_path, FileFallback::exact_file); }
+    if (files.portable()) { return files.require(bundled_demo_path, FileLookupMode::exact_path); }
     if (files.user_directory().empty()) { throw ConfigError("No user directory is available for the color demo"); }
     const auto user = files.user_directory();
     const auto destination = user / L"Demos" / L"demo_many_colors.toml";
     const auto legacy = user / L"Demos" / L"ManyColors" / L"Launcher.toml";
-    const bool migrating = !files.find(destination, FileFallback::exact_file) && files.find(legacy, FileFallback::exact_file).has_value();
+    const bool migrating = !files.find(destination, FileLookupMode::exact_path) && files.find(legacy, FileLookupMode::exact_path).has_value();
     const auto result = seed_file(destination, [&] {
-        return migrating ? files.read_text(legacy, FileFallback::exact_file).text : starter_resource(L"DEMO_CONFIGURATION");
+        return migrating ? files.read_text(legacy, FileLookupMode::exact_path).text : starter_resource(L"DEMO_CONFIGURATION");
     }, files, !migrating, [&] {
         if (migrating) {
             const auto runtime = files.runtime_path(legacy);
-            if (files.find(runtime, FileFallback::exact_file)) {
-                (void)seed_file(files.runtime_path(destination), [&] { return files.read_text(runtime, FileFallback::exact_file).text; }, files, false);
+            if (files.find(runtime, FileLookupMode::exact_path)) {
+                (void)seed_file(files.runtime_path(destination), [&] { return files.read_text(runtime, FileLookupMode::exact_path).text; }, files, false);
             }
         }
     });

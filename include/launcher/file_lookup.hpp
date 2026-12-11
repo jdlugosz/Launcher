@@ -16,7 +16,7 @@
 
 namespace launcher {
 
-enum class FileFallback { none, embedded_resource, exact_file };
+enum class FileLookupMode { search_roots, exact_path };
 enum class InstallationScope { unspecified, portable, current_user, all_users };
 
 struct FileText {
@@ -38,13 +38,14 @@ public:
     bool portable() const { return installation_scope_ == InstallationScope::portable; }
     bool explicitly_named() const { return explicitly_named_; }
 
-    // Absolute names bypass the search. Relative subdirectories are retained.
+    // Absolute names bypass the search. Relative names retain their subdirectories.
+    // exact_path resolves relative names against the current working directory.
     // These queries verify read access and reject directories and broken links.
     // Only genuine absence returns nullopt; other failures throw ConfigError.
-    std::optional<std::filesystem::path> find(const std::filesystem::path& name, FileFallback fallback = FileFallback::none) const;
-    std::filesystem::path require(const std::filesystem::path& name, FileFallback fallback = FileFallback::none) const;
-    FileText read_text(const std::filesystem::path& name, FileFallback fallback = FileFallback::none) const;
-    std::optional<FileText> read_optional_text(const std::filesystem::path& name, FileFallback fallback = FileFallback::none) const;
+    std::optional<std::filesystem::path> find(const std::filesystem::path& name, FileLookupMode mode = FileLookupMode::search_roots) const;
+    std::filesystem::path require(const std::filesystem::path& name, FileLookupMode mode = FileLookupMode::search_roots) const;
+    FileText read_text(const std::filesystem::path& name, FileLookupMode mode = FileLookupMode::search_roots) const;
+    std::optional<FileText> read_optional_text(const std::filesystem::path& name, FileLookupMode mode = FileLookupMode::search_roots) const;
 
     // Exact destinations never borrow another root's file, including when the
     // destination does not exist yet. Native adapters retain their own flags.
@@ -58,7 +59,7 @@ public:
     }
 
     // Formats an already established missing-file result; performs no I/O.
-    std::string missing_message(const std::filesystem::path& name, FileFallback fallback = FileFallback::none) const;
+    std::string missing_message(const std::filesystem::path& name, FileLookupMode mode = FileLookupMode::search_roots) const;
 
     // Reads raw bytes from one exact path, with an optional size limit.
     static std::string read_file(const std::filesystem::path& filename, std::size_t maximum_bytes = std::numeric_limits<std::size_t>::max());

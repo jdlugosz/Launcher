@@ -122,7 +122,7 @@ TEST_CASE("File lookup rejects embedded NUL before resolving file names or searc
         REQUIRE_THROWS_AS(launcher::FileLookup::read_file(invalid(decoy)), launcher::ConfigError);
     }
     SECTION("Exact relative reads reject the invalid suffix before absolutizing") {
-        REQUIRE_THROWS_AS(files.read_text(invalid(relative), launcher::FileFallback::exact_file), launcher::ConfigError);
+        REQUIRE_THROWS_AS(files.read_text(invalid(relative), launcher::FileLookupMode::exact_path), launcher::ConfigError);
     }
     SECTION("An absolute search name is not shortened to an existing file") {
         REQUIRE_THROWS_AS(files.read_text(invalid(decoy)), launcher::ConfigError);
@@ -171,20 +171,6 @@ TEST_CASE("File lookup does not hide broken directory links behind a missing chi
     Fixture::write(fixture.user / "Icons/x.svg");
     REQUIRE_THROWS_AS(fixture.files().require("Icons/x.svg"), launcher::ConfigError);
     REQUIRE_THROWS_AS(fixture.files().read_optional_text("Icons/x.svg"), launcher::ConfigError);
-}
-
-TEST_CASE("Embedded fallback follows files and names the actual resource module", "[file-lookup]") {
-    Fixture fixture;
-    const auto files = fixture.files();
-    const auto embedded = files.read_text("basic_colors.toml", launcher::FileFallback::embedded_resource);
-    REQUIRE_FALSE(embedded.source.file_path());
-    REQUIRE(embedded.source.source_name().ends_with("!resource:basic_colors.toml"));
-    REQUIRE(embedded.source.source_name().find("LauncherTests.exe") != std::string::npos);
-    REQUIRE_FALSE(embedded.text.empty());
-    Fixture::write(fixture.user / "basic_colors.toml", "user");
-    REQUIRE(files.read_text("basic_colors.toml", launcher::FileFallback::embedded_resource).text == u8"user");
-    Fixture::write(fixture.program / "basic_colors.toml", "portable");
-    REQUIRE(files.read_text("basic_colors.toml", launcher::FileFallback::embedded_resource).text == u8"portable");
 }
 
 TEST_CASE("Portable configuration discovery seeds only an omitted missing default", "[file-lookup][storage]") {
@@ -263,14 +249,14 @@ TEST_CASE("Installed lookup never appends its executable directory after AppData
     REQUIRE(files.directories() == std::vector<fs::path>{fixture.custom, fixture.user});
     const auto decoy = fixture.program / "colors-custom.toml";
     Fixture::write(decoy, "executable-relative decoy");
-    REQUIRE(fs::equivalent(files.require(decoy, launcher::FileFallback::exact_file), decoy));
+    REQUIRE(fs::equivalent(files.require(decoy, launcher::FileLookupMode::exact_path), decoy));
     // On the same volume, also exercise a relative spelling that would reach
     // the decoy if Launcher appended the installed executable's directory.
     const auto request = decoy.lexically_relative(executable.parent_path());
     if (!request.empty()) {
         REQUIRE_FALSE(fs::exists(fixture.user / request));
         REQUIRE_FALSE(fs::exists(fixture.custom / request));
-        REQUIRE(fs::equivalent(files.require(executable.parent_path() / request, launcher::FileFallback::exact_file), decoy));
+        REQUIRE(fs::equivalent(files.require(executable.parent_path() / request, launcher::FileLookupMode::exact_path), decoy));
         REQUIRE_FALSE(files.find(request));
         REQUIRE_THROWS_AS(files.require(request), launcher::ConfigError);
     }

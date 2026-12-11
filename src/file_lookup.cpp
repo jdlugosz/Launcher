@@ -17,7 +17,6 @@ import std;
 #endif
 
 #include "launcher/file_lookup.hpp"
-#include "launcher/color_resources.hpp"
 #include "launcher/config_error.hpp"
 #include "file_access.hpp"
 #include "file_access_open.hpp"
@@ -34,7 +33,6 @@ import std;
 namespace launcher {
 namespace {
 namespace fs = std::filesystem;
-using file_access::file_error;
 using file_access::full_path;
 using file_access::open_candidate;
 using file_access::path_text;
@@ -48,25 +46,19 @@ fs::path known_folder(REFKNOWNFOLDERID id) try {
     throw ConfigError("Cannot locate a Windows application folder: " + error.code().message());
 }
 
-fs::path module_filename() try {
-    return jmd::module_filename();
-} catch (const std::system_error& error) {
-    file_error("Cannot locate executable", {}, static_cast<DWORD>(error.code().value()));
-}
-
 InstallationScope scope_for_directory(const fs::path& directory) {
-    static const auto local = known_folder(FOLDERID_LocalAppData) / L"Programs" / L"Długosz" / L"Launcher";
-    static const auto machine = known_folder(FOLDERID_ProgramFiles) / L"Długosz" / L"Launcher";
+    static const auto local = known_folder(FOLDERID_LocalAppData) / LR"(Programs\Długosz\Launcher)";
+    static const auto machine = known_folder(FOLDERID_ProgramFiles) / LR"(Długosz\Launcher)";
     if (same_directory(directory, machine)) { return InstallationScope::all_users; }
     if (same_directory(directory, local)) { return InstallationScope::current_user; }
     return InstallationScope::portable;
 }
 
 template<class TryCandidate>
-auto find_candidate(const FileLookup& files, const fs::path& name, FileFallback fallback, TryCandidate try_candidate)
+auto find_candidate(const FileLookup& files, const fs::path& name, FileLookupMode mode, TryCandidate try_candidate)
 {
     validate_name(name);
-    if (name.is_absolute() || fallback == FileFallback::exact_file) {
+    if (name.is_absolute() || mode == FileLookupMode::exact_path) {
         return try_candidate(full_path(name));
     }
     for (const auto& directory : files.directories()) {
@@ -104,43 +96,32 @@ FileLookup::FileLookup(fs::path executable, fs::path user_directory, fs::path co
     directories_ = std::move(unique);
 }
 
-std::optional<fs::path> FileLookup::find(const fs::path& name, FileFallback fallback) const {
-    if (auto file = find_candidate(*this, name, fallback, open_candidate)) { return std::move(file.path); }
+std::optional<fs::path> FileLookup::find(const fs::path& name, FileLookupMode mode) const {
+    if (auto file = find_candidate(*this, name, mode, open_candidate)) { return std::move(file.path); }
     return std::nullopt;
 }
 
-fs::path FileLookup::require(const fs::path& name, FileFallback fallback) const {
-    if (fallback == FileFallback::exact_file) { return file_access::require_exact_file(name); }
-    if (const auto path = find(name, fallback)) { return *path; }
-    throw ConfigError(missing_message(name, fallback));
+fs::path FileLookup::require(const fs::path& name, FileLookupMode mode) const {
+    if (mode == FileLookupMode::exact_path) { return file_access::require_exact_file(name); }
+    if (const auto path = find(name, mode)) { return *path; }
+    throw ConfigError(missing_message(name, mode));
 }
 
-std::string FileLookup::missing_message(const fs::path& name, FileFallback fallback) const {
-    if (fallback == FileFallback::exact_file) { return file_access::missing_message(exact_path(name)); }
+std::string FileLookup::missing_message(const fs::path& name, FileLookupMode mode) const {
+    if (mode == FileLookupMode::exact_path) { return file_access::missing_message(exact_path(name)); }
     if (name.is_absolute()) { return file_access::missing_message(name); }
     std::string message = "Cannot find file '" + path_text(name) + "'; searched:";
     for (const auto& directory : directories_) { message += "\n  " + path_text(directory / name); }
     return message + ": " + std::system_category().message(ERROR_FILE_NOT_FOUND) + " (2)";
 }
 
-FileText FileLookup::read_text(const fs::path& name, FileFallback fallback) const {
-    if (auto source = read_optional_text(name, fallback)) { return std::move(*source); }
-    throw ConfigError(missing_message(name, fallback));
+FileText FileLookup::read_text(const fs::path& name, FileLookupMode mode) const {
+    if (auto source = read_optional_text(name, mode)) { return std::move(*source); }
+    throw ConfigError(missing_message(name, mode));
 }
 
-std::optional<FileText> FileLookup::read_optional_text(const fs::path& name, FileFallback fallback) const {
-    if (auto loaded = find_candidate(*this, name, fallback, try_read_text)) { return loaded; }
-    if (fallback == FileFallback::embedded_resource && !name.is_absolute()) {
-        const auto filename = path_text(name);
-        try {
-            auto source = color_resource_source(filename);
-            auto text = source.load();
-            return FileText{std::move(source), std::move(text)};
-        } catch (const std::exception& error) {
-            throw ConfigError(path_text(module_filename()) + "!resource:" + filename + ": " + error.what());
-        }
-    }
-    return std::nullopt;
+std::optional<FileText> FileLookup::read_optional_text(const fs::path& name, FileLookupMode mode) const {
+    return find_candidate(*this, name, mode, try_read_text);
 }
 
 fs::path FileLookup::exact_path(const fs::path& name) const {

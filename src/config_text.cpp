@@ -34,7 +34,7 @@ bool is_stop_directive(u8string_view line, bool first_line) {
 } // namespace
 
 config_text_builder::config_text_builder(const std::filesystem::path& filename, const FileLookup& files) {
-    auto loaded = files.read_text(filename, FileFallback::exact_file);
+    auto loaded = files.read_text(filename, FileLookupMode::exact_path);
     source_name_ = loaded.source.source_name();
     append(std::move(loaded.text));
 }

@@ -331,7 +331,7 @@ RuntimeAdjustments read_runtime_values(const toml::table& document);
 std::vector<AdjustmentPreset> read_presets(const toml::table& document);
 
 toml::table read_runtime_document(const fs::path& path, const FileLookup& files) {
-    auto loaded = files.read_optional_text(path, FileFallback::exact_file);
+    auto loaded = files.read_optional_text(path, FileLookupMode::exact_path);
     if (!loaded) { return {}; }
     auto document = config_text_builder::from_text(std::move(loaded->text), loaded->source.source_name()).parse();
     known_keys(document, {"adjustments", "dock", "grid", "appearance", "preset", "active_version"}, "runtime settings");

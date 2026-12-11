@@ -9,6 +9,7 @@ import std;
 
 #include "launcher/colors.hpp"
 #include "launcher/config.hpp"
+#include "launcher/file_lookup.hpp"
 #include "launcher/resource_module.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -72,6 +73,31 @@ outline = "#112233"
 )toml";
 
 } // namespace
+
+TEST_CASE("Embedded palettes are used only after disk lookup misses", "[colors][bundled][file-lookup]") {
+    PaletteFixture fixture;
+    const auto portable = fixture.directory;
+    const auto user = portable / "user";
+    REQUIRE(std::filesystem::create_directory(user));
+    const launcher::FileLookup files(portable / "Launcher.exe", user);
+    constexpr auto filename = "basic_colors.toml";
+
+    REQUIRE_FALSE(files.read_optional_text(filename));
+    const auto embedded = launcher::load_colors(filename, files);
+    REQUIRE(embedded.ends_with("!resource:basic_colors.toml"));
+    REQUIRE(embedded.find("LauncherTests.exe!resource:") != std::string::npos);
+    REQUIRE_FALSE(launcher::color_library.empty());
+    REQUIRE_THROWS_AS(launcher::load_colors("colors-missing.toml", files), launcher::ConfigError);
+
+    files.write_text(user / filename, complete_orange);
+    REQUIRE(std::filesystem::path(launcher::load_colors(filename, files)) == user / filename);
+    REQUIRE(launcher::color_library.at("orange").outline == 0x112233);
+
+    files.write_text(portable / filename, "[colors]\n");
+    REQUIRE(std::filesystem::path(launcher::load_colors(filename, files)) == portable / filename);
+    files.write_text(portable / filename, "[colors");
+    REQUIRE_THROWS_AS(launcher::load_colors(filename, files), launcher::ConfigError);
+}
 
 TEST_CASE("Embedded basic palettes preserve the existing named gradients", "[colors][bundled]") {
     PaletteFixture fixture;

@@ -7,12 +7,15 @@ import std;
 #include "launcher/seenthemall.hh"
 #endif
 
+#include "launcher/color_resources.hpp"
 #include "launcher/colors.hpp"
 #include "launcher/config_text.hpp"
 #include "launcher/file_lookup.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
+#include <format>
 #include <initializer_list>
 #include <optional>
 #include <set>
@@ -222,6 +225,23 @@ std::string color_filename(std::string_view filename) {
     return name;
 }
 
+FileText read_palette(const std::string& filename, const FileLookup& files) {
+    if (auto loaded = files.read_optional_text(filename)) { return std::move(*loaded); }
+
+    const bool bundled = filename == "basic_colors.toml" || filename == "extra_colors.toml" ||
+        filename == "colors-light.toml" || filename == "colors-dark.toml";
+    if (!bundled) { throw ConfigError(files.missing_message(filename)); }
+
+    try {
+        auto source = color_resource_source(filename);
+        auto text = source.load();
+        return FileText{std::move(source), std::move(text)};
+    } catch (const std::exception& error) {
+        const auto module = jmd::module_filename().u8string();
+        throw ConfigError(std::format("{}!resource:{}: {}", jmd::operator+(std::u8string_view(module)), filename, error.what()));
+    }
+}
+
 template<class Char>
 std::basic_string<Char> normalized_color_name(std::basic_string_view<Char> name) {
     if (name.empty()) { invalid("color name", "must not be empty"); }
@@ -272,10 +292,7 @@ void parse_colors(std::string_view source, std::string_view source_name) {
 }
 
 std::string load_colors(std::string_view filename_text, const FileLookup& files) {
-    const auto filename = color_filename(filename_text);
-    const bool bundled = filename == "basic_colors.toml" || filename == "extra_colors.toml" ||
-        filename == "colors-light.toml" || filename == "colors-dark.toml";
-    auto loaded = files.read_text(filename, bundled ? FileFallback::embedded_resource : FileFallback::none);
+    auto loaded = read_palette(color_filename(filename_text), files);
     auto source_name = loaded.source.source_name();
     try { read_colors(config_text_builder::from_text(std::move(loaded.text), source_name).parse(), source_name); }
     catch (ConfigError& error) {

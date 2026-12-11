@@ -175,8 +175,8 @@ Configuration load_configuration(const std::filesystem::path& path);
 
 struct ConfigurationFiles {
     Configuration configuration;
-    std::vector<std::string> color_sources; // Full file paths or executable resource labels, in load order.
-    std::vector<std::string> icon_sources; // Successfully resolved explicit icon files.
+    std::vector<std::u8string> color_sources; // Full file paths or executable resource labels, in load order.
+    std::vector<std::u8string> icon_sources; // Successfully resolved explicit icon files.
     std::vector<std::string> icon_warnings; // Missing icon files retain generic fallback, with full searched paths.
 };
 

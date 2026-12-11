@@ -9,6 +9,8 @@ import std;
 #include "launcher/seenthemall.hh"
 #endif
 
+#include "launcher/jmd_text.hpp"
+
 #include "launcher/app_notification.hpp"
 
 #include <notificationactivationcallback.h>
@@ -64,17 +66,12 @@ std::wstring_view view(const HString& value) noexcept {
     return count == 0 ? std::wstring_view{} : std::wstring_view(text, count);
 }
 
-std::string utf8(std::wstring_view value) {
-    if (value.empty()) { return {}; }
+std::u8string utf8(std::wstring_view value) {
     if (value.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) { throw std::length_error("Probe text is too long."); }
-    const auto length = static_cast<int>(value.size());
-    const auto size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(), length, nullptr, 0, nullptr, nullptr);
-    if (size == 0) { throw ProbeFailure("Encode probe evidence", HRESULT_FROM_WIN32(GetLastError())); }
-    std::string result(static_cast<std::size_t>(size), '\0');
-    if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(), length, result.data(), size, nullptr, nullptr) != size) {
-        throw ProbeFailure("Encode probe evidence", HRESULT_FROM_WIN32(GetLastError()));
+    try { return jmd::cvt_UTF8{}(value); }
+    catch (const std::system_error& error) {
+        throw ProbeFailure("Encode probe evidence", HRESULT_FROM_WIN32(error.code().value()));
     }
-    return result;
 }
 
 std::string json(std::string_view value) {
@@ -91,7 +88,7 @@ std::string json(std::string_view value) {
     return result + '"';
 }
 
-std::string json(std::wstring_view value) { return json(utf8(value)); }
+std::string json(std::wstring_view value) { return json(jmd::operator+(utf8(value))); }
 std::string hresult(HRESULT result) { return json(std::format("0x{:08X}", static_cast<std::uint32_t>(result))); }
 
 ComPtr<notifications::IToastNotificationHistory> history() {

@@ -10,6 +10,6 @@
 namespace launcher {
 
 // The resource uses its visible TOML filename as its name.
-jmd::TextSource color_resource_source(std::string_view filename);
+jmd::TextSource color_resource_source(std::u8string_view filename);
 
 } // namespace launcher

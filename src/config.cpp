@@ -41,36 +41,11 @@ using std::u8string_view;
 using jmd::operator+;
 
 u8string expand_environment_text(u8string_view text) {
-    if (text.empty()) { return {}; }
     if (text.size() > INT_MAX || text.contains(u8'\0')) {
         throw std::system_error(ERROR_INVALID_PARAMETER, std::system_category(), "Environment text");
     }
-    const int length = static_cast<int>(text.size());
-    const auto bytes = +text;
-    const int wide_size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(), length, nullptr, 0);
-    if (!wide_size) { throw jmd::last_error("Environment text UTF-8"); }
-    std::wstring source(wide_size, L'\0');
-    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(), length, source.data(), wide_size)) {
-        throw jmd::last_error("Environment text UTF-8");
-    }
-    const auto wide = jmd::expand_environment_strings(source);
-    if (wide.empty()) { return {}; }
-    if (wide.size() > INT_MAX) {
-        throw std::system_error(ERROR_INSUFFICIENT_BUFFER, std::system_category(), "Expanded environment UTF-8");
-    }
-    const auto wide_length = static_cast<int>(wide.size());
-    const int utf8_size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.data(), wide_length, nullptr, 0, nullptr, nullptr);
-    if (!utf8_size) { throw jmd::last_error("Expanded environment UTF-8"); }
-    DWORD error = ERROR_SUCCESS;
-    u8string result;
-    result.resize_and_overwrite(utf8_size, [&](char8_t* data, size_t) noexcept {
-        const auto written = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.data(), wide_length,
-            reinterpret_cast<char*>(data), utf8_size, nullptr, nullptr);
-        if (!written) { error = GetLastError(); }
-        return static_cast<size_t>(written);
-    });
-    if (result.empty()) { throw std::system_error(static_cast<int>(error), std::system_category(), "Expanded environment UTF-8"); }
-    return result;
+    const auto source = jmd::cvt_UTF16{}(text);
+    return jmd::cvt_UTF8{}(jmd::expand_environment_strings(source));
 }
 
 u8string expand_editor_argument(u8string_view text, u8string_view file, std::uint32_t line, std::uint32_t column) {
@@ -249,7 +224,7 @@ IconSource read_icon_source(const toml::table& item, string_view location, const
     };
     if (node->is_string()) {
         const auto text = *node->value<u8string_view>();
-        if (text == u8"{SVG}") { return TargetResourceIcon{string("SVG"), string("APP_ICON"), std::nullopt}; }
+        if (text == u8"{SVG}") { return TargetResourceIcon{u8"SVG", u8"APP_ICON", std::nullopt}; }
         reject_unknown_placeholder(text);
         return FileIcon{file_path(item, "icon")};
     }
@@ -286,20 +261,20 @@ IconSource read_icon_source(const toml::table& item, string_view location, const
         };
         const auto named = [&](string_view key) {
             auto text = read_launch_string(*table, key, icon_location);
-            if (text.empty() || text.front() == '#') {
+            if (text.empty() || text.front() == u8'#') {
                 invalid(icon_location, "'" + string(key) + "' must be a nonempty literal name without a leading '#'; use integers for numeric IDs");
             }
-            return string(+text);
+            return text;
         };
         const bool has_name = table->contains("name");
         const bool has_id = table->contains("id");
         ResourceIdentifier type = table->get("type")->is_string() ? ResourceIdentifier{named("type")} : ResourceIdentifier{numeric("type")};
-        const auto* named_type = std::get_if<string>(&type);
-        const bool svg = named_type && *named_type == "SVG";
+        const auto* named_type = std::get_if<u8string>(&type);
+        const bool svg = named_type && *named_type == u8"SVG";
         if (table->contains("index") || (has_name && has_id) || (!has_name && !has_id && !svg)) {
             invalid(icon_location, "a resource 'type' requires exactly one of 'name' or 'id', and cannot use 'index'");
         }
-        ResourceIdentifier name = string("APP_ICON");
+        ResourceIdentifier name = u8"APP_ICON";
         if (has_name) { name = named("name"); }
         else if (has_id) { name = numeric("id"); }
         const auto language = table->contains("language") ? std::optional{numeric("language")} : std::nullopt;
@@ -989,7 +964,7 @@ std::vector<u8string> read_color_sets(const toml::table& document, const std::fi
 }
 
 void resolve_icon_files(ConfigurationFiles& loaded, const FileLookup& files) {
-    const auto record = [](std::vector<string>& entries, string value) {
+    const auto record = [](auto& entries, auto value) {
         if (std::ranges::find(entries, value) == entries.end()) { entries.push_back(std::move(value)); }
     };
     for (auto& tab : loaded.configuration.tabs) {
@@ -1000,8 +975,7 @@ void resolve_icon_files(ConfigurationFiles& loaded, const FileLookup& files) {
                 if constexpr (std::is_same_v<Icon, FileIcon> || std::is_same_v<Icon, IconGroup> || std::is_same_v<Icon, PeResourceIcon>) {
                     if (const auto found = files.find(icon.path)) {
                         icon.path = *found;
-                        const auto utf8 = icon.path.u8string();
-                        record(loaded.icon_sources, string(utf8.begin(), utf8.end()));
+                        record(loaded.icon_sources, icon.path.u8string());
                     } else {
                         record(loaded.icon_warnings, files.missing_message(icon.path));
                         // Keep the decoder's generic fallback, anchored to the
@@ -1023,8 +997,8 @@ ConfigurationFiles read_configuration_files(const toml::table& document, const F
     const std::lock_guard lock(color_configuration_mutex);
     color_library.clear();
     auto sets = read_color_sets(document, source_file);
-    std::vector<string> sources;
-    for (const auto filename : {"basic_colors.toml", "extra_colors.toml"}) {
+    std::vector<u8string> sources;
+    for (const auto filename : {u8"basic_colors.toml", u8"extra_colors.toml"}) {
         sources.push_back(load_colors(filename, files));
     }
     for (const auto& basename : sets) {

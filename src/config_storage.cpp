@@ -32,23 +32,19 @@ namespace {
 
 namespace fs = std::filesystem;
 
-std::string path_text(const fs::path& path) {
-    const auto utf8 = path.u8string();
-    return {reinterpret_cast<const char*>(utf8.data()), utf8.size()};
-}
+using jmd::operator+;
 
 [[noreturn]] void storage_error(std::string_view action,
                                 const fs::path& path,
                                 const std::error_code& error) {
-    throw ConfigError(std::format("{} '{}': {} ({})", action, path_text(path), error.message(), error.value()));
+    throw ConfigError(std::format("{} '{}': {} ({})", action, +path.u8string(), error.message(), error.value()));
 }
 
 fs::path create_staging_directory(const fs::path& user_directory) {
     static std::atomic<std::uint64_t> sequence = 0;
     for (unsigned attempt = 0; attempt < 64; ++attempt) {
-        const auto name = ".launcher-seed-" + std::to_string(GetCurrentProcessId()) + "-" +
-                          std::to_string(GetTickCount64()) + "-" +
-                          std::to_string(sequence.fetch_add(1, std::memory_order_relaxed));
+        const auto name = std::format(L".launcher-seed-{}-{}-{}", GetCurrentProcessId(), GetTickCount64(),
+            sequence.fetch_add(1, std::memory_order_relaxed));
         const auto path = user_directory / name;
         std::error_code error;
         if (fs::create_directory(path, error)) {
@@ -58,8 +54,8 @@ fs::path create_staging_directory(const fs::path& user_directory) {
             storage_error("Cannot create configuration staging directory", path, error);
         }
     }
-    throw ConfigError("Cannot allocate a unique configuration staging directory in '" +
-                      path_text(user_directory) + "'");
+    throw ConfigError(std::format("Cannot allocate a unique configuration staging directory in '{}'",
+        +user_directory.u8string()));
 }
 
 class OwnedStagingDirectory {
@@ -72,11 +68,11 @@ public:
         // This directory was exclusively created by this invocation. Remove
         // only its known staging file, never the published user configuration.
         std::error_code ignored;
-        fs::remove(directory_ / "Launcher.toml", ignored);
+        fs::remove(directory_ / L"Launcher.toml", ignored);
         fs::remove(directory_, ignored);
     }
 
-    fs::path configuration_path() const { return directory_ / "Launcher.toml"; }
+    fs::path configuration_path() const { return directory_ / L"Launcher.toml"; }
 
 private:
     fs::path directory_;
@@ -100,8 +96,8 @@ fs::path seed_file(const fs::path& configuration_path, const std::function<std::
         if (error) {
             storage_error("Cannot access user configuration directory", user_directory, error);
         }
-        throw ConfigError("User configuration directory '" + path_text(user_directory) +
-                          "' must be a directory");
+        throw ConfigError(std::format("User configuration directory '{}' must be a directory",
+            +user_directory.u8string()));
     }
 
     // Another first launch may have finished while the directory was created.
@@ -145,7 +141,7 @@ DWORD icon_attributes(const fs::path& path) {
             storage_error("Cannot inspect starter icon path", path, {static_cast<int>(error), std::system_category()});
         }
     } else if (attributes & FILE_ATTRIBUTE_REPARSE_POINT) {
-        throw ConfigError("Starter icon path must not be a reparse point: " + path_text(path));
+        throw ConfigError(std::format("Starter icon path must not be a reparse point: {}", +path.u8string()));
     }
     return attributes;
 }
@@ -156,7 +152,7 @@ void create_icon_directory(const fs::path& path) {
     if (error) storage_error("Cannot create starter icon directory", path, error);
     const DWORD attributes = icon_attributes(path);
     if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY)) {
-        throw ConfigError("Starter icon path must be a directory: " + path_text(path));
+        throw ConfigError(std::format("Starter icon path must be a directory: {}", +path.u8string()));
     }
 }
 
@@ -165,7 +161,7 @@ void seed_icon_file(const fs::path& source, const fs::path& destination) {
         const DWORD attributes = icon_attributes(destination);
         if (attributes == INVALID_FILE_ATTRIBUTES) return true;
         if (attributes & FILE_ATTRIBUTE_DIRECTORY) {
-            throw ConfigError("Starter icon path must be a regular file: " + path_text(destination));
+            throw ConfigError(std::format("Starter icon path must be a regular file: {}", +destination.u8string()));
         }
         return false;
     };
@@ -194,7 +190,7 @@ void seed_starter_icons(const fs::path& examples, const fs::path& user_directory
     const DWORD source_attributes = icon_attributes(source);
     if (source_attributes == INVALID_FILE_ATTRIBUTES) return;
     if (!(source_attributes & FILE_ATTRIBUTE_DIRECTORY)) {
-        throw ConfigError("Bundled Icons path must be a directory: " + path_text(source));
+        throw ConfigError(std::format("Bundled Icons path must be a directory: {}", +source.u8string()));
     }
     const auto destination = user_directory / L"Icons";
     create_icon_directory(destination);
@@ -203,7 +199,7 @@ void seed_starter_icons(const fs::path& examples, const fs::path& user_directory
         const auto target = destination / relative;
         const DWORD attributes = icon_attributes(entry.path());
         if (attributes == INVALID_FILE_ATTRIBUTES) {
-            throw ConfigError("Bundled starter icon disappeared: " + path_text(entry.path()));
+            throw ConfigError(std::format("Bundled starter icon disappeared: {}", +entry.path().u8string()));
         }
         if (attributes & FILE_ATTRIBUTE_DIRECTORY) create_icon_directory(target);
         else seed_icon_file(entry.path(), target);
@@ -251,7 +247,7 @@ fs::path backup_configuration(const fs::path& source) {
             storage_error("Cannot save the configuration backup", destination, {static_cast<int>(error), std::system_category()});
         }
     }
-    throw ConfigError("Cannot find a free backup name beside '" + path_text(source) + "'");
+    throw ConfigError(std::format("Cannot find a free backup name beside '{}'", +source.u8string()));
 }
 
 fs::path ensure_user_configuration(const fs::path& user_directory,

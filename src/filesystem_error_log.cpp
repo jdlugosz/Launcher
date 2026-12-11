@@ -9,6 +9,8 @@ import std;
 #include "launcher/seenthemall.hh"
 #endif
 
+#include "launcher/jmd_text.hpp"
+
 #if LAUNCHER_USE_JMD_MODULES && !defined(__INTELLISENSE__)
 import jmd.log;
 #else
@@ -97,22 +99,12 @@ std::wstring generic_message(const std::error_code& error) {
     const auto text = error.message();
     if (text.empty()) { return L"No generic error description is available."; }
     if (text.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) { throw std::length_error("Generic error message is too long."); }
-    const auto count = static_cast<int>(text.size());
-    UINT code_page = CP_UTF8;
-    DWORD flags = MB_ERR_INVALID_CHARS;
-    int size = MultiByteToWideChar(code_page, flags, text.data(), count, nullptr, 0);
-    if (size == 0) {
+    try { return jmd::cvt_UTF16{}(text); }
+    catch (const std::system_error& failure) {
+        if (failure.code().value() != ERROR_NO_UNICODE_TRANSLATION) { throw; }
         // Native CRT generic messages can use the active Windows ANSI page.
-        code_page = CP_ACP;
-        flags = 0;
-        size = MultiByteToWideChar(code_page, flags, text.data(), count, nullptr, 0);
+        return jmd::windows_ansi_to_utf16(text);
     }
-    if (size == 0) { throw std::runtime_error("Cannot decode generic error message."); }
-    std::wstring result(static_cast<std::size_t>(size), L'\0');
-    if (MultiByteToWideChar(code_page, flags, text.data(), count, result.data(), size) != size) {
-        throw std::runtime_error("Cannot decode generic error message.");
-    }
-    return result;
 }
 
 std::wstring windows_message(const std::error_code& error) {

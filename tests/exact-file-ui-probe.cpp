@@ -9,6 +9,8 @@ import std;
 #include "launcher/seenthemall.hh"
 #endif
 
+#include "launcher/jmd_text.hpp"
+
 #include "launcher/launch.hpp"
 
 #include <algorithm>
@@ -30,18 +32,6 @@ namespace {
 namespace fs = std::filesystem;
 using Microsoft::WRL::ComPtr;
 
-std::string utf8(std::wstring_view value) {
-    if (value.empty()) { return {}; }
-    const auto length = static_cast<int>(value.size());
-    const int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(), length, nullptr, 0, nullptr, nullptr);
-    if (!size) { throw std::runtime_error("Cannot encode probe evidence"); }
-    std::string result(size, '\0');
-    if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(), length, result.data(), size, nullptr, nullptr)) {
-        throw std::runtime_error("Cannot encode probe evidence");
-    }
-    return result;
-}
-
 std::string json(std::string_view value) {
     std::string result = "\"";
     for (const unsigned char unit : value) {
@@ -55,7 +45,7 @@ std::string json(std::string_view value) {
     return result + '"';
 }
 
-std::string json(std::wstring_view value) { return json(utf8(value)); }
+std::string json(std::wstring_view value) { return json(jmd::operator+(jmd::cvt_UTF8{}(value))); }
 const char* boolean(bool value) { return value ? "true" : "false"; }
 
 bool same_path(std::wstring_view left, std::wstring_view right) {

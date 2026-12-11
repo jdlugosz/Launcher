@@ -62,7 +62,7 @@ public:
     std::string missing_message(const std::filesystem::path& name, FileLookupMode mode = FileLookupMode::search_roots) const;
 
     // Reads raw bytes from one exact path, with an optional size limit.
-    static std::string read_file(const std::filesystem::path& filename, std::size_t maximum_bytes = std::numeric_limits<std::size_t>::max());
+    static std::u8string read_file(const std::filesystem::path& filename, std::size_t maximum_bytes = std::numeric_limits<std::size_t>::max());
 
 private:
     std::filesystem::path executable_;

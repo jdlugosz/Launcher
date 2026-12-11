@@ -404,7 +404,7 @@ TEST_CASE("The ordinary Shell executable icon prefers a renderable SVG APP_ICON"
     CHECK(pixel(bitmap.Get(), 24, 24) == app_svg_pixel);
     const auto shell_reference = fixture.cache.shell_file_reference(launcher::ShellItemIcon{path}, 48);
     REQUIRE(shell_reference);
-    const launcher::PeResourceIcon svg_reference{path, std::string("SVG"), std::string("APP_ICON"), std::nullopt};
+    const launcher::PeResourceIcon svg_reference{path, u8"SVG", u8"APP_ICON", std::nullopt};
     CHECK(*shell_reference == launcher::IconSource{svg_reference});
     REQUIRE_NOTHROW(fixture.cache.load(launcher::FileIcon{path}, 48, bitmap));
     CHECK(pixel(bitmap.Get(), 24, 24) == std::array<BYTE, 4>{255, 0, 0, 255});
@@ -412,7 +412,7 @@ TEST_CASE("The ordinary Shell executable icon prefers a renderable SVG APP_ICON"
     const auto malformed = fixture.executable("<svg><broken", L"Malformed vector.exe");
     verify_sizes(fixture, launcher::ShellItemIcon{malformed});
 
-    const launcher::TargetResourceIcon resource{std::string("SVG"), std::string("APP_ICON"), app_svg_language};
+    const launcher::TargetResourceIcon resource{u8"SVG", u8"APP_ICON", app_svg_language};
     launcher::ItemPresentationRequest request;
     request.pixel_size = 48;
     request.configuration_directory = fixture.root;
@@ -588,7 +588,7 @@ TEST_CASE("An explicit Shell resource uses the shortcut's icon module and exact 
     ComPtr<IWICBitmapSource> bitmap;
     REQUIRE_NOTHROW(fixture.cache.load(launcher::ShellItemIcon{shortcut}, 16, bitmap));
     CHECK(pixel(bitmap.Get(), 8, 8) == std::array<BYTE, 4>{0, 0, 255, 255});
-    const launcher::TargetResourceIcon selected{std::string("SVG"), std::string("APP_ICON"), app_svg_language};
+    const launcher::TargetResourceIcon selected{u8"SVG", u8"APP_ICON", app_svg_language};
     REQUIRE_NOTHROW(fixture.cache.load(launcher::ShellItemIcon{shortcut, selected}, 16, bitmap));
     CHECK(pixel(bitmap.Get(), 8, 8) == app_svg_pixel);
 
@@ -597,7 +597,7 @@ TEST_CASE("An explicit Shell resource uses the shortcut's icon module and exact 
     CHECK_THROWS_AS(fixture.cache.load(launcher::ShellItemIcon{shortcut, missing}, 16, bitmap), std::system_error);
     CHECK_FALSE(bitmap);
     missing = selected;
-    missing.name = std::string("MISSING");
+    missing.name = u8"MISSING";
     CHECK_THROWS_AS(fixture.cache.load(launcher::ShellItemIcon{shortcut, missing}, 16, bitmap), std::system_error);
     CHECK_FALSE(bitmap);
     CHECK_FALSE(fixture.cache.shell_file_reference(launcher::ShellItemIcon{shortcut, missing}, 16));

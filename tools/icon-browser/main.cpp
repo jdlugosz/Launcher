@@ -640,7 +640,7 @@ private:
         }
 
         const int pixels = scaled(16);
-        const IconRecord bolt{PeResourceIcon{executable_, std::string("SVG"), std::string("APPEND_BOLT"), std::nullopt}};
+        const IconRecord bolt{PeResourceIcon{executable_, u8"SVG", u8"APPEND_BOLT", std::nullopt}};
         if (const auto bitmap = render(bolt, pixels)) {
             ButtonImages images(ImageList_Create(pixels, pixels, ILC_COLOR32, 1, 0));
             if (images && ImageList_Add(images.get(), bitmap.get(), nullptr) >= 0) {

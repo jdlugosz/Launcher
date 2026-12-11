@@ -29,12 +29,8 @@ namespace {
 
 using Microsoft::WRL::ComPtr;
 
-std::string utf8(const std::wstring& value) {
-    const int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(), static_cast<int>(value.size()), nullptr, 0, nullptr, nullptr);
-    REQUIRE(size > 0);
-    std::string result(size, '\0');
-    REQUIRE(WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(), static_cast<int>(value.size()), result.data(), size, nullptr, nullptr) == size);
-    return result;
+std::string utf8(std::wstring_view value) {
+    return std::string(jmd::operator+(jmd::cvt_UTF8{}(value)));
 }
 
 struct OleSession {

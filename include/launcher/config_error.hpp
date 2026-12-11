@@ -29,7 +29,7 @@ public:
               "unknown color palette '" + color_name + "'"), name(std::move(color_name)) {}
 
     std::string name;
-    std::vector<std::string> sources;
+    std::vector<std::u8string> sources;
 };
 
 } // namespace launcher

@@ -9,6 +9,8 @@ import std;
 #include "launcher/seenthemall.hh"
 #endif
 
+#include "launcher/jmd_text.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -19,6 +21,7 @@ import std;
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 namespace {
@@ -89,20 +92,9 @@ Options parse_options() {
     return options;
 }
 
-std::string utf8(std::wstring_view value) {
-    if (value.empty()) {
-        return {};
-    }
-    const int length = static_cast<int>(value.size());
-    const int needed = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS,
-        value.data(), length, nullptr, 0, nullptr, nullptr);
-    if (needed == 0) {
-        return "unavailable";
-    }
-    std::string converted(static_cast<std::size_t>(needed), '\0');
-    WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(), length,
-        converted.data(), needed, nullptr, nullptr);
-    return converted;
+std::u8string utf8(std::wstring_view value) {
+    try { return jmd::cvt_UTF8{}(value); }
+    catch (const std::system_error&) { return u8"unavailable"; }
 }
 
 struct ProcessName {
@@ -196,8 +188,8 @@ BOOL CALLBACK inspect_window(HWND window, LPARAM parameter) {
             << "; hwnd=0x" << std::hex << reinterpret_cast<std::uintptr_t>(window)
             << "; owner=0x" << reinterpret_cast<std::uintptr_t>(GetWindow(window, GW_OWNER))
             << "; style=0x" << style << "; exstyle=0x" << extended_style << std::dec
-            << "; pid=" << process << "; executable=" << utf8(executable.basename)
-            << "; executable-error=" << executable.error << "; class=" << utf8(name.data())
+            << "; pid=" << process << "; executable=" << jmd::operator+(utf8(executable.basename))
+            << "; executable-error=" << executable.error << "; class=" << jmd::operator+(utf8(name.data()))
             << "; visible=" << visible << "; iconic=" << (IsIconic(window) != FALSE)
             << "; zoomed=" << (IsZoomed(window) != FALSE)
             << "; native-ok=" << native_ok << "; native-error=" << native_error << "; native=";

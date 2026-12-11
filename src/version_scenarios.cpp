@@ -18,6 +18,7 @@ import std;
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <format>
 #include <fstream>
 #include <functional>
 #include <map>
@@ -35,30 +36,14 @@ namespace {
 namespace fs = std::filesystem;
 constexpr std::size_t maximum_scenario_bytes = 64 * 1024;
 
-std::string utf8(std::wstring_view source) {
-    if (source.empty()) { return {}; }
+std::u8string utf8(std::wstring_view source) {
     if (source.size() > 32'767) { throw std::runtime_error("Scenario text is too long."); }
-    const int count = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, source.data(), static_cast<int>(source.size()), nullptr, 0, nullptr, nullptr);
-    if (!count) { throw std::system_error(GetLastError(), std::system_category(), "Scenario UTF-16"); }
-    std::string result(count, '\0');
-    if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, source.data(), static_cast<int>(source.size()), result.data(), count, nullptr, nullptr)) {
-        throw std::system_error(GetLastError(), std::system_category(), "Scenario UTF-16");
-    }
-    return result;
+    return jmd::cvt_UTF8{}(source);
 }
 
 std::wstring wide(std::u8string_view source) {
-    if (source.empty()) { return {}; }
     if (source.size() > maximum_scenario_bytes || source.contains(u8'\0')) { throw std::runtime_error("Invalid scenario text."); }
-    const auto bytes = jmd::operator+(source);
-    const auto length = static_cast<int>(bytes.size());
-    const int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(), length, nullptr, 0);
-    if (!count) { throw std::system_error(GetLastError(), std::system_category(), "Scenario UTF-8"); }
-    std::wstring result(count, L'\0');
-    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(), length, result.data(), count)) {
-        throw std::system_error(GetLastError(), std::system_category(), "Scenario UTF-8");
-    }
-    return result;
+    return jmd::cvt_UTF16{}(source);
 }
 
 std::string json(std::string_view text) {
@@ -325,8 +310,8 @@ public:
         // Ancestors are query-only; enumerations/metadata stay inside the fixture.
         if (beneath(path, fixture_)) { fixture_path(path, fixture_); }
         else if (!beneath(fixture_, path) && !same_path(path, fixture_)) {
-            throw std::runtime_error("Scenario probe escaped fixture ancestors: path=" + utf8(path.native()) +
-                "; fixture=" + utf8(fixture_.native()) + ".");
+            throw std::runtime_error(std::format("Scenario probe escaped fixture ancestors: path={}; fixture={}.",
+                jmd::operator+(utf8(path.native())), jmd::operator+(utf8(fixture_.native()))));
         }
         return native_->probe(path);
     }

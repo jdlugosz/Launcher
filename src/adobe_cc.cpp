@@ -555,12 +555,10 @@ VersionSearchKey adobe_cc_search_key(const LaunchAction& action, const std::file
     const auto repeated = std::ranges::unique(key.locations);
     key.locations.erase(repeated.begin(), repeated.end());
     if (!key.locations.empty() || action.target.size() >= 4) {
-        const auto text = jmd::operator+(action.target);
-        const auto length = static_cast<int>(text.size());
-        const auto count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), length, nullptr, 0);
-        if (!count) { throw std::invalid_argument("Invalid Adobe product name."); }
-        std::wstring product(static_cast<std::size_t>(count), L'\0');
-        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), length, product.data(), count);
+        if (action.target.empty()) { throw std::invalid_argument("Invalid Adobe product name."); }
+        std::wstring product;
+        try { product = jmd::cvt_UTF16{}(action.target); }
+        catch (const std::system_error&) { throw std::invalid_argument("Invalid Adobe product name."); }
         if (executable_target(product)) {
             if (product.find_first_of(L"\\/:") != std::wstring::npos) { throw std::invalid_argument("Adobe executable targets must be filenames, not paths."); }
             key.product = lower(product);
@@ -646,12 +644,23 @@ std::optional<AdobeCCInstallation> adobe_cc_latest(
 
 std::string adobe_cc_tab_report(std::span<const AdobeCCInstallation> installations, std::span<const std::wstring> unmatched_targets,
         std::span<const std::wstring> configured_roots) {
-    const auto quote = [](std::wstring_view wide) {
-        if (wide.empty()) { return std::string("\"\""); }
-        const auto size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.data(), static_cast<int>(wide.size()), nullptr, 0, nullptr, nullptr);
-        if (!size) { throw std::runtime_error("Cannot encode an Adobe product name."); }
-        std::string text(static_cast<std::size_t>(size), '\0');
-        WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.data(), static_cast<int>(wide.size()), text.data(), size, nullptr, nullptr);
+    jmd::cvt_UTF8 encode;
+    // Format a single-line TOML string from Windows UTF-16. Consume the view
+    // before the next call reuses the converter's UTF-8 buffer.
+    // Prefer single quotes so Windows path backslashes stay literal. An
+    // apostrophe or an ASCII control other than tab requires a double-quoted
+    // basic string, with backslashes and double quotes escaped and controls
+    // written as \u00XX.
+    const auto quote = [&encode](std::wstring_view wide) {
+        const auto text = jmd::operator+(encode(wide));
+        if (std::ranges::none_of(text, [](unsigned char unit) {
+                return unit == '\'' || (unit < 0x20 && unit != '\t') || unit == 0x7f;
+            })) {
+            std::string literal = "'";
+            literal += text;
+            literal += '\'';
+            return literal;
+        }
         std::string result = "\"";
         constexpr char hex[] = "0123456789ABCDEF";
         for (const auto byte : text) {
@@ -660,7 +669,8 @@ std::string adobe_cc_tab_report(std::span<const AdobeCCInstallation> installatio
             else if (unit < 0x20 || unit == 0x7f) { result += "\\u00"; result += hex[unit >> 4]; result += hex[unit & 15]; }
             else { result += byte; }
         }
-        return result + '"';
+        result += '"';
+        return result;
     };
     std::ostringstream output;
     output << "# Launcher: installed Adobe Creative Cloud applications.\n";

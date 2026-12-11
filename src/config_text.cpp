@@ -40,10 +40,10 @@ config_text_builder::config_text_builder(const std::filesystem::path& filename, 
 }
 
 config_text_builder config_text_builder::from_text(string_view source, string_view source_name) {
-    return from_text(u8string(source.begin(), source.end()), source_name);
+    return from_text(u8string(source.begin(), source.end()), u8string(source_name.begin(), source_name.end()));
 }
 
-config_text_builder config_text_builder::from_text(u8string source, string_view source_name) {
+config_text_builder config_text_builder::from_text(u8string source, u8string_view source_name) {
     config_text_builder builder;
     builder.source_name_ = source_name;
     builder.append(std::move(source));
@@ -81,7 +81,7 @@ u8string config_text_builder::build() {
 toml::table config_text_builder::parse() {
     const auto source = build();
     try {
-        return toml::parse(std::u8string_view(source), source_name_);
+        return toml::parse(std::u8string_view(source), jmd::operator+(source_name_));
     } catch (const toml::parse_error& error) {
         std::ostringstream message;
         message << "Invalid TOML: " << error;

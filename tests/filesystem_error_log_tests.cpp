@@ -9,6 +9,8 @@ import std;
 #include "launcher/seenthemall.hh"
 #endif
 
+#include "launcher/jmd_text.hpp"
+
 #include "launcher/filesystem_error_log.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -71,12 +73,7 @@ std::string read(const fs::path& path) {
 }
 
 std::string utf8(std::wstring_view value) {
-    const auto length = static_cast<int>(value.size());
-    const int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(), length, nullptr, 0, nullptr, nullptr);
-    REQUIRE(size > 0);
-    std::string result(static_cast<std::size_t>(size), '\0');
-    REQUIRE(WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(), length, result.data(), size, nullptr, nullptr) == size);
-    return result;
+    return std::string(jmd::operator+(jmd::cvt_UTF8{}(value)));
 }
 
 std::wstring system_message(DWORD code) {

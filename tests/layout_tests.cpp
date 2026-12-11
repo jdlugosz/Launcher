@@ -502,8 +502,8 @@ TEST_CASE("PE icon tables distinguish resource selectors from icon groups", "[co
         "[paths]\nArt = 'Artwork'\n");
     const auto& resource = std::get<launcher::PeResourceIcon>(named.tabs[0].items[0].icon_source);
     REQUIRE(resource.path == std::filesystem::path(R"(Artwork\library.dll)"));
-    REQUIRE(std::get<std::string>(resource.type) == "SVG");
-    REQUIRE(std::get<std::string>(resource.name) == "LOGO");
+    REQUIRE(std::get<std::u8string>(resource.type) == u8"SVG");
+    REQUIRE(std::get<std::u8string>(resource.name) == u8"LOGO");
     REQUIRE(resource.language == 0);
     const auto numeric = parse_single_item("icon = { file = 'x.dll', type = 10, id = 96, language = 1033 }");
     const auto& numbers = std::get<launcher::PeResourceIcon>(numeric.tabs[0].items[0].icon_source);
@@ -517,9 +517,9 @@ TEST_CASE("PE icon tables distinguish resource selectors from icon groups", "[co
     const auto boundary = parse_single_item("icon = { file = 'x.dll', type = 65535, id = 0, language = 65535 }");
     REQUIRE(std::get<launcher::PeResourceIcon>(boundary.tabs[0].items[0].icon_source).language == 65535);
     const auto unicode = parse_single_item("icon = { file = 'x.dll', type = '图片', name = '图标' }");
-    REQUIRE(std::get<std::string>(std::get<launcher::PeResourceIcon>(unicode.tabs[0].items[0].icon_source).name) == "图标");
+    REQUIRE(std::get<std::u8string>(std::get<launcher::PeResourceIcon>(unicode.tabs[0].items[0].icon_source).name) == u8"图标");
     const auto svg_default = parse_single_item("icon = { file = 'x.dll', type = 'SVG' }");
-    REQUIRE(std::get<std::string>(std::get<launcher::PeResourceIcon>(svg_default.tabs[0].items[0].icon_source).name) == "APP_ICON");
+    REQUIRE(std::get<std::u8string>(std::get<launcher::PeResourceIcon>(svg_default.tabs[0].items[0].icon_source).name) == u8"APP_ICON");
 }
 
 TEST_CASE("Icon tables accept a numeric crop position for file or resource artwork", "[config][icon-source][crop]") {
@@ -540,7 +540,7 @@ TEST_CASE("Icon tables accept a numeric crop position for file or resource artwo
 }
 
 TEST_CASE("Target resource icon spellings share the same selector", "[config][icon-source][pe-resource]") {
-    const launcher::IconSource expected = launcher::TargetResourceIcon{std::string("SVG"), std::string("APP_ICON"), std::nullopt};
+    const launcher::IconSource expected = launcher::TargetResourceIcon{u8"SVG", u8"APP_ICON", std::nullopt};
     for (const auto icon : {"'{SVG}'", "{type='SVG'}", "{file='{target}',type='SVG',name='APP_ICON'}"}) {
         CAPTURE(icon);
         const auto config = parse_single_item(std::string("target='tool.exe', icon=") + icon);

@@ -9,6 +9,8 @@ import std;
 #include "launcher/seenthemall.hh"
 #endif
 
+#include "launcher/jmd_text.hpp"
+
 #include "catalog.hpp"
 #include "../drop-target/entry.hpp"
 
@@ -45,21 +47,10 @@ FileKind file_kind(const path& file)
     return FileKind::other;
 }
 
-std::wstring wide(const std::string& text)
-{
-    if (text.empty()) { return {}; }
-    const auto length = static_cast<int>(text.size());
-    const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), length, nullptr, 0);
-    if (size == 0) { throw std::system_error(GetLastError(), std::system_category(), "Read UTF-8"); }
-    std::wstring result(static_cast<std::size_t>(size), L'\0');
-    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), length, result.data(), size);
-    return result;
-}
-
 std::wstring selector(const ResourceIdentifier& value)
 {
     if (const auto* id = std::get_if<std::uint16_t>(&value)) { return std::to_wstring(*id); }
-    return drop::quoted_value(wide(std::get<std::string>(value)), false);
+    return drop::quoted_value(jmd::cvt_UTF16{}(std::get<std::u8string>(value)), false);
 }
 
 std::wstring portable_shell_path(const path& file)
@@ -100,12 +91,12 @@ void append_images(std::vector<IconRecord>& records, const path& folder, const s
     records.insert(records.end(), std::make_move_iterator(files.begin()), std::make_move_iterator(files.end()));
 }
 
-void append_svg_resource(std::vector<IconRecord>& records, const path& module, const char* name, std::wstring config_path = {})
+void append_svg_resource(std::vector<IconRecord>& records, const path& module, std::u8string_view name, std::wstring config_path = {})
 {
-    const PeResourceIcon source{module, std::string("SVG"), std::string(name), std::nullopt};
+    const PeResourceIcon source{module, u8"SVG", std::u8string(name), std::nullopt};
     try {
         if (icons::is_svg_image(icons::read_pe_resource(source))) {
-            records.push_back({source, wide(name), module.wstring(), L"Embedded SVG", std::move(config_path)});
+            records.push_back({source, jmd::cvt_UTF16{}(name), module.wstring(), L"Embedded SVG", std::move(config_path)});
         }
     } catch (const std::runtime_error&) {
         // A bundled or opened executable can omit this resource.
@@ -212,12 +203,12 @@ std::vector<IconRecord> Catalog::icons_in(const Source& source) const
     std::vector<IconRecord> result;
     switch (source.kind) {
     case SourceKind::stock_collection:
-        append_svg_resource(result, state_->package / L"Launcher.exe", "LAUNCHER_GUIDE", L"$SELF");
-        append_svg_resource(result, state_->package / L"Launcher.exe", "GUIDE_PAGE", L"$SELF");
-        append_svg_resource(result, state_->package / L"Launcher.exe", "FOLDER_SETTINGS", L"$SELF");
-        append_svg_resource(result, state_->package / L"LauncherDrop.exe", "APP_ICON", L"$EXE\\LauncherDrop.exe");
-        append_svg_resource(result, state_->package / L"LauncherSvgExtractor.exe", "APP_ICON", L"$EXE\\LauncherSvgExtractor.exe");
-        append_svg_resource(result, state_->package / L"LauncherIconBrowser.exe", "APP_ICON", L"$EXE\\LauncherIconBrowser.exe");
+        append_svg_resource(result, state_->package / L"Launcher.exe", u8"LAUNCHER_GUIDE", L"$SELF");
+        append_svg_resource(result, state_->package / L"Launcher.exe", u8"GUIDE_PAGE", L"$SELF");
+        append_svg_resource(result, state_->package / L"Launcher.exe", u8"FOLDER_SETTINGS", L"$SELF");
+        append_svg_resource(result, state_->package / L"LauncherDrop.exe", u8"APP_ICON", L"$EXE\\LauncherDrop.exe");
+        append_svg_resource(result, state_->package / L"LauncherSvgExtractor.exe", u8"APP_ICON", L"$EXE\\LauncherSvgExtractor.exe");
+        append_svg_resource(result, state_->package / L"LauncherIconBrowser.exe", u8"APP_ICON", L"$EXE\\LauncherIconBrowser.exe");
         append_images(result, state_->package / L"resources", L"$EXE\\resources");
         append_images(result, state_->package / L"examples" / L"Icons", L"$EXE\\examples\\Icons");
         for (const auto name : icons::stock_icon_names) {
@@ -229,7 +220,7 @@ std::vector<IconRecord> Catalog::icons_in(const Source& source) const
         break;
     case SourceKind::file:
         if (file_kind(source.location) == FileKind::module) {
-            append_svg_resource(result, source.location, "APP_ICON", source.config_path);
+            append_svg_resource(result, source.location, u8"APP_ICON", source.config_path);
             append_groups(result, source.location, source.config_path);
             if (result.empty() && !source.config_path.empty()) {
                 // Recent Windows installations can store the icon groups in a

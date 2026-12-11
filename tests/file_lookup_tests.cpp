@@ -76,7 +76,7 @@ TEST_CASE("File lookup retains the last directory identity and independent mode 
 TEST_CASE("File lookup searches complete relative paths and absolute files without fallback", "[file-lookup]") {
     Fixture fixture;
     const auto files = fixture.files(fixture.custom, true);
-    const fs::path name = "Icons/Bigicon.svg";
+    const fs::path name = u8"Icons/Bigicon 資料.svg";
     Fixture::write(fixture.user / name, "user");
     REQUIRE(files.read_text(name).text == u8"user");
     Fixture::write(fixture.program / name, "portable");
@@ -86,6 +86,8 @@ TEST_CASE("File lookup searches complete relative paths and absolute files witho
     REQUIRE(loaded.text == u8"custom");
     REQUIRE(*loaded.source.file_path() == fixture.custom / name);
     REQUIRE(fs::path(loaded.source.source_name()) == fixture.custom / name);
+    REQUIRE(launcher::FileLookup::read_file(fixture.custom / name, 6) == u8"custom");
+    REQUIRE_THROWS_AS(launcher::FileLookup::read_file(fixture.custom / name, 5), launcher::ConfigError);
     REQUIRE(files.require(fixture.user / name) == fixture.user / name);
     REQUIRE_FALSE(files.find(fixture.root / "missing.svg"));
     REQUIRE_THROWS_AS(files.require(fixture.root / "missing.svg"), launcher::ConfigError);
@@ -187,7 +189,7 @@ TEST_CASE("Portable configuration discovery seeds only an omitted missing defaul
     REQUIRE(source);
     REQUIRE(*source->source.file_path() == fixture.program / "Launcher.toml");
     REQUIRE(jmd::operator+(source->text) == starter);
-    REQUIRE(launcher::FileLookup::read_file(fixture.program / "Launcher.toml") == starter);
+    REQUIRE(jmd::operator+(launcher::FileLookup::read_file(fixture.program / "Launcher.toml")) == starter);
     REQUIRE_FALSE(fs::exists(fixture.user));
 }
 

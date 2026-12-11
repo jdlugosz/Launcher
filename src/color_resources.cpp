@@ -24,11 +24,11 @@ import std;
 #include <string_view>
 
 namespace launcher {
-jmd::TextSource color_resource_source(std::string_view filename) {
-    if (filename.empty() || !std::ranges::all_of(filename, [](unsigned char character) { return character >= 32 && character < 127; })) {
+jmd::TextSource color_resource_source(std::u8string_view filename) {
+    if (filename.empty() || !std::ranges::all_of(filename, [](char8_t character) { return character >= u8' ' && character <= u8'~'; })) {
         throw ConfigError("Colors resource filename must be nonempty and contain only printable ASCII characters");
     }
-    const std::wstring name(filename.begin(), filename.end());
+    const auto name = jmd::cvt_UTF16{}(filename);
     return jmd::TextSource::from_resource(nullptr, name.c_str(), L"" LAUNCHER_TOML_RESOURCE);
 }
 

@@ -15,6 +15,8 @@ import std;
 #include "launcher/seenthemall.hh"
 #endif
 
+#include "launcher/jmd_text.hpp"
+
 #include "launcher/resource_module.hpp"
 
 #include <algorithm>
@@ -39,23 +41,16 @@ public:
             id_ = *id;
             return;
         }
-        const auto& text = std::get<std::string>(value);
-        if (text.empty() || text.find('\0') != std::string::npos) {
+        const auto& text = std::get<std::u8string>(value);
+        if (text.empty() || text.contains(u8'\0')) {
             resource_error(ERROR_INVALID_NAME, "Resource names must be nonempty and contain no NUL");
         }
         if (text.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
             resource_error(ERROR_INVALID_PARAMETER, "Resource name is too long");
         }
-        const auto length = static_cast<int>(text.size());
-        const auto needed = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), length, nullptr, 0);
-        if (needed == 0) {
-            const auto error = GetLastError();
-            resource_error(error, "Cannot convert resource name from UTF-8");
-        }
-        text_.resize(static_cast<std::size_t>(needed));
-        if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), length, text_.data(), needed) == 0) {
-            const auto error = GetLastError();
-            resource_error(error, "Cannot convert resource name from UTF-8");
+        try { text_ = jmd::cvt_UTF16{}(text); }
+        catch (const std::system_error& error) {
+            resource_error(static_cast<DWORD>(error.code().value()), "Cannot convert resource name from UTF-8");
         }
     }
 

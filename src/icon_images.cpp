@@ -494,7 +494,7 @@ HRESULT IconImages::group_image(const std::filesystem::path& path, const IconGro
     }
     if (first_group && FindResourceW(module.get(), L"APP_ICON", L"SVG")) {
         try {
-            PeResourceIcon artwork{selected_path, std::string("SVG"), std::string("APP_ICON"), std::nullopt};
+            PeResourceIcon artwork{selected_path, u8"SVG", u8"APP_ICON", std::nullopt};
             if (SUCCEEDED(pe_resource_image(artwork, size, output, true))) {
                 if (reference) { *reference = std::move(artwork); }
                 return S_OK;

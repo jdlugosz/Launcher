@@ -9,6 +9,8 @@ import std;
 #include "launcher/seenthemall.hh"
 #endif
 
+#include "launcher/jmd_text.hpp"
+
 #include "launcher/adjustments_dialog.hpp"
 #include "adjustments_resource.h"
 
@@ -21,6 +23,7 @@ import std;
 #include <locale>
 #include <sstream>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 namespace launcher {
@@ -133,16 +136,6 @@ void report_error(HWND dialog, const std::wstring& message)
     }
 }
 
-std::wstring wide_text(std::string_view text)
-{
-    if (text.empty()) { return {}; }
-    const int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()), nullptr, 0);
-    if (count == 0) { throw ConfigError("Could not display the preset name"); }
-    std::wstring result(static_cast<std::size_t>(count), L'\0');
-    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()), result.data(), count);
-    return result;
-}
-
 std::array<double, 4> displayed_values(const RuntimeAdjustments& values)
 {
     return {values.text_scale * 100.0, values.icon_scale * 100.0,
@@ -248,7 +241,7 @@ void choose_preset(HWND dialog, DialogContext& context)
         return;
     }
     const auto& preset = context.presets[static_cast<std::size_t>(index)];
-    const auto name = wide_text(jmd::operator+(preset.name));
+    const auto name = jmd::cvt_UTF16{}(preset.name);
     std::wstring error;
     if (context.preset_action == PresetAction::store) {
         if (!preview(dialog, context)) { return; }
@@ -284,8 +277,10 @@ void show_presets(HWND dialog, DialogContext& context, PresetAction action)
         return;
     }
     SendDlgItemMessageW(dialog, IDC_PRESET_LIST, LB_RESETCONTENT, 0, 0);
+    std::wstring label;
     for (const auto& preset : presets) {
-        const auto label = wide_text(jmd::operator+(preset.name)) + (preset.values ? L"" : L" (empty)");
+        label = jmd::cvt_UTF16{std::move(label)}(preset.name);
+        if (!preset.values) { label += L" (empty)"; }
         const auto result = SendDlgItemMessageW(dialog, IDC_PRESET_LIST, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
         if (result == LB_ERR || result == LB_ERRSPACE) { throw ConfigError("Could not display the preset list"); }
     }
@@ -499,7 +494,8 @@ INT_PTR CALLBACK dialog_proc(HWND dialog, UINT message, WPARAM word, LPARAM para
             break;
         }
     } catch (const std::exception& failure) {
-        report_error(dialog, wide_text(failure.what()));
+        try { report_error(dialog, jmd::cvt_UTF16{}(failure.what())); }
+        catch (const std::system_error&) { report_error(dialog, L"Could not display the error message."); }
         return TRUE;
     } catch (...) {
         report_error(dialog, L"Could not apply this adjustment.");

@@ -34,6 +34,7 @@ namespace launcher {
 namespace {
 
 namespace fs = std::filesystem;
+using jmd::operator+;
 
 void require_range(double value, double minimum, double maximum, std::string_view key) {
     if (!std::isfinite(value) || value < minimum || value > maximum) {
@@ -96,14 +97,9 @@ std::uint32_t spacing_pixels(const toml::table& table) {
     return static_cast<std::uint32_t>(*value);
 }
 
-std::string path_text(const fs::path& path) {
-    const auto utf8 = path.u8string();
-    return {reinterpret_cast<const char*>(utf8.data()), utf8.size()};
-}
-
 [[noreturn]] void storage_error(std::string_view action, const fs::path& path,
                                 const std::error_code& error) {
-    throw ConfigError(std::string(action) + " '" + path_text(path) + "': " + error.message());
+    throw ConfigError(std::format("{} '{}': {}", action, +path.u8string(), error.message()));
 }
 
 class RuntimeStaging {
@@ -111,12 +107,11 @@ public:
     explicit RuntimeStaging(const fs::path& parent) {
         static std::atomic<std::uint64_t> sequence = 0;
         for (unsigned attempt = 0; attempt < 64; ++attempt) {
-            directory_ = parent / (".launcher-runtime-" + std::to_string(GetCurrentProcessId()) +
-                "-" + std::to_string(GetTickCount64()) + "-" +
-                std::to_string(sequence.fetch_add(1, std::memory_order_relaxed)));
+            directory_ = parent / std::format(L".launcher-runtime-{}-{}-{}", GetCurrentProcessId(), GetTickCount64(),
+                sequence.fetch_add(1, std::memory_order_relaxed));
             std::error_code error;
             if (fs::create_directory(directory_, error)) {
-                file_ = directory_ / "runtime.toml";
+                file_ = directory_ / L"runtime.toml";
                 return;
             }
             if (error && error != std::errc::file_exists) {
@@ -156,7 +151,6 @@ fs::path runtime_settings_path(const fs::path& configuration_path) {
 
 namespace {
 
-using jmd::operator+;
 
 void validate_identity_text(std::u8string_view text, std::string_view field, bool allow_empty = true) {
     if ((!allow_empty && text.empty()) || text.contains(u8'\0')) {
@@ -230,7 +224,7 @@ LaunchAction read_identity_launch(const toml::table& table) {
 
 ResourceIdentifier read_identity_resource(const toml::table& table, std::string_view key) {
     const auto* node = table.get(key);
-    if (node && node->is_string()) { return std::string(+identity_string(table, key, false)); }
+    if (node && node->is_string()) { return identity_string(table, key, false); }
     return static_cast<std::uint16_t>(identity_integer(table, key, 65535));
 }
 
@@ -454,7 +448,7 @@ toml::table identity_launch_table(const LaunchAction& launch) {
         {"include_beta", launch.include_beta}};
     if (!launch.root_paths.empty()) {
         toml::array roots;
-        for (const auto& root : launch.root_paths) { roots.push_back(path_text(root)); }
+        for (const auto& root : launch.root_paths) { roots.push_back(root.u8string()); }
         table.insert("root_path", std::move(roots));
     }
     return table;
@@ -478,19 +472,19 @@ toml::table identity_icon_table(const IconSource& source) {
         if (index >= stock_icon_names.size()) { throw ConfigError("Invalid runtime active version stock icon"); }
         table.insert("stock", stock_icon_names[index]);
     } else if (const auto* file = std::get_if<FileIcon>(&source)) {
-        table.insert("file", path_text(file->path));
+        table.insert("file", file->path.u8string());
     } else if (const auto* group = std::get_if<IconGroup>(&source)) {
-        table.insert("file", path_text(group->path));
+        table.insert("file", group->path.u8string());
         if (const auto* index = std::get_if<IconIndex>(&group->selector)) { table.insert("index", index->value); }
         else { table.insert("id", std::get<IconResourceId>(group->selector).value); }
     } else if (const auto* resource = std::get_if<PeResourceIcon>(&source)) {
-        table.insert("resource", path_text(resource->path));
+        table.insert("resource", resource->path.u8string());
         insert_resource_selector(table, resource->type, resource->name, resource->language);
     } else if (const auto* target_resource = std::get_if<TargetResourceIcon>(&source)) {
         insert_resource_selector(table, target_resource->type, target_resource->name, target_resource->language);
     } else {
         const auto& shell = std::get<ShellItemIcon>(source);
-        table.insert("shell", path_text(shell.path));
+        table.insert("shell", shell.path.u8string());
         if (shell.resource) { insert_resource_selector(table, shell.resource->type, shell.resource->name, shell.resource->language); }
     }
     const auto crop = icon_crop_position(source);
@@ -518,7 +512,7 @@ void set_active_versions(toml::table& document, const ActiveVersions& versions) 
     }
     toml::array entries;
     for (const auto& version : versions) {
-        entries.push_back(toml::table{{"item", item_identity_table(version.item)}, {"executable", path_text(version.executable)}});
+        entries.push_back(toml::table{{"item", item_identity_table(version.item)}, {"executable", version.executable.u8string()}});
     }
     document.insert_or_assign("active_version", std::move(entries));
 }

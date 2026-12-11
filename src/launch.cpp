@@ -46,24 +46,15 @@ private:
 };
 
 std::wstring utf16(std::string_view source) {
-    if (source.find('\0') != std::string_view::npos || source.size() > INT_MAX) {
+    if (source.contains('\0') || source.size() > INT_MAX) {
         throw LaunchError(ERROR_INVALID_PARAMETER, "Launch text contains NUL or is too long.");
     }
-    if (source.empty()) {
-        return {};
+    try { return jmd::cvt_UTF16{}(source); }
+    catch (const std::system_error& error) {
+        const auto code = static_cast<DWORD>(error.code().value());
+        throw LaunchError(code, code == ERROR_NO_UNICODE_TRANSLATION
+            ? "Launch text is not valid UTF-8." : "Cannot convert launch text to Unicode.");
     }
-    const int length = static_cast<int>(source.size());
-    const int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
-        source.data(), length, nullptr, 0);
-    if (count == 0) {
-        throw LaunchError(ERROR_NO_UNICODE_TRANSLATION, "Launch text is not valid UTF-8.");
-    }
-    std::wstring result(static_cast<std::size_t>(count), L'\0');
-    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
-            source.data(), length, result.data(), count) == 0) {
-        throw LaunchError(GetLastError(), "Cannot convert launch text to Unicode.");
-    }
-    return result;
 }
 
 std::wstring utf16(std::u8string_view source) {

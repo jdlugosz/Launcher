@@ -81,47 +81,47 @@ TEST_CASE("ResourceModule exposes exact binary and text payloads while owning th
 {
     REQUIRE(launcher::enumerate_icon_groups(fs::path(LAUNCHER_RESOURCE_FIXTURE)).empty());
     launcher::ResourceModule module{fs::path(LAUNCHER_RESOURCE_FIXTURE)};
-    const auto bytes = module.FetchBin(std::string("SVG"), std::string("ARTWORK"), std::uint16_t{0});
+    const auto bytes = module.FetchBin(u8"SVG", u8"ARTWORK", std::uint16_t{0});
     const auto expected = asset(L"artwork.svg");
     REQUIRE(std::vector<BYTE>(bytes.begin(), bytes.end()) == expected);
-    const auto text = module.FetchText(std::string("SVG"), std::string("ARTWORK"), std::uint16_t{0});
+    const auto text = module.FetchText(u8"SVG", u8"ARTWORK", std::uint16_t{0});
     REQUIRE(text == std::string(expected.begin(), expected.end()));
     REQUIRE(text.data() == reinterpret_cast<const char*>(bytes.data()));
-    const auto binary = module.FetchBin(std::uint16_t{10}, std::string("BLOB"));
+    const auto binary = module.FetchBin(std::uint16_t{10}, u8"BLOB");
     REQUIRE(std::vector<BYTE>(binary.begin(), binary.end()) == asset(L"binary.bin"));
-    const auto binary_text = module.FetchText(std::uint16_t{10}, std::string("BLOB"));
+    const auto binary_text = module.FetchText(std::uint16_t{10}, u8"BLOB");
     REQUIRE(binary_text.size() == binary.size());
     REQUIRE(binary_text == std::string(binary.begin(), binary.end()));
     REQUIRE(binary_text.find('\0') != std::string_view::npos);
     const auto numeric = module.FetchBin(std::uint16_t{301}, std::uint16_t{7});
     REQUIRE(std::vector<BYTE>(numeric.begin(), numeric.end()) == asset(L"artwork.png"));
-    const auto unicode = module.FetchBin(std::string("图片"), std::string("图标"));
+    const auto unicode = module.FetchBin(u8"图片", u8"图标");
     REQUIRE(std::vector<BYTE>(unicode.begin(), unicode.end()) == asset(L"artwork.png"));
 }
 
 TEST_CASE("ResourceModule keeps type name and explicit language selections distinct", "[resource-module][pe-resource]")
 {
     launcher::ResourceModule module{fs::path(LAUNCHER_RESOURCE_FIXTURE)};
-    const auto original = module.FetchText(std::string("SVG"), std::string("ARTWORK"));
-    const auto other_type = module.FetchText(std::string("OTHER"), std::string("ARTWORK"));
+    const auto original = module.FetchText(u8"SVG", u8"ARTWORK");
+    const auto other_type = module.FetchText(u8"OTHER", u8"ARTWORK");
     REQUIRE(original != other_type);
-    const auto neutral = module.FetchText(std::uint16_t{10}, std::string("LOCALIZED"), std::uint16_t{0});
-    const auto english = module.FetchText(std::uint16_t{10}, std::string("LOCALIZED"), std::uint16_t{1033});
+    const auto neutral = module.FetchText(std::uint16_t{10}, u8"LOCALIZED", std::uint16_t{0});
+    const auto english = module.FetchText(std::uint16_t{10}, u8"LOCALIZED", std::uint16_t{1033});
     REQUIRE(neutral == original);
     REQUIRE(english == other_type);
-    REQUIRE(module.FetchText(std::uint16_t{10}, std::string("ENGLISH_ONLY")) == english);
-    REQUIRE_THROWS_AS(module.FetchText(std::uint16_t{10}, std::string("ENGLISH_ONLY"), std::uint16_t{0}), std::system_error);
-    REQUIRE_THROWS_AS(module.FetchBin(std::uint16_t{10}, std::string("LOCALIZED"), std::uint16_t{1041}), std::system_error);
-    REQUIRE_THROWS_AS(module.FetchBin(std::string("MISSING"), std::string("ARTWORK")), std::system_error);
-    REQUIRE_THROWS_AS(module.FetchBin(std::string("SVG"), std::string("MISSING")), std::system_error);
-    REQUIRE_THROWS_AS(module.FetchBin(std::string("301"), std::uint16_t{7}), std::system_error);
-    REQUIRE_THROWS_AS(module.FetchBin(std::uint16_t{301}, std::string("7")), std::system_error);
+    REQUIRE(module.FetchText(std::uint16_t{10}, u8"ENGLISH_ONLY") == english);
+    REQUIRE_THROWS_AS(module.FetchText(std::uint16_t{10}, u8"ENGLISH_ONLY", std::uint16_t{0}), std::system_error);
+    REQUIRE_THROWS_AS(module.FetchBin(std::uint16_t{10}, u8"LOCALIZED", std::uint16_t{1041}), std::system_error);
+    REQUIRE_THROWS_AS(module.FetchBin(u8"MISSING", u8"ARTWORK"), std::system_error);
+    REQUIRE_THROWS_AS(module.FetchBin(u8"SVG", u8"MISSING"), std::system_error);
+    REQUIRE_THROWS_AS(module.FetchBin(u8"301", std::uint16_t{7}), std::system_error);
+    REQUIRE_THROWS_AS(module.FetchBin(std::uint16_t{301}, u8"7"), std::system_error);
     // Failed lookups leave both the owner and existing borrowed views usable.
-    const auto repeated = module.FetchText(std::string("SVG"), std::string("ARTWORK"));
+    const auto repeated = module.FetchText(u8"SVG", u8"ARTWORK");
     REQUIRE(repeated.data() == original.data());
     REQUIRE(repeated == original);
-    REQUIRE(module.FetchText(std::uint16_t{10}, std::string("LOCALIZED"), std::uint16_t{1033}).data() == english.data());
-    const auto other_name = module.FetchBin(std::string("SVG"), std::string("PNG_IN_SVG"));
+    REQUIRE(module.FetchText(std::uint16_t{10}, u8"LOCALIZED", std::uint16_t{1033}).data() == english.data());
+    const auto other_name = module.FetchBin(u8"SVG", u8"PNG_IN_SVG");
     REQUIRE(std::vector<BYTE>(other_name.begin(), other_name.end()) == asset(L"artwork.png"));
     REQUIRE(other_name.data() != reinterpret_cast<const BYTE*>(original.data()));
 }
@@ -131,7 +131,7 @@ TEST_CASE("External resource copies outlive their module and missing modules thr
     std::vector<BYTE> owned;
     {
         launcher::ResourceModule module{fs::path(LAUNCHER_RESOURCE_FIXTURE)};
-        const auto borrowed = module.FetchBin(std::string("SVG"), std::string("ARTWORK"));
+        const auto borrowed = module.FetchBin(u8"SVG", u8"ARTWORK");
         owned.assign(borrowed.begin(), borrowed.end());
     }
     REQUIRE(owned == asset(L"artwork.svg"));
@@ -139,7 +139,7 @@ TEST_CASE("External resource copies outlive their module and missing modules thr
     missing += L".missing";
     REQUIRE_THROWS_AS(launcher::ResourceModule{missing}, std::system_error);
     // The owning convenience API must retain bytes after its local module dies.
-    const auto extracted = launcher::read_pe_resource(source(std::string("SVG"), std::string("ARTWORK")));
+    const auto extracted = launcher::read_pe_resource(source(u8"SVG", u8"ARTWORK"));
     REQUIRE(extracted == owned);
     auto relative = fs::path(LAUNCHER_RESOURCE_FIXTURE).filename();
     REQUIRE_NOTHROW(launcher::resolve_icon_path(relative, fs::path(LAUNCHER_RESOURCE_FIXTURE).parent_path()));
@@ -168,7 +168,7 @@ TEST_CASE("Explicit icon paths preserve normalized literal percent and dollar te
     fixture.images.load(launcher::FileIcon{fs::path(LAUNCHER_RESOURCE_ASSETS) / L"artwork.png"}, 48, expected);
     fixture.images.load(launcher::FileIcon{png}, 48, image);
     REQUIRE(pixels(image.Get()) == pixels(expected.Get()));
-    auto resource = source(std::string("SVG"), std::string("ARTWORK"));
+    auto resource = source(u8"SVG", u8"ARTWORK");
     fixture.images.load(resource, 48, expected);
     resource.path = dll;
     fixture.images.load(resource, 48, image);
@@ -182,14 +182,14 @@ TEST_CASE("PE resources preserve exact bytes across names IDs types and language
 {
     struct Case { launcher::PeResourceIcon icon; const wchar_t* expected; };
     for (const auto& test : std::array{
-            Case{source(std::string("SVG"), std::string("ARTWORK"), std::uint16_t{0}), L"artwork.svg"},
-            Case{source(std::string("OTHER"), std::string("ARTWORK")), L"alternate.svg"},
+            Case{source(u8"SVG", u8"ARTWORK", std::uint16_t{0}), L"artwork.svg"},
+            Case{source(u8"OTHER", u8"ARTWORK"), L"alternate.svg"},
             Case{source(std::uint16_t(301), std::uint16_t(7)), L"artwork.png"},
-            Case{source(std::uint16_t(10), std::string("BLOB")), L"binary.bin"},
-            Case{source(std::uint16_t(10), std::string("LOCALIZED"), std::uint16_t{0}), L"artwork.svg"},
-            Case{source(std::uint16_t(10), std::string("LOCALIZED"), std::uint16_t{1033}), L"alternate.svg"},
-            Case{source(std::uint16_t(10), std::string("ENGLISH_ONLY")), L"alternate.svg"},
-            Case{source(std::string("图片"), std::string("图标")), L"artwork.png"}}) {
+            Case{source(std::uint16_t(10), u8"BLOB"), L"binary.bin"},
+            Case{source(std::uint16_t(10), u8"LOCALIZED", std::uint16_t{0}), L"artwork.svg"},
+            Case{source(std::uint16_t(10), u8"LOCALIZED", std::uint16_t{1033}), L"alternate.svg"},
+            Case{source(std::uint16_t(10), u8"ENGLISH_ONLY"), L"alternate.svg"},
+            Case{source(u8"图片", u8"图标"), L"artwork.png"}}) {
         INFO(fs::path(test.expected).string());
         const auto bytes = launcher::read_pe_resource(test.icon);
         // The module has already been released here. Bytes own their storage.
@@ -197,8 +197,8 @@ TEST_CASE("PE resources preserve exact bytes across names IDs types and language
     }
     // Explicit language zero requires an actual neutral entry, rather than
     // silently accepting the English resource selected by Windows fallback.
-    REQUIRE_THROWS_AS(launcher::read_pe_resource(source(std::uint16_t(10), std::string("LOCALIZED"), std::uint16_t{1041})), std::system_error);
-    REQUIRE_THROWS_AS(launcher::read_pe_resource(source(std::uint16_t(10), std::string("ENGLISH_ONLY"), std::uint16_t{0})), std::system_error);
+    REQUIRE_THROWS_AS(launcher::read_pe_resource(source(std::uint16_t(10), u8"LOCALIZED", std::uint16_t{1041})), std::system_error);
+    REQUIRE_THROWS_AS(launcher::read_pe_resource(source(std::uint16_t(10), u8"ENGLISH_ONLY", std::uint16_t{0})), std::system_error);
 }
 
 TEST_CASE("PE SVG and PNG payloads match file decoding and preserve visible pixels", "[icons][pe-resource]")
@@ -206,10 +206,10 @@ TEST_CASE("PE SVG and PNG payloads match file decoding and preserve visible pixe
     ResourceFixture fixture;
     struct Case { launcher::PeResourceIcon icon; const wchar_t* file; };
     for (const auto& test : std::array{
-            Case{source(std::string("SVG"), std::string("ARTWORK")), L"artwork.svg"},
-            Case{source(std::uint16_t(10), std::string("COMMENTS")), L"commented.svg"},
+            Case{source(u8"SVG", u8"ARTWORK"), L"artwork.svg"},
+            Case{source(std::uint16_t(10), u8"COMMENTS"), L"commented.svg"},
             Case{source(std::uint16_t(301), std::uint16_t(7)), L"artwork.png"},
-            Case{source(std::string("SVG"), std::string("PNG_IN_SVG")), L"artwork.png"}}) {
+            Case{source(u8"SVG", u8"PNG_IN_SVG"), L"artwork.png"}}) {
         ComPtr<IWICBitmapSource> resource;
         ComPtr<IWICBitmapSource> file;
         INFO(fs::path(test.file).string());
@@ -228,10 +228,10 @@ TEST_CASE("PE SVG and PNG payloads match file decoding and preserve visible pixe
 TEST_CASE("PE cache identity includes type name and language and resolves relative paths", "[icons][pe-resource]")
 {
     ResourceFixture fixture;
-    const auto first = source(std::string("SVG"), std::string("ARTWORK"), std::uint16_t{0});
+    const auto first = source(u8"SVG", u8"ARTWORK", std::uint16_t{0});
     auto other_type = first;
-    other_type.type = std::string("OTHER");
-    auto localized = source(std::uint16_t(10), std::string("LOCALIZED"), std::uint16_t{0});
+    other_type.type = u8"OTHER";
+    auto localized = source(std::uint16_t(10), u8"LOCALIZED", std::uint16_t{0});
     auto english = localized;
     english.language = std::uint16_t{1033};
     ComPtr<IWICBitmapSource> red;
@@ -252,7 +252,7 @@ TEST_CASE("PE cache identity includes type name and language and resolves relati
     REQUIRE_NOTHROW(fixture.images.load(relative, 48, repeated, fs::path(LAUNCHER_RESOURCE_FIXTURE).parent_path()));
     REQUIRE(red.Get() == repeated.Get());
     auto other_name = first;
-    other_name.name = std::string("PNG_IN_SVG");
+    other_name.name = u8"PNG_IN_SVG";
     REQUIRE_NOTHROW(fixture.images.load(other_name, 48, repeated));
     REQUIRE(red.Get() != repeated.Get());
 }
@@ -260,16 +260,16 @@ TEST_CASE("PE cache identity includes type name and language and resolves relati
 TEST_CASE("PE missing selectors and non-image data fail without substituting artwork", "[icons][pe-resource]")
 {
     ResourceFixture fixture;
-    for (auto invalid : std::array{source(std::string("MISSING"), std::string("ARTWORK")),
-            source(std::string("SVG"), std::string("MISSING")),
-            source(std::uint16_t(10), std::string("LOCALIZED"), std::uint16_t{1041}),
-            source(std::uint16_t(10), std::string("BLOB")),
-            source(std::uint16_t(10), std::string("BROKEN"))}) {
+    for (auto invalid : std::array{source(u8"MISSING", u8"ARTWORK"),
+            source(u8"SVG", u8"MISSING"),
+            source(std::uint16_t(10), u8"LOCALIZED", std::uint16_t{1041}),
+            source(std::uint16_t(10), u8"BLOB"),
+            source(std::uint16_t(10), u8"BROKEN")}) {
         ComPtr<IWICBitmapSource> image;
         REQUIRE_THROWS_AS(fixture.images.load(invalid, 48, image), std::system_error);
         REQUIRE_FALSE(image);
     }
-    auto missing = source(std::string("SVG"), std::string("ARTWORK"));
+    auto missing = source(u8"SVG", u8"ARTWORK");
     missing.path += L".missing";
     REQUIRE_THROWS_AS(launcher::read_pe_resource(missing), launcher::ConfigError);
 }

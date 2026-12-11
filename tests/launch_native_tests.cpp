@@ -36,21 +36,7 @@ namespace fs = std::filesystem;
 using Microsoft::WRL::ComPtr;
 
 std::string utf8(std::wstring_view source) {
-    if (source.empty()) {
-        return {};
-    }
-    const int length = static_cast<int>(source.size());
-    const int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS,
-        source.data(), length, nullptr, 0, nullptr, nullptr);
-    if (size == 0) {
-        throw std::runtime_error("Cannot convert test Unicode string");
-    }
-    std::string result(static_cast<std::size_t>(size), '\0');
-    if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, source.data(), length,
-            result.data(), size, nullptr, nullptr) == 0) {
-        throw std::runtime_error("Cannot convert test Unicode string");
-    }
-    return result;
+    return std::string(jmd::operator+(jmd::cvt_UTF8{}(source)));
 }
 
 fs::path test_executable_directory() {
@@ -425,7 +411,7 @@ TEST_CASE("Shell targets resolve relative to the selected configuration", "[laun
         CHECK(utf8(prepared.action->target) == jmd::operator+(target));
         CHECK(prepared.action->working_directory == fixture.directory().wstring());
     }
-    const auto missing = jmd::to_u8string("LauncherUnresolved-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()));
+    const auto missing = jmd::cvt_UTF8{}(L"LauncherUnresolved-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()));
     for (const auto& target : {missing, missing + u8".exe"}) {
         action.target = target;
         const auto unresolved = launcher::prepare_launch_action(action, fixture.directory());
@@ -760,7 +746,7 @@ TEST_CASE("Exact catalog preparation preserves extended and unavailable UNC path
     for (const auto target : {L"\\\\?\\C:\\Launcher exact fixture\\tool.exe",
             L"\\\\launcher-exact-must-not-be-contacted.invalid\\share\\tool.exe"}) {
         launcher::LaunchAction action;
-        action.target = jmd::to_u8string(utf8(target));
+        action.target = jmd::cvt_UTF8{}(target);
         const auto prepared = launcher::prepare_exact_target_action(action, fixture.directory());
         REQUIRE(prepared.result.success);
         REQUIRE(prepared.action);
@@ -817,7 +803,7 @@ TEST_CASE("Display labels use the pinned App Paths executable after registration
     const AppPathRegistration registration(name);
     registration.target(probe.wstring(), REG_SZ);
     launcher::LaunchAction action;
-    action.target = jmd::to_u8string(utf8(name));
+    action.target = jmd::cvt_UTF8{}(name);
     const auto prepared = launcher::prepare_launch_action(action, fixture.directory());
     REQUIRE(prepared.result.success);
     REQUIRE(prepared.action);
@@ -1107,7 +1093,7 @@ TEST_CASE("Bare executable icons use the configured working directory before App
     const auto local_probe = fixture.path(name);
     REQUIRE(fs::copy_file(registered_probe, local_probe));
     launcher::LaunchAction action;
-    action.target = jmd::to_u8string(utf8(name));
+    action.target = jmd::cvt_UTF8{}(name);
     const auto prepared = launcher::prepare_launch_action(action, fixture.directory());
     REQUIRE(prepared.result.success);
     CHECK(prepared.action->target == local_probe.wstring());
@@ -1152,7 +1138,7 @@ TEST_CASE("App Paths executables are pinned for launch and metadata", "[launch][
     const auto controlled_path = fixture.path(L"Working folder 资料").wstring();
     registration.path_environment(controlled_path);
     launcher::LaunchAction action;
-    action.target = jmd::to_u8string(utf8(name));
+    action.target = jmd::cvt_UTF8{}(name);
     const auto prepared = launcher::prepare_launch_action(action, fixture.directory());
     REQUIRE(prepared.result.success);
     CHECK(prepared.action->target == probe.wstring());
@@ -1212,7 +1198,7 @@ TEST_CASE("Prepared executable dispatch cannot be redirected by later App Paths 
     registration.target(original.wstring(), REG_SZ);
     const auto receipt = fixture.path(L"Pinned executable receipt.bin");
     launcher::LaunchAction action;
-    action.target = jmd::to_u8string(utf8(name));
+    action.target = jmd::cvt_UTF8{}(name);
     action.arguments = quoted_utf8(receipt) + u8" \"same arguments\"";
     action.working_directory = u8"Working folder 资料";
     action.show = launcher::LaunchShow::hidden;
@@ -1296,7 +1282,7 @@ TEST_CASE("Bare executable icons search quoted PATH entries before App Paths", "
     REQUIRE(fs::copy_file(registered_probe, path_probe));
     const TemporaryEnvironment environment(L"PATH", L"\"" + path_probe.parent_path().wstring() + L"\"");
     launcher::LaunchAction action;
-    action.target = jmd::to_u8string(utf8(name));
+    action.target = jmd::cvt_UTF8{}(name);
     const auto prepared = launcher::prepare_launch_action(action, fixture.directory());
     REQUIRE(prepared.result.success);
     CHECK(prepared.action->target == path_probe.wstring());

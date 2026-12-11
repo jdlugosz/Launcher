@@ -212,25 +212,24 @@ void read_colors(const toml::table& root, std::string_view source_name) {
     for (auto& [name, scheme] : pending) { color_library.insert_or_assign(std::move(name), std::move(scheme)); }
 }
 
-std::string color_filename(std::string_view filename) {
+std::u8string color_filename(std::u8string_view filename) {
     const auto name = normalize_color_name(filename);
-    for (const char character : name) {
-        if (std::string_view("<>:\"/\\|?*").find(character) != std::string_view::npos) {
-            invalid("color set", "filename contains an unsafe character");
-        }
+    if (name.find_first_of(u8"<>:\"/\\|?*") != std::u8string::npos) {
+        invalid("color set", "filename contains an unsafe character");
     }
-    if (name.size() <= 5 || !name.ends_with(".toml")) {
+    if (name.size() <= 5 || !name.ends_with(u8".toml")) {
         invalid("color set", "filename must have a name followed by .toml");
     }
     return name;
 }
 
-FileText read_palette(const std::string& filename, const FileLookup& files) {
-    if (auto loaded = files.read_optional_text(filename)) { return std::move(*loaded); }
+FileText read_palette(const std::u8string& filename, const FileLookup& files) {
+    const std::filesystem::path path(filename);
+    if (auto loaded = files.read_optional_text(path)) { return std::move(*loaded); }
 
-    const bool bundled = filename == "basic_colors.toml" || filename == "extra_colors.toml" ||
-        filename == "colors-light.toml" || filename == "colors-dark.toml";
-    if (!bundled) { throw ConfigError(files.missing_message(filename)); }
+    const bool bundled = filename == u8"basic_colors.toml" || filename == u8"extra_colors.toml" ||
+        filename == u8"colors-light.toml" || filename == u8"colors-dark.toml";
+    if (!bundled) { throw ConfigError(files.missing_message(path)); }
 
     try {
         auto source = color_resource_source(filename);
@@ -238,7 +237,7 @@ FileText read_palette(const std::string& filename, const FileLookup& files) {
         return FileText{std::move(source), std::move(text)};
     } catch (const std::exception& error) {
         const auto module = jmd::module_filename().u8string();
-        throw ConfigError(std::format("{}!resource:{}: {}", jmd::operator+(std::u8string_view(module)), filename, error.what()));
+        throw ConfigError(std::format("{}!resource:{}: {}", jmd::operator+(module), jmd::operator+(filename), error.what()));
     }
 }
 
@@ -291,10 +290,10 @@ void parse_colors(std::string_view source, std::string_view source_name) {
     read_colors(config_text_builder::from_text(source, source_name).parse(), source_name);
 }
 
-std::string load_colors(std::string_view filename_text, const FileLookup& files) {
+std::u8string load_colors(std::u8string_view filename_text, const FileLookup& files) {
     auto loaded = read_palette(color_filename(filename_text), files);
     auto source_name = loaded.source.source_name();
-    try { read_colors(config_text_builder::from_text(std::move(loaded.text), source_name).parse(), source_name); }
+    try { read_colors(config_text_builder::from_text(std::move(loaded.text), source_name).parse(), jmd::operator+(source_name)); }
     catch (ConfigError& error) {
         if (const auto* path = loaded.source.file_path()) { error.source_file = *path; }
         throw;
@@ -302,22 +301,18 @@ std::string load_colors(std::string_view filename_text, const FileLookup& files)
     return source_name;
 }
 
-std::string load_colors(std::u8string_view filename, const FileLookup& files) {
-    return load_colors(jmd::operator+(filename), files);
-}
-
-std::string load_colors(std::string_view filename, const std::filesystem::path& configuration_directory, const std::filesystem::path& user_directory) {
+std::u8string load_colors(std::u8string_view filename, const std::filesystem::path& configuration_directory, const std::filesystem::path& user_directory) {
     return load_colors(filename, FileLookup({}, user_directory, configuration_directory, true));
 }
 
-std::string color_library_report(std::string_view missing_name, std::span<const std::string> sources) {
+std::string color_library_report(std::string_view missing_name, std::span<const std::u8string> sources) {
     std::string result = "Unknown color: '" + std::string(missing_name) + "'\n\nDefined colors (" +
         std::to_string(color_library.size()) + "):\n";
     for (const auto& [name, scheme] : color_library) {
         (void)scheme;
         result += "  " + name + "\n";
     }
-    if (std::ranges::any_of(sources, [](const auto& source) { return source.find("!resource:") != std::string::npos; })) {
+    if (std::ranges::any_of(sources, [](const auto& source) { return source.contains(u8"!resource:"); })) {
         result += "\nThe embedded color definitions are also supplied as readable TOML files in the examples directory beside the running executable.\n";
     }
     return result;

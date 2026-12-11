@@ -41,14 +41,14 @@ struct PaletteFixture {
             std::filesystem::remove_all(resolved, error);
         }
     }
-    void load(std::string_view name) const {
-        const auto filename = name == "basic_colors" || name == "extra_colors"
-            ? std::string(name) + ".toml" : "colors-" + std::string(name) + ".toml";
+    void load(std::u8string_view name) const {
+        const auto filename = name == u8"basic_colors" || name == u8"extra_colors"
+            ? std::u8string(name) + u8".toml" : u8"colors-" + std::u8string(name) + u8".toml";
         const auto loaded = launcher::load_colors(filename, directory, directory);
-        REQUIRE(loaded.ends_with("!resource:" + filename));
-        REQUIRE(std::filesystem::path(loaded.substr(0, loaded.find("!resource:"))).is_absolute());
+        REQUIRE(loaded.ends_with(u8"!resource:" + filename));
+        REQUIRE(std::filesystem::path(loaded.substr(0, loaded.find(u8"!resource:"))).is_absolute());
     }
-    void defaults() const { load("basic_colors"); load("extra_colors"); }
+    void defaults() const { load(u8"basic_colors"); load(u8"extra_colors"); }
 };
 
 void require_same_library(const launcher::ColorLibrary& expected) {
@@ -80,14 +80,14 @@ TEST_CASE("Embedded palettes are used only after disk lookup misses", "[colors][
     const auto user = portable / "user";
     REQUIRE(std::filesystem::create_directory(user));
     const launcher::FileLookup files(portable / "Launcher.exe", user);
-    constexpr auto filename = "basic_colors.toml";
+    constexpr auto filename = u8"basic_colors.toml";
 
     REQUIRE_FALSE(files.read_optional_text(filename));
     const auto embedded = launcher::load_colors(filename, files);
-    REQUIRE(embedded.ends_with("!resource:basic_colors.toml"));
-    REQUIRE(embedded.find("LauncherTests.exe!resource:") != std::string::npos);
+    REQUIRE(embedded.ends_with(u8"!resource:basic_colors.toml"));
+    REQUIRE(embedded.contains(u8"LauncherTests.exe!resource:"));
     REQUIRE_FALSE(launcher::color_library.empty());
-    REQUIRE_THROWS_AS(launcher::load_colors("colors-missing.toml", files), launcher::ConfigError);
+    REQUIRE_THROWS_AS(launcher::load_colors(u8"colors-missing.toml", files), launcher::ConfigError);
 
     files.write_text(user / filename, complete_orange);
     REQUIRE(std::filesystem::path(launcher::load_colors(filename, files)) == user / filename);
@@ -101,7 +101,7 @@ TEST_CASE("Embedded palettes are used only after disk lookup misses", "[colors][
 
 TEST_CASE("Embedded basic palettes preserve the existing named gradients", "[colors][bundled]") {
     PaletteFixture fixture;
-    fixture.load("basic_colors");
+    fixture.load(u8"basic_colors");
     REQUIRE(launcher::color_library.size() == 12);
     for (const auto& [name, scheme] : launcher::color_library) {
         INFO(name);
@@ -118,13 +118,13 @@ TEST_CASE("Embedded basic palettes preserve the existing named gradients", "[col
     REQUIRE(launcher::color_library.at("orange").page.gradient.front().rgb == 0xef9843);
     REQUIRE(launcher::color_library.at("orange").page.gradient.back().rgb == 0xffd078);
     const auto basic = launcher::color_library;
-    fixture.load("extra_colors");
+    fixture.load(u8"extra_colors");
     REQUIRE(launcher::color_library.size() == basic.size() + 9);
     REQUIRE(launcher::color_library.contains("turquoise"));
     REQUIRE(launcher::color_library.contains("copper"));
     REQUIRE(launcher::color_library.at("orange").page.gradient == basic.at("orange").page.gradient);
-    for (const auto* selection : {"light", "dark"}) {
-        INFO(selection);
+    for (const auto* selection : {u8"light", u8"dark"}) {
+        INFO(jmd::operator+(std::u8string_view(selection)));
         fixture.load(selection);
         for (const auto& [name, scheme] : basic) {
             INFO(name);
@@ -157,7 +157,7 @@ TEST_CASE("Ad hoc colors are cached under normalized hexadecimal names", "[color
 
 TEST_CASE("Generated page colors change gradually without a highlight band", "[colors]") {
     PaletteFixture fixture;
-    fixture.load("basic_colors");
+    fixture.load(u8"basic_colors");
     for (const auto rgb : {0xf3c982U, 0x000000U, 0xffffffU, 0xff0000U, 0x0000ffU, 0x808080U}) {
         launcher::color_library.emplace(std::to_string(rgb), launcher::adhoc_color(rgb));
     }
@@ -233,7 +233,7 @@ outline = "#71843D"
 
 TEST_CASE("Explicit gradients retain authored solid fills and sharp stops", "[colors]") {
     PaletteFixture fixture;
-    fixture.load("basic_colors");
+    fixture.load(u8"basic_colors");
     launcher::parse_colors(R"toml(
 [colors.solid]
 tab.gradient = [{at=0, color="#F3C982"}, {at=1, color="#F3C982"}]
@@ -326,17 +326,17 @@ TEST_CASE("Unknown color reports list every currently defined name in map order"
 
 TEST_CASE("Unknown color reports point to readable examples only when embedded definitions were loaded", "[colors][bundled]") {
     PaletteFixture fixture;
-    std::vector<std::string> sources;
+    std::vector<std::u8string> sources;
     bool embedded = false;
     SECTION("embedded basic and extra palettes") {
-        for (const auto filename : {"basic_colors.toml", "extra_colors.toml"}) {
+        for (const auto filename : {u8"basic_colors.toml", u8"extra_colors.toml"}) {
             sources.push_back(launcher::load_colors(filename, fixture.directory, fixture.directory));
         }
         embedded = true;
     }
     SECTION("file palettes only") {
-        sources.push_back((fixture.directory / "colors-custom.toml").string());
-        launcher::parse_colors(complete_orange, sources.back());
+        sources.push_back((fixture.directory / "colors-custom.toml").u8string());
+        launcher::parse_colors(complete_orange, jmd::operator+(sources.back()));
     }
     SECTION("no source information") {
         launcher::parse_colors(complete_orange);
@@ -418,9 +418,9 @@ TEST_CASE("Current executable resource text remains valid after its module wrapp
     std::string_view text;
     {
         launcher::ResourceModule module{nullptr};
-        text = module.FetchText(std::string("LAUNCHER_TOML"), std::string("basic_colors.toml"));
+        text = module.FetchText(u8"LAUNCHER_TOML", u8"basic_colors.toml");
         REQUIRE_FALSE(text.empty());
-        REQUIRE_THROWS_AS(module.FetchText(std::string("LAUNCHER_TOML"), std::string("missing-palette.toml")), std::system_error);
+        REQUIRE_THROWS_AS(module.FetchText(u8"LAUNCHER_TOML", u8"missing-palette.toml"), std::system_error);
     }
     launcher::parse_colors(text, "resource:basic_colors.toml");
     REQUIRE(launcher::color_library.size() == 12);

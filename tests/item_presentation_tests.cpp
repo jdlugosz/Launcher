@@ -10,6 +10,7 @@ import std;
 #endif
 
 #include "launcher/item_presentation.hpp"
+#include "launcher/jmd_text.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -41,18 +42,6 @@ public:
 private:
     HRESULT result_;
 };
-
-std::string utf8(std::wstring_view text)
-{
-    if (text.empty()) { return {}; }
-    const int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
-    if (size == 0) { throw std::runtime_error("Cannot convert presentation fixture text."); }
-    std::string result(static_cast<std::size_t>(size), '\0');
-    if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()), result.data(), size, nullptr, nullptr) != size) {
-        throw std::runtime_error("Cannot convert presentation fixture text.");
-    }
-    return result;
-}
 
 class Fixture final {
 public:
@@ -299,7 +288,7 @@ TEST_CASE("Presentation icon failures retain prepared actions and use a stock im
     CHECK(result.can_reveal);
     CHECK_FALSE(result.diagnostics.empty());
     CHECK(std::ranges::any_of(result.diagnostics, [&](const auto& message) {
-        return message.find(utf8((fixture.root / L"Missing artwork.svg").wstring())) != std::string::npos;
+        return message.find(jmd::operator+((fixture.root / L"Missing artwork.svg").u8string())) != std::string::npos;
     }));
     complete_pixels(result, request.pixel_size);
 }

@@ -6,5 +6,12 @@
 
 #include "launcher/jmd_files.hpp"
 
-// Implementation of the pinned JMDlib.Cpp files component in header builds.
+#include <algorithm>
+#include <cstring>
+#include <format>
+
+// Implementation of the pinned JMDlib.Cpp components in header builds.
+@jmd_text_body@
 @jmd_files_body@
+
+template std::string jmd::read_text<char>(const jmd::OpenedFile&, std::size_t);

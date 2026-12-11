@@ -10,6 +10,7 @@ import std;
 #endif
 
 #include "runtime.hpp"
+#include "launcher/jmd_text.hpp"
 
 #include "../drop-target/entry.hpp"
 
@@ -28,29 +29,18 @@ constexpr std::pair<SourceKind, std::string_view> source_kinds[] = {
     {SourceKind::file, "file"}, {SourceKind::directory, "directory"}, {SourceKind::shell_item, "shell"}
 };
 
-std::string utf8(const path& text)
-{
-    const auto bytes = text.u8string();
-    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
-}
-
-path from_utf8(std::string_view text)
-{
-    return path(std::u8string(text.begin(), text.end()));
-}
-
 std::optional<Source> read_source(const toml::node& entry)
 {
     const auto* table = entry.as_table();
     if (!table) { return std::nullopt; }
     const auto kind = (*table)["kind"].value_or(std::string_view{});
-    const auto label = (*table)["label"].value_or(std::string_view{});
-    const auto address = (*table)["location"].value_or(std::string_view{});
-    if (label.empty() || address.empty() || label.contains('\0') || address.contains('\0')) { return std::nullopt; }
-    auto location = from_utf8(address);
+    const auto label = (*table)["label"].value_or(std::u8string_view{});
+    const auto address = (*table)["location"].value_or(std::u8string_view{});
+    if (label.empty() || address.empty() || label.contains(u8'\0') || address.contains(u8'\0')) { return std::nullopt; }
+    path location(address);
     for (const auto& [source_kind, name] : source_kinds) {
         if (kind == name && (source_kind == SourceKind::shell_item || location.is_absolute())) {
-            return Source{from_utf8(label).wstring(), source_kind, std::move(location), {}};
+            return Source{jmd::cvt_UTF16{}(label), source_kind, std::move(location), {}};
         }
     }
     return std::nullopt;
@@ -110,7 +100,7 @@ void write_runtime(const path& file, std::span<const Source> sources,
     for (const auto& source : sources) {
         for (const auto& [kind, name] : source_kinds) {
             if (source.kind == kind) {
-                entries.push_back(toml::table{{"kind", name}, {"label", utf8(source.label)}, {"location", utf8(source.location)}});
+                entries.push_back(toml::table{{"kind", name}, {"label", jmd::cvt_UTF8{}(source.label)}, {"location", source.location.u8string()}});
                 break;
             }
         }

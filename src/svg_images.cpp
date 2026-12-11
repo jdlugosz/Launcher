@@ -18,6 +18,12 @@ module;
 
 module launcher.icons;
 
+#ifndef __INTELLISENSE__
+import jmd.text;
+#else
+#include "launcher/jmd_text.hpp"
+#endif
+
 #ifdef __INTELLISENSE__
 #include "launcher/svg_images.hpp"
 #endif
@@ -60,7 +66,7 @@ HRESULT render_svg_image(IWICImagingFactory* factory, const std::wstring& path, 
     // Owned bytes retain Unicode path support without borrowing a file handle.
     const auto xml = file_access::read_exact_file(path, 32 * 1024 * 1024);
     if (xml.empty()) { return E_FAIL; }
-    return render_svg_data(factory, xml, size, output);
+    return render_svg_data(factory, jmd::operator+(xml), size, output);
 }
 
 HRESULT render_svg_data(IWICImagingFactory* factory, std::string_view xml, UINT size, Microsoft::WRL::ComPtr<IWICBitmapSource>& output)

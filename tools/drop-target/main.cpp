@@ -11,6 +11,8 @@ import std;
 #include "launcher/seenthemall.hh"
 #endif
 
+#include "launcher/jmd_text.hpp"
+
 #include "entry.hpp"
 #include "editors.hpp"
 #include "drop-zone.hpp"
@@ -25,6 +27,7 @@ import std;
 #include <atomic>
 #include <exception>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -48,16 +51,9 @@ int button_label_width(HDC dc, HWND button) {
 }
 
 std::wstring wide_error(const std::exception& error) {
-    const std::string text(error.what());
-    const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.c_str(), -1, nullptr, 0);
-    if (size) {
-        std::wstring result(size, L'\0');
-        if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.c_str(), -1, result.data(), size)) {
-            result.pop_back();
-            return result;
-        }
-    }
-    return {text.begin(), text.end()};
+    const std::string_view text(error.what());
+    try { return jmd::cvt_UTF16{}(text); }
+    catch (const std::system_error&) { return {text.begin(), text.end()}; }
 }
 
 void check(HRESULT result, const char* message) {

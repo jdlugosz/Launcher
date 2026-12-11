@@ -953,7 +953,7 @@ TEST_CASE("Active version records round trip complete typed identities with lite
     SECTION("Icon group index") { item.icon = launcher::IconGroup{icon_path, launcher::IconIndex{2}}; expected_kind = "index = 2"; }
     SECTION("Icon group resource id") { item.icon = launcher::IconGroup{icon_path, launcher::IconResourceId{2}}; expected_kind = "id = 2"; }
     SECTION("Named resource without language") {
-        item.icon = launcher::PeResourceIcon{icon_path, std::string("工具:type|[]"), std::string("1:name|[]"), std::nullopt};
+        item.icon = launcher::PeResourceIcon{icon_path, u8"工具:type|[]", u8"1:name|[]", std::nullopt};
         expected_kind = "resource = ";
     }
     SECTION("Numeric resource and language zero") {
@@ -962,7 +962,7 @@ TEST_CASE("Active version records round trip complete typed identities with lite
         expected_kind = "language = 0";
     }
     SECTION("Resource from the configured target") {
-        item.icon = launcher::TargetResourceIcon{std::string("SVG"), std::string("工具:type|[]"), std::uint16_t{0}};
+        item.icon = launcher::TargetResourceIcon{u8"SVG", u8"工具:type|[]", std::uint16_t{0}};
         expected_kind = "type = 'SVG'";
     }
     SECTION("Shell icon with a resource to try first") {
@@ -1168,15 +1168,15 @@ TEST_CASE("Active choices follow equal launch actions with distinct labels or ic
     }
     SECTION("Resource identifiers distinguish equal launch actions") {
         first.icon_source = launcher::PeResourceIcon{L"C:\\Icons\\icons.dll", std::uint16_t(10), std::uint16_t(1)};
-        second.icon_source = launcher::PeResourceIcon{L"C:\\Icons\\icons.dll", std::uint16_t(10), std::string("1")};
+        second.icon_source = launcher::PeResourceIcon{L"C:\\Icons\\icons.dll", std::uint16_t(10), u8"1"};
     }
     SECTION("Resource languages distinguish equal launch actions") {
         first.icon_source = launcher::PeResourceIcon{L"C:\\Icons\\icons.dll", std::uint16_t(10), std::uint16_t(1), std::nullopt};
         second.icon_source = launcher::PeResourceIcon{L"C:\\Icons\\icons.dll", std::uint16_t(10), std::uint16_t(1), std::uint16_t{0}};
     }
     SECTION("Target resource selectors distinguish equal launch actions") {
-        first.icon_source = launcher::TargetResourceIcon{std::string("SVG"), std::string("APP_ICON"), std::nullopt};
-        second.icon_source = launcher::TargetResourceIcon{std::string("SVG"), std::string("OTHER_ICON"), std::nullopt};
+        first.icon_source = launcher::TargetResourceIcon{u8"SVG", u8"APP_ICON", std::nullopt};
+        second.icon_source = launcher::TargetResourceIcon{u8"SVG", u8"OTHER_ICON", std::nullopt};
     }
     launcher::Tab tab;
     tab.name = u8"Tools";
@@ -1425,8 +1425,8 @@ TEST_CASE("Selected color files search explicit configuration then portable EXE 
     auto loaded = launcher::load_configuration_files(config, user_dir, portable_dir);
     REQUIRE(loaded.configuration.color_sets == std::vector<std::u8string>{u8"light"});
     REQUIRE(loaded.color_sources.size() == 3);
-    REQUIRE(loaded.color_sources[0].ends_with("!resource:basic_colors.toml"));
-    REQUIRE(loaded.color_sources[1].ends_with("!resource:extra_colors.toml"));
+    REQUIRE(loaded.color_sources[0].ends_with(u8"!resource:basic_colors.toml"));
+    REQUIRE(loaded.color_sources[1].ends_with(u8"!resource:extra_colors.toml"));
     REQUIRE(fs::path(loaded.color_sources.back()) == config_dir / "colors-light.toml");
     REQUIRE(loaded.configuration.tabs.front().colors.outline == 0x334455);
     fs::remove(config_dir / "colors-light.toml");
@@ -1439,7 +1439,7 @@ TEST_CASE("Selected color files search explicit configuration then portable EXE 
     REQUIRE(fs::path(loaded.color_sources.back()) == user_dir / "colors-light.toml");
     fs::remove(user_dir / "colors-light.toml");
     loaded = launcher::load_configuration_files(config, user_dir, portable_dir);
-    REQUIRE(loaded.color_sources.back().ends_with("!resource:colors-light.toml"));
+    REQUIRE(loaded.color_sources.back().ends_with(u8"!resource:colors-light.toml"));
     REQUIRE(loaded.configuration.tabs.front().colors.outline == 0xb77a39);
     REQUIRE(loaded.configuration.tabs.front().colors.outline != 0x112233);
 
@@ -1640,8 +1640,8 @@ TEST_CASE("Selected set names do not alias the fixed basic and extra resource na
     write(config, "[[tabs]]\nname='General'\ncolor='orange'\n");
     const auto defaults = launcher::load_configuration_files(config, fixture.directory(), fixture.directory());
     REQUIRE(defaults.color_sources.size() == 2);
-    REQUIRE(defaults.color_sources[0].ends_with("!resource:basic_colors.toml"));
-    REQUIRE(defaults.color_sources[1].ends_with("!resource:extra_colors.toml"));
+    REQUIRE(defaults.color_sources[0].ends_with(u8"!resource:basic_colors.toml"));
+    REQUIRE(defaults.color_sources[1].ends_with(u8"!resource:extra_colors.toml"));
     REQUIRE(launcher::color_library.contains("orange"));
     REQUIRE(launcher::color_library.contains("copper"));
     for (const auto selection : {"'basic_colors'", "'extra_colors'", "['basic_colors']", "['extra_colors']",
@@ -1696,10 +1696,10 @@ TEST_CASE("Color and runtime TOML files share STOP preprocessing", "[colors][set
     const std::string color_source = "[colors.salmon]\npartial=true\noutline='#112233'\n%STOP\nUnparsed palette examples [";
     write(colors, color_source);
     launcher::color_library.clear();
-    launcher::load_colors("basic_colors.toml", fixture.directory(), fixture.directory());
+    launcher::load_colors(u8"basic_colors.toml", fixture.directory(), fixture.directory());
     launcher::parse_colors(color_source);
     REQUIRE(launcher::color_library.at("salmon").outline == 0x112233);
-    REQUIRE(launcher::load_colors("colors-custom.toml", fixture.directory(), fixture.directory()).ends_with("colors-custom.toml"));
+    REQUIRE(launcher::load_colors(u8"colors-custom.toml", fixture.directory(), fixture.directory()).ends_with(u8"colors-custom.toml"));
     REQUIRE(launcher::color_library.at("salmon").outline == 0x112233);
     REQUIRE(read(colors) == color_source);
 
@@ -1799,7 +1799,7 @@ TEST_CASE("Starter tools, HTML guides and quoted examples follow the shipped pro
         });
         REQUIRE(configuration_folder != launcher_items.end());
         CHECK(configuration_folder->icon_source == launcher::IconSource{launcher::PeResourceIcon{
-            program / "Launcher.exe", std::string("SVG"), std::string("FOLDER_SETTINGS"), std::nullopt
+            program / "Launcher.exe", u8"SVG", u8"FOLDER_SETTINGS", std::nullopt
         }});
         std::size_t html_count = 0;
         std::size_t demo_count = 0;

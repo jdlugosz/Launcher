@@ -262,43 +262,18 @@ struct SurfaceCache final {
 
 std::wstring utf16(std::string_view text)
 {
-    if (text.empty()) {
-        return {};
-    }
-    const int length = static_cast<int>(text.size());
-    const int needed = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
-        text.data(), length, nullptr, 0);
-    if (needed == 0) {
-        throw std::runtime_error("Text is not valid UTF-8.");
-    }
-    std::wstring result(static_cast<std::size_t>(needed), L'\0');
-    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), length,
-            result.data(), needed) == 0) {
-        throw std::runtime_error("Cannot convert UTF-8 text.");
-    }
-    return result;
+    return jmd::cvt_UTF16{}(text);
 }
 
 std::wstring utf16(std::u8string_view text)
 {
-    return utf16(jmd::operator+(text));
+    return jmd::cvt_UTF16{}(text);
 }
 
-std::string utf8(std::wstring_view text)
+std::u8string utf8(std::wstring_view text)
 {
-    if (text.empty()) {
-        return {};
-    }
-    const int length = static_cast<int>(text.size());
-    const int needed = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS,
-        text.data(), length, nullptr, 0, nullptr, nullptr);
-    if (needed == 0) {
-        return "[invalid Unicode]";
-    }
-    std::string result(static_cast<std::size_t>(needed), '\0');
-    WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text.data(), length,
-        result.data(), needed, nullptr, nullptr);
-    return result;
+    try { return jmd::cvt_UTF8{}(text); }
+    catch (const std::system_error&) { return u8"[invalid Unicode]"; }
 }
 
 std::filesystem::path executable_path()
@@ -791,7 +766,7 @@ std::string icon_description(const launcher::IconSource& source)
             std::string description;
             if constexpr (std::is_same_v<Icon, launcher::TargetResourceIcon>) {
                 description = "resolved target's Shell icon source";
-            } else { description = "file '" + utf8(value.path.wstring()) + "'"; }
+            } else { description = std::format("file '{}'", jmd::operator+(utf8(value.path.wstring()))); }
             if constexpr (std::is_same_v<Icon, launcher::IconGroup>) {
                 if (const auto* index = std::get_if<launcher::IconIndex>(&value.selector)) {
                     description += " index=" + std::to_string(index->value);
@@ -800,7 +775,7 @@ std::string icon_description(const launcher::IconSource& source)
                     std::is_same_v<Icon, launcher::TargetResourceIcon>) {
                 const auto identifier = [](const launcher::ResourceIdentifier& key) {
                     if (const auto* id = std::get_if<std::uint16_t>(&key)) { return std::to_string(*id); }
-                    return "'" + std::get<std::string>(key) + "'";
+                    return std::format("'{}'", jmd::operator+(std::get<std::u8string>(key)));
                 };
                 description += " type=" + identifier(value.type) + " name/id=" + identifier(value.name);
                 if (value.language) { description += " language=" + std::to_string(*value.language); }
@@ -833,7 +808,7 @@ struct RestartCompletion final {
 struct PendingVersionLaunch final {
     launcher::Item item;
     std::wstring label;
-    std::string verb;
+    std::u8string verb;
     bool reveal = false;
     launcher::VersionSearchKey search;
     std::shared_ptr<const launcher::VersionDiscoveryAttempt> previous_attempt;
@@ -3266,7 +3241,7 @@ private:
             for (std::size_t index = 0; index < displays.size(); ++index) {
                 const auto& name = displays[index].source_name;
                 log_.write("Windows Settings display ", std::to_string(index + 1), ": ",
-                    name.empty() ? "connected but inactive" : utf8(name), ".");
+                    name.empty() ? u8"connected but inactive" : utf8(name), ".");
             }
         }
         const SettingsDisplay* numbered_display = nullptr;
@@ -5248,7 +5223,7 @@ private:
             const char* outcome = status == launcher::TargetScanStatus::complete ? "complete" :
                 status == launcher::TargetScanStatus::incomplete ? "incomplete" : "failed";
             log_.write("Version discovery attempt: id=", std::to_string(attempt.id), "; search=",
-                (key.kind == launcher::VersionSearchKind::adobe_catalog ? "<Adobe catalog>" : utf8(key.locations.front())),
+                (key.kind == launcher::VersionSearchKind::adobe_catalog ? u8"<Adobe catalog>" : utf8(key.locations.front())),
                 "; status=", outcome, "; retained=",
                 (state->snapshot && status != launcher::TargetScanStatus::complete ? "yes" : "no"),
                 "; observed=", std::to_string(attempt.observation.versions.size()), "; error=",
@@ -6093,7 +6068,7 @@ private:
         return S_OK;
     }
 
-    void launch_icon(std::size_t index, std::string verb = {}, bool from_menu = false,
+    void launch_icon(std::size_t index, std::u8string verb = {}, bool from_menu = false,
         bool reveal = false, const launcher::TargetVersion* installation = nullptr,
         const launcher::PreparedLaunch* snapshot = nullptr, bool alternate = false)
     {
@@ -6163,7 +6138,7 @@ private:
     }
 
     void start_item_launch(const launcher::Item& item, const std::wstring& label,
-        const std::string& verb, bool reveal, const launcher::TargetVersion* installation = nullptr,
+        const std::u8string& verb, bool reveal, const launcher::TargetVersion* installation = nullptr,
         const launcher::PreparedLaunch* snapshot = nullptr, const launcher::LaunchAction* resolved_override = nullptr,
         bool resolved_only = false, const launcher::LaunchResult* resolution_failure = nullptr)
     {
@@ -6210,21 +6185,21 @@ private:
                         completion->result = launch.result;
 #if LAUNCHER_VERSION_TEST_HOOKS
                     } else if (scenario) {
-                        scenario->capture_action(launch, verb, reveal);
+                        scenario->capture_action(launch, jmd::operator+(verb), reveal);
                         completion->result = {true, 0, {}};
 #endif
                     } else if (reveal) {
                         completion->result = launcher::reveal_launch_target(*launch.action, 0);
                     } else {
-                        completion->result = launcher::launch_prepared_action(*launch.action, 0, verb, editor ? &*editor : nullptr);
+                        completion->result = launcher::launch_prepared_action(*launch.action, 0, jmd::operator+(verb), editor ? &*editor : nullptr);
                     }
                 } catch (...) {
                     completion->result.error_code = ERROR_GEN_FAILURE;
                 }
                 completion->ready.store(true, std::memory_order_release);
             });
-            const auto native_target = prepared ? utf8(prepared->action->target) : std::string{};
-            const auto logged_target = prepared ? std::string_view(native_target) : jmd::operator+(action.target);
+            const auto native_target = prepared ? utf8(prepared->action->target) : std::u8string{};
+            const std::u8string_view logged_target = prepared ? native_target : action.target;
             log_.write("Launch requested: label=", item.label, "; handler=", action.handler, "; target=", logged_target, ".");
         } catch (const std::exception&) {
             completion->result = {false, ERROR_NOT_ENOUGH_MEMORY, L"Cannot start a launch worker."};
@@ -6330,7 +6305,7 @@ private:
                 log_.write("Icon action canceled: label=", utf8(completion->label), ".");
                 continue;
             } else {
-                log_.result("Launch failed: label=" + utf8(completion->label),
+                log_.result(std::format("Launch failed: label={}", jmd::operator+(utf8(completion->label))),
                     HRESULT_FROM_WIN32(completion->result.error_code));
 #if LAUNCHER_VERSION_TEST_HOOKS
                 if (scenario_) { scenario_->checkpoint("action-failed"); continue; }
@@ -6808,7 +6783,7 @@ private:
 #if LAUNCHER_VERSION_TEST_HOOKS
         if (scenario_) {
             auto verb = utf8(frame.shell->verb(command));
-            scenario_->capture_action(prepared, verb.empty() ? "shell-command" : verb, false);
+            scenario_->capture_action(prepared, verb.empty() ? "shell-command" : jmd::operator+(verb), false);
             return S_OK;
         }
 #endif
@@ -6885,7 +6860,7 @@ private:
         if (!action) { return; }
         const auto prepared = launcher::prepare_exact_target_action(*action, config_directory_);
         const auto row_label = label + L" (" + installation.product_version + L")";
-        const auto launch = [&](const std::string& verb, bool reveal = false) {
+        const auto launch = [&](const std::u8string& verb, bool reveal = false) {
             start_item_launch(session.item, row_label, verb, reveal, &installation, prepared.action ? &prepared : nullptr);
         };
         const auto properties = [&] {
@@ -6894,7 +6869,7 @@ private:
             start_properties(file, row_label);
         };
         if (choice.command == kVersionOpenCommand) { launch({}); }
-        else if (choice.command == kVersionAdministratorCommand) { launch("runas"); }
+        else if (choice.command == kVersionAdministratorCommand) { launch(u8"runas"); }
         else if (choice.command == kVersionRevealCommand) {
             if (prepared.action) { launch({}, true); }
             else {
@@ -6907,11 +6882,11 @@ private:
         else if (choice.command == kVersionPropertiesCommand) { properties(); }
         else if (choice.command >= kVersionConfiguredFirst && choice.command < kVersionShellFirst &&
                 choice.command - kVersionConfiguredFirst < session.item.context_verbs.size()) {
-            launch(std::string(jmd::operator+(session.item.context_verbs[choice.command - kVersionConfiguredFirst].verb)));
+            launch(session.item.context_verbs[choice.command - kVersionConfiguredFirst].verb);
         } else if (choice.shell && choice.shell->shell && choice.shell->shell->owns(choice.command)) {
             const auto canonical = choice.shell->shell->verb(choice.command);
             if (_wcsicmp(canonical.c_str(), L"open") == 0) { launch({}); }
-            else if (_wcsicmp(canonical.c_str(), L"runas") == 0) { launch("runas"); }
+            else if (_wcsicmp(canonical.c_str(), L"runas") == 0) { launch(u8"runas"); }
             else if (_wcsicmp(canonical.c_str(), L"properties") == 0) { properties(); }
             else if (prepared.action) {
                 ShellMenuFrame forwarding(active_shell_frames_, choice.shell.get());
@@ -7097,14 +7072,14 @@ private:
                 else if (command == kIconLatestCommand) { change_default_version(session.source, std::nullopt); }
                 else if (command == kIconOpenCommand) { launch_icon(index, {}, true, false, nullptr, &prepared); }
                 else if (command == kIconAlternateCommand) { launch_icon(index, {}, true, false, nullptr, nullptr, true); }
-                else if (command == kIconAdministratorCommand && administrator) { launch_icon(index, "runas", true, false, nullptr, &prepared); }
+                else if (command == kIconAdministratorCommand && administrator) { launch_icon(index, u8"runas", true, false, nullptr, &prepared); }
                 else if (command == kIconRevealCommand && reveal) { launch_icon(index, {}, true, true, nullptr, &prepared); }
                 else if (command >= kIconVersionFirst && command < kIconVersionFirst + version_count) {
                     launch_icon(index, {}, true, false, &installed_versions[command - kIconVersionFirst]);
                 }
                 else if (command >= kIconConfiguredFirst && command < kIconConfiguredFirst + verb_count) {
                     const auto& verb = item.context_verbs[command - kIconConfiguredFirst].verb;
-                    launch_icon(index, std::string(jmd::operator+(verb)), true, false, nullptr, &prepared);
+                    launch_icon(index, verb, true, false, nullptr, &prepared);
                 } else if (lazy.shell && lazy.shell->owns(command)) {
                     const auto canonical = lazy.shell->verb(command);
                     // These two verbs use Launcher preparation to retain arguments
@@ -8303,7 +8278,7 @@ Arguments parse_arguments(bool& suppress_dialog)
                 arguments.config = values[index];
                 configuration_supplied = true;
             } else {
-                throw std::runtime_error("Unknown or incomplete command line option: " + utf8(value));
+                throw std::runtime_error(std::format("Unknown or incomplete command line option: {}", jmd::operator+(utf8(value))));
             }
         }
     } catch (...) {
@@ -8362,8 +8337,8 @@ std::filesystem::path write_color_error_report(const launcher::UnknownColorError
     std::filesystem::create_directories(directory);
     const auto report = directory / (L"available-colors-" + std::to_wstring(GetCurrentProcessId()) + L".txt");
     std::ostringstream output;
-    output << "\xEF\xBB\xBF" << error.what() << "\nSettings: " << utf8(configuration_path.wstring()) << "\n\nLoaded color definitions:\n";
-    for (const auto& source : error.sources) { output << "  " << source << '\n'; }
+    output << "\xEF\xBB\xBF" << error.what() << "\nSettings: " << jmd::operator+(utf8(configuration_path.wstring())) << "\n\nLoaded color definitions:\n";
+    for (const auto& source : error.sources) { output << "  " << jmd::operator+(source) << '\n'; }
     output << '\n' << launcher::color_library_report(error.name, error.sources);
     files.write_text(report, output.view());
 
@@ -8378,7 +8353,7 @@ std::filesystem::path write_color_error_report(const launcher::UnknownColorError
     operation.lpParameters = arguments.c_str();
     operation.nShow = SW_SHOWNORMAL;
     if (!ShellExecuteExW(&operation)) {
-        throw std::runtime_error("Notepad could not open " + utf8(report.wstring()) + ".");
+        throw std::runtime_error(std::format("Notepad could not open {}.", jmd::operator+(utf8(report.wstring()))));
     }
     return report;
 }
@@ -8494,7 +8469,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         auto configuration_source = arguments.color_demo ? std::optional{launcher::resolve_color_demo_source(
             executable.parent_path() / L"examples" / L"demo_many_colors.toml", initial_files)} :
             launcher::resolve_configuration_source(arguments.config, initial_files, [&](const auto& destination) {
-                if (suppress_dialog) { throw launcher::ConfigError("Cannot find Launcher.toml; supply --config or create '" + utf8(destination.wstring()) + "'"); }
+                if (suppress_dialog) { throw launcher::ConfigError(std::format("Cannot find Launcher.toml; supply --config or create '{}'", jmd::operator+(utf8(destination.wstring())))); }
                 const auto text = L"Launcher.toml was not found.\n\nIf you use a configuration with another name, exit and start Launcher with that filename.\n\nCreate a starter configuration here?\n\n" + destination.wstring();
                 return MessageBoxW(nullptr, text.c_str(), L"Launcher — Configuration needed", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES;
             });
@@ -8518,8 +8493,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         log_configured = true;
         if (restart.parent == 0) { log.resume(); }
         else { log.prepare(); }
-        for (const auto& source : files.color_sources) { log.write("Color definitions: ", source, "."); }
-        for (const auto& source : files.icon_sources) { log.write("Icon file: ", source, "."); }
+        for (const auto& source : files.color_sources) { log.write("Color definitions: ", jmd::operator+(source), "."); }
+        for (const auto& source : files.icon_sources) { log.write("Icon file: ", jmd::operator+(source), "."); }
         for (const auto& warning : files.icon_warnings) { log.write("Icon unavailable; generic fallback: ", warning); }
         if (arguments.preview_edge) { files.configuration.dock.edge = *arguments.preview_edge; }
         Window window(instance, std::move(files.configuration), config, lookup, log, background.executor()
@@ -8544,7 +8519,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         if (restart.parent != 0) {
             if (default_drawer) { default_drawer->reserve_restart(); }
             const auto completed = launcher::complete_restart_handoff(std::exchange(restart, {}));
-            if (!completed.success) { throw std::runtime_error(utf8(completed.message)); }
+            if (!completed.success) { throw std::runtime_error(std::string(jmd::operator+(utf8(completed.message)))); }
             if (default_drawer) { default_drawer->finish_restart(); }
             staged_restart = false;
             log.resume();
@@ -8588,7 +8563,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
                 }
                 if (update_startup.ready && !message.hwnd && message.message == kUpdateStartupReadyMessage) {
                     const auto completed = launcher::complete_update_startup(std::exchange(update_startup, {}));
-                    if (!completed.success) { throw std::runtime_error(utf8(completed.message)); }
+                    if (!completed.success) { throw std::runtime_error(std::string(jmd::operator+(utf8(completed.message)))); }
                     suppress_dialog = !arguments.scenario.empty();
                     window.show_pending_runtime_error();
                     continue;

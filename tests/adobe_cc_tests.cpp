@@ -9,6 +9,8 @@ import std;
 #include "launcher/seenthemall.hh"
 #endif
 
+#include "launcher/jmd_text.hpp"
+
 #include "launcher/adobe_cc.hpp"
 #include "launcher/launch.hpp"
 #include "launcher/config.hpp"
@@ -200,7 +202,9 @@ TEST_CASE("Adobe roots scan directory trees across drives and establish versions
     CHECK(launcher::adobe_cc_latest(scan.versions, L"Photoshop", false)->executable == stable);
     CHECK(std::ranges::find(source.enumerated, install / L"Plugins" / L"*") == source.enumerated.end());
     const std::vector<std::wstring> configured{root.native()};
-    const auto report = launcher::parse_configuration(launcher::adobe_cc_tab_report(scan.versions, {}, configured));
+    const auto generated = launcher::adobe_cc_tab_report(scan.versions, {}, configured);
+    CHECK(generated.find(R"(root_path = ['D:\Creative Apps'])") != std::string::npos);
+    const auto report = launcher::parse_configuration(generated);
     REQUIRE(report.tabs[0].items.size() == 2);
     for (const auto& item : report.tabs[0].items) { CHECK(item.launch->root_paths == std::vector<fs::path>{root}); }
 }
@@ -222,9 +226,7 @@ TEST_CASE("Adobe configured roots reach native discovery and launch preparation"
     const auto executable = directory / (metadata->product_name + L".exe");
     fs::copy_file(probe, executable, fs::copy_options::overwrite_existing);
     const auto product = metadata->product_name;
-    const auto bytes = WideCharToMultiByte(CP_UTF8, 0, product.data(), static_cast<int>(product.size()), nullptr, 0, nullptr, nullptr);
-    std::u8string target(static_cast<std::size_t>(bytes), u8'\0');
-    WideCharToMultiByte(CP_UTF8, 0, product.data(), static_cast<int>(product.size()), reinterpret_cast<char*>(target.data()), bytes, nullptr, nullptr);
+    const auto target = jmd::cvt_UTF8{}(product);
     launcher::LaunchAction action{u8"adobeCC", target};
     action.root_paths = {temporary.path};
     const auto catalog = launcher::scan_adobe_cc_for_action(action, temporary.path.parent_path());
@@ -325,6 +327,7 @@ TEST_CASE("Adobe CC report is pasteable TOML with exact discovered family and Be
         installation(L"Adobe Photoshop (Beta)", {28, 0, 0, 0}, L"D:\\Beta\\Photoshop.exe", true)};
     const std::vector<std::wstring> missing{L"PhotoShopz\"\n[[tabs]]"};
     const auto report = launcher::adobe_cc_tab_report(catalog, missing);
+    CHECK(report.find("target = 'Adobe Animate'") != std::string::npos);
     CHECK(report.find("# No discovered AdobeCC application matches target = \"PhotoShopz\\\"\\u000A[[tabs]]\".") != std::string::npos);
     const auto config = launcher::parse_configuration(report);
     REQUIRE(config.tabs.size() == 1);
@@ -337,6 +340,10 @@ TEST_CASE("Adobe CC report is pasteable TOML with exact discovered family and Be
     const std::vector unusual{installation(L"Adobe \u30c6\u30b9\u30c8 \"Special\"\\Edition", {1, 0, 0, 0}, L"D:\\Other.exe")};
     const auto unicode = launcher::parse_configuration(launcher::adobe_cc_tab_report(unusual));
     CHECK(unicode.tabs.front().items.front().launch->target == u8"Adobe テスト \"Special\"\\Edition");
+    const std::vector apostrophe{installation(L"Adobe Author's Edition", {1, 0, 0, 0}, L"D:\\Other.exe")};
+    const auto escaped = launcher::adobe_cc_tab_report(apostrophe);
+    CHECK(escaped.find("target = \"Adobe Author's Edition\"") != std::string::npos);
+    CHECK(launcher::parse_configuration(escaped).tabs.front().items.front().launch->target == u8"Adobe Author's Edition");
     CHECK(launcher::adobe_cc_tab_report({}).find("No installed Adobe applications were discovered") != std::string::npos);
 }
 

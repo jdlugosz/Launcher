@@ -9,12 +9,15 @@ import std;
 #include "launcher/seenthemall.hh"
 #endif
 
+#include "launcher/jmd_text.hpp"
+
 #include "launcher/shell_context_menu.hpp"
 
 #include <array>
 #include <climits>
 #include <memory>
 #include <string>
+#include <system_error>
 
 namespace launcher {
 namespace {
@@ -54,24 +57,10 @@ bool contains_menu(HMENU parent, HMENU candidate) noexcept {
 
 // Supply ANSI equivalents too for old Shell extensions; modern handlers use
 // the Unicode members of CMINVOKECOMMANDINFOEX.
-HRESULT ansi_text(const std::wstring& source, std::string& destination) {
-    if (source.empty()) {
-        return S_OK;
-    }
-    if (source.size() >= INT_MAX || source.find(L'\0') != std::wstring::npos) {
-        return E_INVALIDARG;
-    }
-    const int count = WideCharToMultiByte(CP_ACP, 0, source.c_str(), -1,
-        nullptr, 0, nullptr, nullptr);
-    if (count == 0) {
-        return HRESULT_FROM_WIN32(GetLastError());
-    }
-    destination.resize(static_cast<std::size_t>(count));
-    if (WideCharToMultiByte(CP_ACP, 0, source.c_str(), -1,
-            destination.data(), count, nullptr, nullptr) == 0) {
-        return HRESULT_FROM_WIN32(GetLastError());
-    }
-    destination.resize(static_cast<std::size_t>(count - 1));
+HRESULT ansi_text(std::wstring_view source, std::string& destination) {
+    if (source.size() >= INT_MAX || source.contains(L'\0')) { return E_INVALIDARG; }
+    try { destination = jmd::utf16_to_windows_ansi(source); }
+    catch (const std::system_error& error) { return HRESULT_FROM_WIN32(error.code().value()); }
     return S_OK;
 }
 

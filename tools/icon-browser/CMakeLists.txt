@@ -5,7 +5,7 @@ configure_file(icon-browser-version.h.in icon-browser-version.h @ONLY)
 configure_file(icon-browser.manifest icon-browser.generated.manifest @ONLY)
 add_executable(LauncherIconBrowser WIN32 main.cpp catalog.cpp preview-pane.cpp runtime.cpp sources.cpp icon-browser.rc)
 target_include_directories(LauncherIconBrowser PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-target_link_libraries(LauncherIconBrowser PRIVATE LauncherIconRendering tomlplusplus::tomlplusplus
+target_link_libraries(LauncherIconBrowser PRIVATE LauncherIconRendering LauncherFileAccess tomlplusplus::tomlplusplus
     comctl32 gdi32 msimg32 ole32 shell32 user32 uuid windowscodecs)
 target_link_options(LauncherIconBrowser PRIVATE /MANIFEST:NO "$<$<CONFIG:Release>:/Brepro>")
 launcher_use_std_module(LauncherIconBrowser)

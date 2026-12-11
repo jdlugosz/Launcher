@@ -5,20 +5,21 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <limits>
+#include <optional>
 #include <string>
-#include <string_view>
 
 namespace launcher::file_access {
 
 // Native file operations shared by the configuration search and icon loaders.
 // Every operation takes a single path. The caller owns any search policy.
-std::string path_text(const std::filesystem::path& path);
-[[noreturn]] void file_error(std::string_view action, const std::filesystem::path& path, DWORD code);
-[[noreturn]] void config_file_error(const std::filesystem::filesystem_error& error, const std::filesystem::path& requested);
 void validate_name(const std::filesystem::path& name);
 std::filesystem::path full_path(const std::filesystem::path& path);
 std::string missing_message(const std::filesystem::path& path);
 std::filesystem::path require_exact_file(const std::filesystem::path& name);
-std::string read_exact_file(const std::filesystem::path& name, std::size_t maximum_bytes);
+// Only absence returns nullopt. The size limit applies to the bytes as stored.
+std::optional<std::u8string> try_read_file(const std::filesystem::path& path,
+    std::size_t maximum_bytes = std::numeric_limits<std::size_t>::max());
+std::u8string read_exact_file(const std::filesystem::path& name, std::size_t maximum_bytes);
 
 } // namespace launcher::file_access

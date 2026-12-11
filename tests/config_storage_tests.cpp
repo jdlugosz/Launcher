@@ -568,7 +568,7 @@ TEST_CASE("The installed color demo seeds an editable isolated profile and saves
     const auto configuration = launcher::resolve_color_demo_configuration(bundled, files);
     REQUIRE(configuration == user / "Demos" / "demo_many_colors.toml");
     launcher::ResourceModule module(nullptr);
-    const auto embedded = module.FetchText(std::uint16_t{10}, std::string("DEMO_CONFIGURATION"));
+    const auto embedded = module.FetchText(std::uint16_t{10}, u8"DEMO_CONFIGURATION");
     REQUIRE(read_bytes(configuration) == embedded);
     REQUIRE(std::distance(fs::directory_iterator(configuration.parent_path()), fs::directory_iterator{}) == 1);
     const auto attributes = GetFileAttributesW(configuration.c_str());

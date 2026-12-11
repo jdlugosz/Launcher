@@ -45,25 +45,19 @@ private:
     HRESULT result_;
 };
 
-std::wstring utf16(std::string_view text)
+std::wstring utf16(std::u8string_view text)
 {
-    if (text.find('\0') != std::string_view::npos || text.size() > INT_MAX) {
+    if (text.contains(u8'\0') || text.size() > INT_MAX) {
         throw std::invalid_argument("Presentation text contains NUL or is too long.");
     }
-    if (text.empty()) { return {}; }
-    const int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()), nullptr, 0);
-    if (count == 0) { throw std::invalid_argument("Presentation text is not valid UTF-8."); }
-    std::wstring result(static_cast<std::size_t>(count), L'\0');
-    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()), result.data(), count) != count) {
-        throw std::invalid_argument("Cannot convert presentation text to Unicode.");
-    }
-    return result;
+    try { return jmd::cvt_UTF16{}(text); }
+    catch (const std::system_error&) { throw std::invalid_argument("Presentation text is not valid UTF-8."); }
 }
 
 std::wstring unresolved_label(const Item& item)
 {
     if (!item.launch) { return {}; }
-    auto text = utf16(jmd::operator+(item.launch->target));
+    auto text = utf16(item.launch->target);
     // This fallback is lexical. launch_display_label could read an absolute
     // .exe's metadata, including an unresolved pattern or an unavailable drive.
     const auto letter = [](wchar_t value) { return (value >= L'A' && value <= L'Z') || (value >= L'a' && value <= L'z'); };
@@ -125,7 +119,7 @@ ItemPresentation prepare_item_presentation(const ItemPresentationRequest& reques
         result.launch = prepare_launch_action(*request.action, request.configuration_directory);
     }
     result.label = request.item.label_explicit || !request.item.label.empty() || !request.item.launch
-        ? utf16(jmd::operator+(request.item.label))
+        ? utf16(request.item.label)
         : result.launch.action ? launch_display_label(*result.launch.action) : unresolved_label(request.item);
     if (result.launch.action) {
         result.can_admin = can_run_as_administrator(*result.launch.action);

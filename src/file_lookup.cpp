@@ -25,6 +25,7 @@ import std;
 #include <array>
 #include <cerrno>
 #include <format>
+#include <format>
 #include <ranges>
 #include <string_view>
 #include <system_error>
@@ -35,10 +36,10 @@ namespace {
 namespace fs = std::filesystem;
 using file_access::full_path;
 using file_access::open_candidate;
-using file_access::path_text;
 using file_access::validate_name;
 
 using jmd::same_directory;
+using jmd::operator+;
 
 fs::path known_folder(REFKNOWNFOLDERID id) try {
     return jmd::known_folder(id, KF_FLAG_DONT_VERIFY);
@@ -68,11 +69,8 @@ auto find_candidate(const FileLookup& files, const fs::path& name, FileLookupMod
 }
 
 std::optional<FileText> try_read_text(fs::path path) {
-    auto source = jmd::TextSource::from_file(std::move(path));
-    try {
-        if (auto text = source.try_load()) { return FileText{std::move(source), std::move(*text)}; }
-    } catch (const fs::filesystem_error& error) {
-        file_access::config_file_error(error, *source.file_path());
+    if (auto text = file_access::try_read_file(path)) {
+        return FileText{jmd::TextSource::from_file(std::move(path)), std::move(*text)};
     }
     return std::nullopt;
 }
@@ -110,8 +108,8 @@ fs::path FileLookup::require(const fs::path& name, FileLookupMode mode) const {
 std::string FileLookup::missing_message(const fs::path& name, FileLookupMode mode) const {
     if (mode == FileLookupMode::exact_path) { return file_access::missing_message(exact_path(name)); }
     if (name.is_absolute()) { return file_access::missing_message(name); }
-    std::string message = "Cannot find file '" + path_text(name) + "'; searched:";
-    for (const auto& directory : directories_) { message += "\n  " + path_text(directory / name); }
+    auto message = std::format("Cannot find file '{}'; searched:", +name.u8string());
+    for (const auto& directory : directories_) { message.append("\n  ").append(+(directory / name).u8string()); }
     return message + ": " + std::system_category().message(ERROR_FILE_NOT_FOUND) + " (2)";
 }
 
@@ -140,7 +138,7 @@ std::ofstream FileLookup::open_output(const fs::path& name, bool append) const {
     std::ofstream output(path, std::ios::binary | (append ? std::ios::app : std::ios::trunc));
     if (!output) {
         const std::error_code error(errno ? errno : EIO, std::generic_category());
-        throw ConfigError("Cannot open output file '" + path_text(path) + "': " + error.message() + " (" + std::to_string(error.value()) + ")");
+        throw ConfigError(std::format("Cannot open output file '{}': {} ({})", +path.u8string(), error.message(), error.value()));
     }
     return output;
 }
@@ -150,10 +148,13 @@ void FileLookup::write_text(const fs::path& name, std::string_view text) const {
     auto output = open_output(path);
     output.write(text.data(), static_cast<std::streamsize>(text.size()));
     output.close();
-    if (!output) { throw ConfigError("Cannot finish writing file '" + path_text(path) + "': " + std::generic_category().message(errno ? errno : EIO)); }
+    if (!output) {
+        throw ConfigError(std::format("Cannot finish writing file '{}': {}", +path.u8string(),
+            std::generic_category().message(errno ? errno : EIO)));
+    }
 }
 
-std::string FileLookup::read_file(const fs::path& filename, std::size_t maximum_bytes) {
+std::u8string FileLookup::read_file(const fs::path& filename, std::size_t maximum_bytes) {
     return file_access::read_exact_file(filename, maximum_bytes);
 }
 

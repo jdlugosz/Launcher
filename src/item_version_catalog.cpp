@@ -18,25 +18,18 @@ import std;
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 
 namespace launcher {
 namespace {
 
 std::wstring product_name(std::u8string_view text) {
-    if (text.empty()) { return {}; }
     if (text.size() > INT_MAX || text.contains(u8'\0')) {
         throw std::invalid_argument("Invalid Adobe product name.");
     }
-    const auto length = static_cast<int>(text.size());
-    const auto bytes = jmd::operator+(text);
-    const auto count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(), length, nullptr, 0);
-    if (!count) { throw std::invalid_argument("Adobe product name is not valid UTF-8."); }
-    std::wstring result(static_cast<std::size_t>(count), L'\0');
-    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(), length, result.data(), count)) {
-        throw std::invalid_argument("Cannot convert Adobe product name to Unicode.");
-    }
-    return result;
+    try { return jmd::cvt_UTF16{}(text); }
+    catch (const std::system_error&) { throw std::invalid_argument("Adobe product name is not valid UTF-8."); }
 }
 
 bool same_executable(const std::filesystem::path& left, const std::filesystem::path& right) noexcept {

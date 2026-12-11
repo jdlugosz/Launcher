@@ -14,29 +14,26 @@ import std;
 #include "launcher/config_error.hpp"
 
 #include <format>
+#include <string_view>
 #include <system_error>
 #include <utility>
 
 namespace launcher::file_access {
 namespace fs = std::filesystem;
 
-std::string path_text(const fs::path& path)
-{
-    const auto text = path.u8string();
-    return {reinterpret_cast<const char*>(text.data()), text.size()};
-}
+using jmd::operator+;
 
-[[noreturn]] void file_error(std::string_view action, const fs::path& path, DWORD code)
+[[noreturn]] static void file_error(std::string_view action, const fs::path& path, DWORD code)
 {
     const std::error_code error(static_cast<int>(code), std::system_category());
-    throw ConfigError(std::format("{} '{}': {} ({})", action, path_text(path), error.message(), code));
+    throw ConfigError(std::format("{} '{}': {} ({})", action, +path.u8string(), error.message(), code));
 }
 
 void validate_name(const fs::path& name)
 {
     if (name.empty()) { throw ConfigError("File name must not be empty"); }
     if (!name.is_absolute() && (name.has_root_name() || name.has_root_directory())) {
-        throw ConfigError("File path must be fully absolute or relative: '" + path_text(name) + "'");
+        throw ConfigError(std::format("File path must be fully absolute or relative: '{}'", +name.u8string()));
     }
 }
 
@@ -49,16 +46,16 @@ fs::path full_path(const fs::path& path)
     }
     std::error_code error;
     const auto full = fs::absolute(path, error);
-    if (error) { throw ConfigError(std::format("Cannot resolve '{}': {}", path_text(path), error.message())); }
+    if (error) { throw ConfigError(std::format("Cannot resolve '{}': {}", +path.u8string(), error.message())); }
     return full;
 }
 
-[[noreturn]] void config_file_error(const fs::filesystem_error& error, const fs::path& requested)
+[[noreturn]] static void config_file_error(const fs::filesystem_error& error, const fs::path& requested)
 {
     const auto message = error.path1() == requested ?
-        std::format("Cannot access '{}': {} ({})", path_text(requested), error.code().message(), error.code().value()) :
+        std::format("Cannot access '{}': {} ({})", +requested.u8string(), error.code().message(), error.code().value()) :
         std::format("Cannot access '{}' while looking for '{}': {} ({})",
-            path_text(error.path1()), path_text(requested), error.code().message(), error.code().value());
+            +error.path1().u8string(), +requested.u8string(), error.code().message(), error.code().value());
     ConfigError diagnostic(message);
     diagnostic.source_file = requested;
     throw diagnostic;
@@ -73,8 +70,8 @@ jmd::OpenedFile open_candidate(fs::path path) try {
 
 std::string missing_message(const fs::path& path)
 {
-    return "Cannot find file '" + path_text(path) + "': " +
-        std::system_category().message(ERROR_FILE_NOT_FOUND) + " (2)";
+    return std::format("Cannot find file '{}': {} (2)", +path.u8string(),
+        std::system_category().message(ERROR_FILE_NOT_FOUND));
 }
 
 fs::path require_exact_file(const fs::path& name)
@@ -85,12 +82,19 @@ fs::path require_exact_file(const fs::path& name)
     return std::move(file.path);
 }
 
-std::string read_exact_file(const fs::path& name, std::size_t maximum_bytes)
+std::optional<std::u8string> try_read_file(const fs::path& path, std::size_t maximum_bytes)
 {
-    auto file = open_candidate(full_path(name));
-    if (!file) { file_error("Cannot open file", file.path, ERROR_FILE_NOT_FOUND); }
+    const auto file = open_candidate(path);
+    if (!file) { return std::nullopt; }
     try { return jmd::read_text(file, maximum_bytes); }
-    catch (const fs::filesystem_error& error) { config_file_error(error, file.path); }
+    catch (const fs::filesystem_error& error) { config_file_error(error, path); }
+}
+
+std::u8string read_exact_file(const fs::path& name, std::size_t maximum_bytes)
+{
+    const auto path = full_path(name);
+    if (auto text = try_read_file(path, maximum_bytes)) { return std::move(*text); }
+    file_error("Cannot open file", path, ERROR_FILE_NOT_FOUND);
 }
 
 } // namespace launcher::file_access

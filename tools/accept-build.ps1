@@ -34,6 +34,36 @@ foreach ($name in @('Launcher.default.toml', 'LICENSE.txt', 'THIRD-PARTY-NOTICES
 }
 $active = Join-Path $install 'Launcher.exe'
 $legacy = Join-Path $install 'Launcher-WIP.exe'
+function Write-LauncherDevelopmentOverride([string]$Directory, [string]$Sha256) {
+    $manifest = Get-LauncherEntry (Join-Path $Directory 'Launcher.install-manifest.json')
+    if (!$manifest -or $manifest.PSIsContainer -or ($manifest.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        $manifest.Length -gt 1MB) { return }
+    try { $saved = [IO.File]::ReadAllText($manifest.FullName) | ConvertFrom-Json -ErrorAction Stop }
+    catch { return } # No readable Setup receipt to supersede.
+    $update = Get-LauncherDiscoveryProperty $saved 'LastUpdate'
+    if ((Get-LauncherDiscoveryProperty $update 'SchemaVersion') -ne 1) { return }
+    $transaction = [Guid]::Empty
+    $id = [string](Get-LauncherDiscoveryProperty $update 'TransactionId')
+    if (![Guid]::TryParseExact($id, 'N', [ref]$transaction) -or $transaction -eq [Guid]::Empty) { return }
+    $current = Get-LauncherDiscoveryProperty $update 'Current'
+    $setupHash = [string](Get-LauncherDiscoveryProperty $current 'Sha256')
+    if ($setupHash -notmatch '\A[0-9A-Fa-f]{64}\z' -or $setupHash -eq $Sha256) { return }
+
+    # Keep Setup's receipt intact. Suppress its reminder only while this exact
+    # accepted executable is active and that same Setup transaction is current.
+    $marker = Join-Path $Directory 'Launcher.development-override.txt'
+    $entry = Get-LauncherEntry $marker
+    if ($entry -and ($entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+        throw "Development override marker must be a regular file: $marker"
+    }
+    $stage = Join-Path $Directory ('.launcher-override-' + [Guid]::NewGuid().ToString('N'))
+    try {
+        [IO.File]::WriteAllText($stage, "1|$($transaction.ToString('N'))|$Sha256", [Text.Encoding]::ASCII)
+        Move-LauncherSetupFile $stage $marker ($null -ne $entry)
+    } finally {
+        [IO.File]::Delete($stage)
+    }
+}
 function Get-AcceptanceDiscovery {
     $found = Get-LauncherDiscovery -PackageDirectory $source -LocalDestination $install -MachineDestination $source
     if ($browserSource -and ($found.Processes | Where-Object {
@@ -110,15 +140,15 @@ try {
     elseif (!$snapshot -or !(Test-Path -LiteralPath $snapshot -PathType Leaf)) { $snapshot = $null }
 
     $hash = $published.Hash
-    $verifyRelease = {
-        param($ActivePath)
+    $verifyAcceptance = {
         if ($release -and (Get-FileHash -LiteralPath $release.Path -Algorithm SHA256).Hash -ne $release.Hash) {
             throw 'Preserved release failed verification during development acceptance.'
         }
+        Write-LauncherDevelopmentOverride $install $hash
     }
     $prior = Install-LauncherAcceptedBuild -Directory $install -SourceDirectory $source `
         -VersionedExecutable $published.Path -Sha256 $hash -IconBrowserExecutable $browserSource `
-        -VerifyActive $verifyRelease -CopySupport {
+        -VerifyActive $verifyAcceptance -CopySupport {
             param($supportFile, $stagedFile)
             $component = Get-LauncherNumberedComponent ([IO.Path]::GetFileName($supportFile))
             if ($numbered -and $component) {

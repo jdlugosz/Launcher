@@ -560,6 +560,11 @@ void VersionScenarios::capture_action(const PreparedLaunch& launch, std::string_
     impl_->record("action-captured", value);
 }
 
+void VersionScenarios::capture_action_failure(const LaunchResult& result) {
+    const auto domain = result.error_domain == LaunchErrorDomain::hresult ? "hresult" : "win32";
+    impl_->record("action-failed", std::format("\"error_domain\":\"{}\",\"error_code\":{}", domain, result.error_code));
+}
+
 void VersionScenarios::checkpoint(std::string_view stage) {
     if (!identifier(stage, 64)) { throw std::runtime_error("Invalid scenario checkpoint."); }
     impl_->record(stage);

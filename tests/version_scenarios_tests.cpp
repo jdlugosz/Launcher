@@ -324,11 +324,14 @@ TEST_CASE("Version scenario dispatch receipts preserve options and controls reje
     prepared.action = launcher::NativeLaunchAction{(fixture.root / L"Version 1" / L"Guide.txt").native(),
         L"quoted \"argument\"\nnext", fixture.root.native(), launcher::LaunchShow::minimized};
     scenario->capture_action(prepared, "runas", true);
+    scenario->capture_action_failure({false, static_cast<std::uint32_t>(E_FAIL), {}, launcher::LaunchErrorDomain::hresult});
     scenario->checkpoint("explicit-cleanup");
     std::ifstream trace(scenario->output_directory() / L"trace.jsonl");
     const std::string contents{std::istreambuf_iterator<char>(trace), {}};
     CHECK(contents.find("\"stage\":\"action-captured\"") != contents.npos);
     CHECK(contents.find("\"verb\":\"runas\"") != contents.npos);
     CHECK(contents.find("\\u000a") != contents.npos);
+    CHECK(contents.find("\"stage\":\"action-failed\"") != contents.npos);
+    CHECK(contents.find("\"error_domain\":\"hresult\",\"error_code\":" + std::to_string(static_cast<std::uint32_t>(E_FAIL))) != contents.npos);
     CHECK(contents.find("explicit-cleanup") != contents.npos);
 }

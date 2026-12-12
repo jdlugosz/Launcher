@@ -41,6 +41,7 @@ public:
 
     VersionDiscoveryService::Scanner scanner();
     void capture_action(const PreparedLaunch& launch, std::string_view verb, bool reveal);
+    void capture_action_failure(const LaunchResult& result);
     void checkpoint(std::string_view stage);
     // The harness sends the manifest's registered message to its verified PID's
     // window, with command/page in WPARAM and that PID in LPARAM. Interpret this

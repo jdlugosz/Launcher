@@ -13,10 +13,17 @@
 
 namespace launcher {
 
+enum class LaunchErrorDomain { win32, hresult };
+
 struct LaunchResult {
     bool success = false;
     std::uint32_t error_code = 0;
     std::wstring message;
+    // Preserve the native status bits, including the facility of a Shell HRESULT.
+    LaunchErrorDomain error_domain = LaunchErrorDomain::win32;
+
+    [[nodiscard]] std::int32_t as_hresult() const noexcept;
+    [[nodiscard]] bool cancelled() const noexcept;
 };
 
 // Resolution is separate from dispatch so all item actions use the same target.

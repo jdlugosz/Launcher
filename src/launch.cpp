@@ -188,13 +188,15 @@ fs::path system_directory() try {
     return {};
 }
 
-LaunchResult failure(DWORD code, std::wstring prefix) {
+LaunchResult failure(DWORD code, std::wstring prefix, LaunchErrorDomain domain = LaunchErrorDomain::win32) {
     if (code == ERROR_SUCCESS) {
-        code = ERROR_GEN_FAILURE;
+        code = domain == LaunchErrorDomain::hresult ? static_cast<DWORD>(E_FAIL) : ERROR_GEN_FAILURE;
     }
+    const auto message_code = domain == LaunchErrorDomain::hresult && HRESULT_FACILITY(code) == FACILITY_WIN32
+        ? static_cast<DWORD>(HRESULT_CODE(code)) : code;
     wchar_t* buffer = nullptr;
     const DWORD count = FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER |
-        FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, code,
+        FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, message_code,
         0, reinterpret_cast<LPWSTR>(&buffer), 0, nullptr);
     const auto release = [](wchar_t* value) noexcept { LocalFree(value); };
     const std::unique_ptr<wchar_t, decltype(release)> owned_buffer(buffer, release);
@@ -206,7 +208,11 @@ LaunchResult failure(DWORD code, std::wstring prefix) {
         }
         prefix += L" " + description;
     }
-    return {false, code, std::move(prefix)};
+    return {false, code, std::move(prefix), domain};
+}
+
+LaunchResult hresult_failure(HRESULT status, std::wstring prefix) {
+    return failure(static_cast<DWORD>(status), std::move(prefix), LaunchErrorDomain::hresult);
 }
 
 int show_command(LaunchShow show) {
@@ -517,6 +523,18 @@ bool can_run_as_administrator(const NativeLaunchAction& action) noexcept {
     }
 }
 
+std::int32_t LaunchResult::as_hresult() const noexcept {
+    return error_domain == LaunchErrorDomain::hresult
+        ? static_cast<std::int32_t>(error_code)
+        : static_cast<std::int32_t>(HRESULT_FROM_WIN32(error_code));
+}
+
+bool LaunchResult::cancelled() const noexcept {
+    return !success && (error_domain == LaunchErrorDomain::hresult
+        ? error_code == static_cast<std::uint32_t>(HRESULT_FROM_WIN32(ERROR_CANCELLED))
+        : error_code == ERROR_CANCELLED);
+}
+
 LaunchResult reveal_launch_target(const NativeLaunchAction& action, std::uintptr_t owner_window) {
     try {
         if (action.target.empty() || action.target.find(L'\0') != std::wstring::npos) {
@@ -550,7 +568,7 @@ LaunchResult reveal_launch_target(const NativeLaunchAction& action, std::uintptr
         const HRESULT parsed = SHParseDisplayName(target.c_str(), nullptr, &pidl.value,
             SFGAO_FOLDER, &attributes);
         if (FAILED(parsed)) {
-            return failure(static_cast<DWORD>(HRESULT_CODE(parsed)), L"Windows could not locate " + target + L".");
+            return hresult_failure(parsed, L"Windows could not locate " + target + L".");
         }
         if (action.shell_namespace && (attributes & SFGAO_FOLDER) != 0) {
             // Virtual containers such as This PC do not have an ordinary
@@ -571,7 +589,7 @@ LaunchResult reveal_launch_target(const NativeLaunchAction& action, std::uintptr
         // item in its parent folder, including a .lnk rather than its target.
         const HRESULT opened = SHOpenFolderAndSelectItems(pidl.value, 0, nullptr, 0);
         return SUCCEEDED(opened) ? LaunchResult{true, 0, {}} :
-            failure(static_cast<DWORD>(HRESULT_CODE(opened)), L"Windows could not reveal " + target + L".");
+            hresult_failure(opened, L"Windows could not reveal " + target + L".");
     } catch (const fs::filesystem_error& error) {
         return failure(static_cast<DWORD>(error.code().value()), L"Cannot resolve the target to reveal.");
     }
@@ -592,7 +610,7 @@ LaunchResult show_target_properties(const NativeLaunchAction& action, std::uintp
         } pidl;
         const HRESULT parsed = SHParseDisplayName(action.target.c_str(), nullptr, &pidl.value, 0, nullptr);
         if (FAILED(parsed)) {
-            return failure(static_cast<DWORD>(HRESULT_CODE(parsed)), L"Windows could not locate the item whose Properties were requested.");
+            return hresult_failure(parsed, L"Windows could not locate the item whose Properties were requested.");
         }
         SHELLEXECUTEINFOW execute{};
         execute.cbSize = sizeof(execute);

@@ -6194,7 +6194,7 @@ private:
                         completion->result = launcher::launch_prepared_action(*launch.action, 0, verb, editor ? &*editor : nullptr);
                     }
                 } catch (...) {
-                    completion->result.error_code = ERROR_GEN_FAILURE;
+                    completion->result = {false, ERROR_GEN_FAILURE, {}};
                 }
                 completion->ready.store(true, std::memory_order_release);
             });
@@ -6311,14 +6311,14 @@ private:
             if (completion->result.success) {
                 log_.write("Launch accepted: label=", utf8(completion->label), ".");
                 if (completion->result.message.empty()) { continue; }
-            } else if (completion->result.error_code == ERROR_CANCELLED) {
+            } else if (completion->result.cancelled()) {
                 log_.write("Icon action canceled: label=", utf8(completion->label), ".");
                 continue;
             } else {
                 log_.result(std::format("Launch failed: label={}", jmd::operator+(utf8(completion->label))),
-                    HRESULT_FROM_WIN32(completion->result.error_code));
+                    completion->result.as_hresult());
 #if LAUNCHER_VERSION_TEST_HOOKS
-                if (scenario_) { scenario_->checkpoint("action-failed"); continue; }
+                if (scenario_) { scenario_->capture_action_failure(completion->result); continue; }
 #endif
             }
             const auto message = completion->result.success ? completion->result.message :
@@ -6629,7 +6629,7 @@ private:
         const auto result = launcher::edit_configuration_file(configuration_.configuration_editor,
             config_directory_, file, line, column, reinterpret_cast<std::uintptr_t>(window_));
         if (result.success) { log_.write("Opened configuration in editor: ", utf8(file.native()), "."); }
-        else { log_.result("Opening configuration failed", HRESULT_FROM_WIN32(result.error_code)); }
+        else { log_.result("Opening configuration failed", result.as_hresult()); }
         if (window_ != nullptr && !result.message.empty()) {
             MessageBoxW(window_, result.message.c_str(), L"Launcher", MB_OK | (result.success ? MB_ICONWARNING : MB_ICONERROR));
         }
@@ -6644,7 +6644,7 @@ private:
             log_.write("Opened configuration folder: ", utf8(config_directory_.wstring()),
                 "; selected=", utf8(config_path_.wstring()), ".");
         } else if (window_ != nullptr) {
-            log_.result("Opening configuration folder failed", HRESULT_FROM_WIN32(result.error_code));
+            log_.result("Opening configuration folder failed", result.as_hresult());
             MessageBoxW(window_, result.message.c_str(), L"Launcher", MB_OK | MB_ICONERROR);
         }
     }
@@ -7337,7 +7337,7 @@ private:
             SendMessageW(window_, WM_CLOSE, 0, 0);
             return;
         }
-        log_.result("Restart failed; current dock retained", HRESULT_FROM_WIN32(result.error_code));
+        log_.result("Restart failed; current dock retained", result.as_hresult());
         log_.write("Restart failure: ", utf8(result.message));
         const auto& settings = completion->settings_error;
         if (!settings.file.empty()) {

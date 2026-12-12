@@ -285,6 +285,9 @@ RevealEvidence reveal(const fs::path& file) {
 }
 
 std::string report_json(const fs::path& file, const PropertiesEvidence& property, const RevealEvidence& explorer) {
+    const auto error_domain = [](const launcher::LaunchResult& result) {
+        return result.error_domain == launcher::LaunchErrorDomain::hresult ? "\"hresult\"" : "\"win32\"";
+    };
     std::string text = "{\n  \"target\": " + json(file.native()) + ",\n  \"properties\": {\"passed\": " + boolean(property.passed) +
         ", \"observed\": " + boolean(property.observed) + ", \"responsive\": " + boolean(property.usable) +
         ", \"api_returned_while_open\": " + boolean(property.returned_while_open) + ", \"worker_exited_while_open\": " + boolean(property.exited_while_open) +
@@ -292,10 +295,12 @@ std::string report_json(const fs::path& file, const PropertiesEvidence& property
         ", \"closed\": " + boolean(property.closed) + ", \"worker_stuck\": " + boolean(property.stuck_worker) +
         ", \"window_process\": " + std::to_string(property.window_process) + ", \"window_thread\": " + std::to_string(property.window_thread) +
         ", \"api_success\": " + boolean(property.result.success) + ", \"api_error\": " + std::to_string(property.result.error_code) +
+        ", \"api_error_domain\": " + error_domain(property.result) +
         ", \"title\": " + json(property.title) + ", \"error\": " + json(property.error) + ", \"child_text\": [";
     for (std::size_t index = 0; index < property.text.size(); ++index) { if (index) { text += ", "; } text += json(property.text[index]); }
     text += "]},\n  \"reveal\": {\"passed\": " + std::string(boolean(explorer.passed)) + ", \"selected_exact_file\": " + boolean(explorer.selected) +
         ", \"api_success\": " + boolean(explorer.result.success) + ", \"api_error\": " + std::to_string(explorer.result.error_code) +
+        ", \"api_error_domain\": " + error_domain(explorer.result) +
         ", \"selected_path\": " + json(explorer.path) + ", \"new_window\": " + boolean(explorer.new_window) +
         ", \"closed_new_window\": " + boolean(explorer.closed_new_window) + ", \"retained_reused_window\": " + boolean(explorer.retained_reused_window) +
         ", \"error\": " + json(explorer.error) + "}\n}\n";

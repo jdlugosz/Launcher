@@ -785,6 +785,7 @@ TEST_CASE("Properties validation rejects non-concrete targets without opening a 
         const auto result = launcher::show_target_properties(action);
         CHECK_FALSE(result.success);
         CHECK(result.error_code == ERROR_INVALID_PARAMETER);
+        CHECK(result.error_domain == launcher::LaunchErrorDomain::win32);
     }
     launcher::NativeLaunchAction action;
     action.target = L"C:\\No real property UI.exe";
@@ -793,6 +794,43 @@ TEST_CASE("Properties validation rejects non-concrete targets without opening a 
     const auto result = launcher::show_target_properties(action);
     CHECK_FALSE(result.success);
     CHECK(result.error_code == ERROR_INVALID_PARAMETER);
+}
+
+TEST_CASE("Launch failure status preserves HRESULT facilities and Win32 cancellation", "[launch][shell-status]") {
+    using launcher::LaunchErrorDomain;
+    using launcher::LaunchResult;
+    const LaunchResult shell_failure{false, static_cast<std::uint32_t>(E_FAIL), {}, LaunchErrorDomain::hresult};
+    CHECK(shell_failure.as_hresult() == E_FAIL);
+    CHECK_FALSE(shell_failure.cancelled());
+
+    const LaunchResult win32_cancelled{false, ERROR_CANCELLED, {}};
+    CHECK(win32_cancelled.cancelled());
+    CHECK(win32_cancelled.as_hresult() == HRESULT_FROM_WIN32(ERROR_CANCELLED));
+    const LaunchResult shell_cancelled{false, static_cast<std::uint32_t>(HRESULT_FROM_WIN32(ERROR_CANCELLED)), {}, LaunchErrorDomain::hresult};
+    CHECK(shell_cancelled.cancelled());
+    const HRESULT other_facility = MAKE_HRESULT(SEVERITY_ERROR, FACILITY_ITF, ERROR_CANCELLED);
+    const LaunchResult other_status{false, static_cast<std::uint32_t>(other_facility), {}, LaunchErrorDomain::hresult};
+    CHECK(other_status.as_hresult() == other_facility);
+    CHECK_FALSE(other_status.cancelled());
+}
+
+TEST_CASE("Reveal retains the HRESULT from a Shell namespace parse failure", "[launch][shell-status]") {
+    REQUIRE(SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)));
+    const struct Apartment { ~Apartment() { CoUninitialize(); } } apartment;
+    launcher::NativeLaunchAction action;
+    action.target = L"::{00000000-0000-0000-0000-000000000000}";
+    action.shell_namespace = true;
+    PIDLIST_ABSOLUTE pidl = nullptr;
+    SFGAOF attributes = 0;
+    const HRESULT parsed = SHParseDisplayName(action.target.c_str(), nullptr, &pidl, SFGAO_FOLDER, &attributes);
+    CoTaskMemFree(pidl);
+    REQUIRE(FAILED(parsed));
+
+    const auto result = launcher::reveal_launch_target(action);
+    CHECK_FALSE(result.success);
+    CHECK(result.error_domain == launcher::LaunchErrorDomain::hresult);
+    CHECK(result.error_code == static_cast<std::uint32_t>(parsed));
+    CHECK(result.as_hresult() == parsed);
 }
 
 TEST_CASE("Display labels use the pinned App Paths executable after registration changes", "[launch][native][display-label]") {

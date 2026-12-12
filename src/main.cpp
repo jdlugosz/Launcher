@@ -6198,14 +6198,24 @@ private:
                 }
                 completion->ready.store(true, std::memory_order_release);
             });
-            const auto native_target = prepared ? utf8(prepared->action->target) : std::u8string{};
-            const std::u8string_view logged_target = prepared ? native_target : action.target;
-            log_.write("Launch requested: label=", item.label, "; handler=", action.handler, "; target=", logged_target, ".");
         } catch (const std::exception&) {
             completion->result = {false, ERROR_NOT_ENOUGH_MEMORY, L"Cannot start a launch worker."};
             completion->ready.store(true, std::memory_order_release);
             finish_launch();
+            return;
         }
+
+        // The worker now owns completion. Use the configured target if the
+        // native target cannot be converted for the request log.
+        std::u8string native_target;
+        std::u8string_view logged_target = action.target;
+        if (prepared) {
+            try {
+                native_target = utf8(prepared->action->target);
+                logged_target = native_target;
+            } catch (const std::exception&) {}
+        }
+        log_.write("Launch requested: label=", item.label, "; handler=", action.handler, "; target=", logged_target, ".");
     }
 
     void recover_drawing()

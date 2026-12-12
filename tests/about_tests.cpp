@@ -18,6 +18,7 @@ import std;
 #include <array>
 #include <filesystem>
 #include <format>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -220,4 +221,37 @@ TEST_CASE("Clicking the disabled dock raises its About dialog without making it 
     CHECK(probe.stayed_non_topmost);
     CHECK(probe.owner_restored);
     CHECK(result == IDOK);
+}
+
+TEST_CASE("About callback failures close the dialog and restore its owner")
+{
+    const auto info = launcher::read_build_info(application());
+    const HWND owner = CreateWindowExW(WS_EX_TOPMOST, L"STATIC", L"About failure test owner", WS_OVERLAPPED,
+        0, 0, 100, 100, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    REQUIRE(owner != nullptr);
+    const struct OwnerCleanup { HWND handle; ~OwnerCleanup() { DestroyWindow(handle); } } cleanup{owner};
+
+    bool throw_on_check = false;
+    SECTION("Initialization") {}
+    SECTION("Check now") { throw_on_check = true; }
+
+    bool callback_threw = false;
+    const auto result = launcher::show_about(owner, info, [&](HWND dialog) {
+        if (!throw_on_check) {
+            callback_threw = true;
+            throw std::runtime_error("About initialization test failure");
+        }
+        // Post the click so it runs through the normal modal command path.
+        PostMessageW(dialog, WM_COMMAND, IDC_ABOUT_CHECK_NOW, 0);
+        PostMessageW(dialog, WM_COMMAND, IDOK, 0);
+    }, [&](HWND) -> bool {
+        callback_threw = true;
+        throw std::runtime_error("About check test failure");
+    });
+    const auto error = GetLastError();
+    CHECK(callback_threw);
+    CHECK(result == -1);
+    CHECK(error == ERROR_UNHANDLED_EXCEPTION);
+    CHECK(IsWindowEnabled(owner));
+    CHECK((GetWindowLongPtrW(owner, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0);
 }

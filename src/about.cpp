@@ -64,6 +64,7 @@ struct AboutContext {
     std::wstring update_status;
     std::wstring details;
     HWND dialog = nullptr;
+    bool callback_failed = false;
 };
 
 LRESULT CALLBACK about_owner(HWND owner, UINT message, WPARAM word, LPARAM parameter, UINT_PTR id, DWORD_PTR data)
@@ -100,7 +101,7 @@ LRESULT CALLBACK about_owner(HWND owner, UINT message, WPARAM word, LPARAM param
     return DefSubclassProc(owner, message, word, parameter);
 }
 
-INT_PTR CALLBACK about_dialog(HWND dialog, UINT message, WPARAM word, LPARAM parameter)
+INT_PTR CALLBACK about_dialog(HWND dialog, UINT message, WPARAM word, LPARAM parameter) noexcept try
 {
     if (message == WM_INITDIALOG) {
         auto& context = *reinterpret_cast<AboutContext*>(parameter);
@@ -149,6 +150,12 @@ INT_PTR CALLBACK about_dialog(HWND dialog, UINT message, WPARAM word, LPARAM par
         }
     }
     return FALSE;
+} catch (...) {
+    if (auto* context = reinterpret_cast<AboutContext*>(GetWindowLongPtrW(dialog, DWLP_USER))) {
+        context->callback_failed = true;
+    }
+    EndDialog(dialog, IDCANCEL);
+    return TRUE;
 }
 #endif
 
@@ -258,6 +265,10 @@ INT_PTR show_about(HWND owner, const BuildInfo& info, const std::function<void(H
     if (subclassed && IsWindow(owner)) { RemoveWindowSubclass(owner, about_owner, subclass_id); }
     if (restore_topmost && IsWindow(owner)) {
         SetWindowPos(owner, HWND_TOPMOST, 0, 0, 0, 0, topmost_flags);
+    }
+    if (context.callback_failed) {
+        SetLastError(ERROR_UNHANDLED_EXCEPTION);
+        return -1;
     }
     if (result == -1) { SetLastError(error); }
     return result;

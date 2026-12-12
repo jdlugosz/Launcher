@@ -12,6 +12,7 @@ import std;
 #include "preview-pane.hpp"
 #include "icon-browser-resource.h"
 #include "icon-browser-version.h"
+#include "launcher/jmd_files.hpp"
 #include "runtime.hpp"
 #include "sources.hpp"
 #include "../companion-appearance.hpp"
@@ -61,15 +62,6 @@ struct DestroyOwnedIcon final {
 using ButtonImages = std::unique_ptr<std::remove_pointer_t<HIMAGELIST>, DestroyImageList>;
 using OwnedIcon = std::unique_ptr<std::remove_pointer_t<HICON>, DestroyOwnedIcon>;
 
-path executable_path()
-{
-    std::wstring name(32768, L'\0');
-    const DWORD count = GetModuleFileNameW(nullptr, name.data(), static_cast<DWORD>(name.size()));
-    if (count == 0 || count == name.size()) { throw std::runtime_error("Cannot locate Icon Browser."); }
-    name.resize(count);
-    return path(name);
-}
-
 FORMATETC unicode_text()
 {
     return {CF_UNICODETEXT, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
@@ -105,16 +97,27 @@ class BrowserWindow final {
 public:
     BrowserWindow() : catalog_(executable_.parent_path()), sources_(catalog_.built_in_sources()), fixed_sources_(sources_.size())
     {
+        RuntimeSettings settings;
         try {
             settings_file_ = runtime_path();
-            auto settings = read_runtime(settings_file_);
-            startup_window_ = settings.window;
-            gallery_size_dip_ = std::clamp(settings.gallery_size_dip, double(min_gallery_dip), double(max_gallery_dip));
-            for (auto& source : settings.sources) {
-                if (find_source(source) == sources_.size()) { sources_.push_back(std::move(source)); }
-            }
-        } catch (const std::exception&) {
-            settings_file_.clear();
+            settings = read_runtime(settings_file_);
+        } catch (const std::exception& error) {
+            std::wstring detail;
+            try { detail = jmd::cvt_UTF16{}(error.what()); }
+            catch (const std::system_error&) { detail = jmd::windows_ansi_to_utf16(error.what()); }
+            const auto filename = settings_file_.empty() ? std::wstring_view(L"IconBrowser.runtime.toml") :
+                std::wstring_view(settings_file_.native());
+            settings_load_warning_ = std::format(
+                L"Could not load Icon Browser settings.\n\n{}\n{}\n\n"
+                L"Icon Browser is using defaults. Settings changes apply for this session only.",
+                filename, detail);
+            if (!settings_file_.empty()) { settings_load_warning_ += L" Fix or move the settings file, then restart Icon Browser."; }
+            return;
+        }
+        startup_window_ = settings.window;
+        gallery_size_dip_ = std::clamp(settings.gallery_size_dip, double(min_gallery_dip), double(max_gallery_dip));
+        for (auto& source : settings.sources) {
+            if (find_source(source) == sources_.size()) { sources_.push_back(std::move(source)); }
         }
     }
 
@@ -138,6 +141,9 @@ public:
         if (startup_window_ && restore_window(*startup_window_) && startup_window_->maximized &&
             (show == SW_SHOWNORMAL || show == SW_SHOW || show == SW_SHOWDEFAULT)) { show = SW_SHOWMAXIMIZED; }
         ShowWindow(window, show);
+        if (!settings_load_warning_.empty()) {
+            MessageBoxW(window, settings_load_warning_.c_str(), L"Launcher Icon Browser", MB_OK | MB_ICONWARNING);
+        }
         MSG message{};
         while (GetMessageW(&message, nullptr, 0, 0) > 0) {
             if (message.message == WM_KEYDOWN && message.wParam == VK_F1) {
@@ -433,7 +439,6 @@ private:
         for (const auto& source : sources_) { add_source_label(source); }
         SendMessageW(source_list_, LB_SETCURSEL, 0, 0);
         select_source();
-        if (settings_file_.empty()) { status(L"Could not load IconBrowser.runtime.toml."); }
         SetFocus(gallery_);
     }
 
@@ -777,7 +782,8 @@ private:
 
     void save_settings()
     {
-        if (settings_file_.empty()) { return; }
+        // Preserve the original file until the user has resolved the load failure.
+        if (!settings_load_warning_.empty()) { return; }
         try {
             if (GetFocus() == gallery_size_edit_) { commit_gallery_size(); }
             WINDOWPLACEMENT placement{sizeof(placement)};
@@ -1377,12 +1383,13 @@ private:
         return false;
     }
 
-    path executable_ = executable_path();
+    path executable_ = jmd::module_filename();
     Catalog catalog_;
     PreviewPane preview_{catalog_};
     std::vector<Source> sources_;
     const std::size_t fixed_sources_;
     path settings_file_;
+    std::wstring settings_load_warning_;
     std::optional<WindowPosition> startup_window_;
     std::vector<IconRecord> records_;
     std::vector<ScratchLine> lines_;

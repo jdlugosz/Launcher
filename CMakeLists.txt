@@ -684,8 +684,9 @@ set(ENV{TMPDIR} "$ENV{TEMP}")
     find_package(Catch2 3 CONFIG REQUIRED)
     add_executable(LauncherTests
         tests/layout_tests.cpp tests/dock_tests.cpp tests/config_storage_tests.cpp tests/file_lookup_tests.cpp tests/config_text_tests.cpp
-        tests/settings_tests.cpp tests/colors_tests.cpp tests/log_tests.cpp)
-    target_link_libraries(LauncherTests PRIVATE LauncherCore LauncherLaunch Catch2::Catch2WithMain)
+        tests/settings_tests.cpp tests/colors_tests.cpp tests/log_tests.cpp
+        tests/icon_browser_runtime_tests.cpp tools/icon-browser/runtime.cpp)
+    target_link_libraries(LauncherTests PRIVATE LauncherCore LauncherLaunch Catch2::Catch2WithMain shell32 ole32 uuid)
     launcher_use_std_module(LauncherTests)
     include(Catch)
     if(LAUNCHER_VERSION_TEST_HOOKS)

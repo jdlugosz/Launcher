@@ -10,13 +10,12 @@ import std;
 #endif
 
 #include "runtime.hpp"
-#include "launcher/jmd_text.hpp"
-
-#include "../drop-target/entry.hpp"
+#include "launcher/jmd_files.hpp"
 
 #include <toml++/toml.hpp>
 
 #include <cmath>
+#include <format>
 #include <fstream>
 #include <limits>
 
@@ -25,15 +24,15 @@ namespace {
 
 using std::filesystem::path;
 
-constexpr std::pair<SourceKind, std::string_view> source_kinds[] = {
-    {SourceKind::file, "file"}, {SourceKind::directory, "directory"}, {SourceKind::shell_item, "shell"}
+constexpr std::pair<SourceKind, std::u8string_view> source_kinds[] = {
+    {SourceKind::file, u8"file"}, {SourceKind::directory, u8"directory"}, {SourceKind::shell_item, u8"shell"}
 };
 
 std::optional<Source> read_source(const toml::node& entry)
 {
     const auto* table = entry.as_table();
     if (!table) { return std::nullopt; }
-    const auto kind = (*table)["kind"].value_or(std::string_view{});
+    const auto kind = (*table)["kind"].value_or(std::u8string_view{});
     const auto label = (*table)["label"].value_or(std::u8string_view{});
     const auto address = (*table)["location"].value_or(std::u8string_view{});
     if (label.empty() || address.empty() || label.contains(u8'\0') || address.contains(u8'\0')) { return std::nullopt; }
@@ -66,21 +65,14 @@ std::optional<WindowPosition> read_position(const toml::table& document)
 
 path runtime_path()
 {
-    PWSTR folder = nullptr;
-    const HRESULT result = SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_DONT_VERIFY, nullptr, &folder);
-    const drop::TaskString owned(folder);
-    if (FAILED(result) || !owned) { throw std::runtime_error("Cannot locate local AppData."); }
-    return path(owned.get()) / L"Długosz" / L"Launcher" / L"IconBrowser.runtime.toml";
+    return jmd::known_folder(FOLDERID_LocalAppData, KF_FLAG_DONT_VERIFY) / LR"(Długosz\Launcher\IconBrowser.runtime.toml)";
 }
 
-RuntimeSettings read_runtime(const path& file)
+RuntimeSettings read_runtime(const path& file) try
 {
-    std::ifstream input(file, std::ios::binary);
-    if (!input) {
-        if (!std::filesystem::exists(file)) { return {}; }
-        throw std::runtime_error("Cannot read the Icon Browser runtime file.");
-    }
-    const auto document = toml::parse(input);
+    const auto text = jmd::TextSource::from_file(file).try_load();
+    if (!text) { return {}; }
+    const auto document = toml::parse(std::u8string_view(*text));
     RuntimeSettings settings;
     const auto zoom = document["gallery_size_dip"].value_or(settings.gallery_size_dip);
     if (std::isfinite(zoom) && zoom > 0) { settings.gallery_size_dip = zoom; }
@@ -91,6 +83,10 @@ RuntimeSettings read_runtime(const path& file)
         }
     }
     return settings;
+} catch (const toml::parse_error& error) {
+    const auto position = error.source().begin;
+    throw std::runtime_error(std::format("Invalid TOML at line {}, column {}. {}",
+        position.line, position.column, error.description()));
 }
 
 void write_runtime(const path& file, std::span<const Source> sources,

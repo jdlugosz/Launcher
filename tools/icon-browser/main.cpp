@@ -238,12 +238,12 @@ private:
         }
         HRESULT STDMETHODCALLTYPE Drop(IDataObject* data, DWORD, POINTL, DWORD* effect) override
         {
-            const DWORD offered = *effect;
+            const DWORD allowed = drop::drop_effect(*effect, accepted_);
             *effect = DROPEFFECT_NONE;
-            accepted_ = false;
-            owner_.set_drop_active(false);
+            DragLeave();
+            if (allowed == DROPEFFECT_NONE) { return S_OK; }
             try {
-                if (owner_.open_drop(data)) { *effect = drop::drop_effect(offered, true); }
+                if (owner_.open_drop(data)) { *effect = allowed; }
             } catch (const std::exception&) {
                 owner_.status(L"This drop could not be opened.");
             }
@@ -1339,26 +1339,31 @@ private:
     {
         DWORD count{};
         if (FAILED(items->GetCount(&count))) { return false; }
-        bool added = false;
+        std::optional<std::size_t> last_opened;
         for (DWORD index = 0; index < count; ++index) {
             ComPtr<IShellItem> item;
-            if (SUCCEEDED(items->GetItemAt(index, item.GetAddressOf()))) {
+            if (FAILED(items->GetItemAt(index, item.GetAddressOf())) || !item) { continue; }
+            try {
                 if (auto source = source_from_item(item.Get())) {
-                    open_source(std::move(*source));
-                    added = true;
+                    last_opened = add_source(std::move(*source));
                 }
+            } catch (const std::exception&) {
+                // Each accepted source stays available if another item fails.
             }
         }
-        return added;
+        if (!last_opened) { return false; }
+        show_source(*last_opened);
+        return true;
     }
 
     void show_source(std::size_t index)
     {
         SendMessageW(source_list_, LB_SETCURSEL, index, 0);
-        select_source();
+        try { select_source(); }
+        catch (const std::exception&) { status(L"Could not update the gallery for this source."); }
     }
 
-    void open_source(Source source)
+    std::size_t add_source(Source source)
     {
         const auto index = find_source(source);
         if (index == sources_.size()) {
@@ -1366,7 +1371,7 @@ private:
             try { add_source_label(sources_.back()); }
             catch (...) { sources_.pop_back(); throw; }
         }
-        show_source(index);
+        return index;
     }
 
     bool open_drop(IDataObject* data)
@@ -1376,7 +1381,7 @@ private:
             return true;
         }
         if (auto source = source_from_address(dropped_text(data))) {
-            open_source(std::move(*source));
+            show_source(add_source(std::move(*source)));
             return true;
         }
         status(L"Drop a file, folder, full path, or supported Shell item.");

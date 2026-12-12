@@ -52,6 +52,7 @@ public:
     std::filesystem::path exact_path(const std::filesystem::path& name) const;
     std::filesystem::path runtime_path(const std::filesystem::path& configuration) const;
     void write_text(const std::filesystem::path& name, std::string_view text) const;
+    void write_text(const std::filesystem::path& name, std::u8string_view text) const;
     std::ofstream open_output(const std::filesystem::path& name, bool append = false) const;
     template<class Opener>
     decltype(auto) open_exact(const std::filesystem::path& name, Opener&& opener) const {

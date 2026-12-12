@@ -289,7 +289,7 @@ launcher::NativeLaunchAction filesystem_log_action(const std::filesystem::path& 
     return action;
 }
 
-std::filesystem::path write_adobe_cc_report(std::string_view text, std::filesystem::path destination = {})
+std::filesystem::path write_adobe_cc_report(std::u8string_view text, std::filesystem::path destination = {})
 {
     if (destination.empty()) {
         const auto temporary = std::filesystem::temp_directory_path();
@@ -301,7 +301,7 @@ std::filesystem::path write_adobe_cc_report(std::string_view text, std::filesyst
     }
     std::ofstream output(destination, std::ios::binary | std::ios::trunc);
     output.exceptions(std::ios::failbit | std::ios::badbit);
-    output << "\xEF\xBB\xBF" << text;
+    output << "\xEF\xBB\xBF" << jmd::operator+(text);
     output.close();
     return destination;
 }
@@ -6191,7 +6191,7 @@ private:
                     } else if (reveal) {
                         completion->result = launcher::reveal_launch_target(*launch.action, 0);
                     } else {
-                        completion->result = launcher::launch_prepared_action(*launch.action, 0, jmd::operator+(verb), editor ? &*editor : nullptr);
+                        completion->result = launcher::launch_prepared_action(*launch.action, 0, verb, editor ? &*editor : nullptr);
                     }
                 } catch (...) {
                     completion->result.error_code = ERROR_GEN_FAILURE;
@@ -7392,21 +7392,20 @@ private:
 
     void save_window_snapshot(IWICBitmapSource* image, UINT dpi)
     {
-        PWSTR pictures = nullptr;
-        HRESULT result = SHGetKnownFolderPath(FOLDERID_Pictures, KF_FLAG_DEFAULT, nullptr, &pictures);
+        HRESULT result = E_FAIL;
         std::filesystem::path written;
         try {
-            if (SUCCEEDED(result)) {
-                const auto directory = std::filesystem::path(pictures) / L"Launcher";
-                SYSTEMTIME time{};
-                GetLocalTime(&time);
-                result = launcher::save_snapshot_png(wic_factory_.Get(), image, directory, dpi, time, written, files_);
-            }
+            const auto directory = jmd::known_folder(FOLDERID_Pictures, KF_FLAG_DEFAULT) / L"Launcher";
+            SYSTEMTIME time{};
+            GetLocalTime(&time);
+            result = launcher::save_snapshot_png(wic_factory_.Get(), image, directory, dpi, time, written, files_);
+        } catch (const std::system_error& error) {
+            log_.write("Window snapshot failed: ", error.what());
+            result = HRESULT_FROM_WIN32(error.code().value());
         } catch (const std::exception& error) {
             log_.write("Window snapshot failed: ", error.what());
             result = E_FAIL;
         }
-        CoTaskMemFree(pictures);
         if (FAILED(result)) {
             log_.result("Window snapshot failed", result);
             MessageBoxW(window_, L"The window snapshot could not be saved in Pictures\\Launcher. See launcher.log for details.",

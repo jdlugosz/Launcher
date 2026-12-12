@@ -568,11 +568,11 @@ endif()
 
 add_library(LauncherAbout STATIC src/about.cpp)
 target_include_directories(LauncherAbout PUBLIC include PRIVATE resources)
-target_link_libraries(LauncherAbout PUBLIC LauncherOptions PRIVATE version user32 gdi32 comctl32)
+target_link_libraries(LauncherAbout PUBLIC LauncherOptions PRIVATE LauncherFileAccess version user32 gdi32 comctl32)
 launcher_use_windows_pch(LauncherAbout)
 launcher_use_std_module(LauncherAbout)
 if(LAUNCHER_USE_JMD_MODULES)
-    jmd_use_modules(LauncherAbout about)
+    jmd_use_modules(LauncherAbout PUBLIC about)
     target_compile_definitions(LauncherAbout PRIVATE LAUNCHER_USE_JMD_MODULES=1)
 endif()
 

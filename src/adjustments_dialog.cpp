@@ -6,6 +6,9 @@
 #if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
 #include "launcher/std_header_macros.hh"
 import std;
+#if defined(LAUNCHER_USE_JMD_MODULES)
+import jmd.dialog;
+#endif
 #include "launcher/seenthemall.hh"
 #endif
 
@@ -55,6 +58,7 @@ struct DialogContext {
     RuntimeAdjustments preview;
     const AdjustmentCallbacks& callbacks;
     HWND owner{};
+    HWND active_dialog{};
     bool initializing = true;
     bool restored = false;
     PresetAction preset_action = PresetAction::none;
@@ -370,6 +374,7 @@ INT_PTR CALLBACK dialog_proc(HWND dialog, UINT message, WPARAM word, LPARAM para
         if (message == WM_INITDIALOG) {
             context = reinterpret_cast<DialogContext*>(parameter);
             SetWindowLongPtrW(dialog, DWLP_USER, reinterpret_cast<LONG_PTR>(context));
+            context->active_dialog = dialog;
             if (context->callbacks.dialog_window) {
                 context->callbacks.dialog_window(dialog);
             }
@@ -486,6 +491,7 @@ INT_PTR CALLBACK dialog_proc(HWND dialog, UINT message, WPARAM word, LPARAM para
             }
             return TRUE;
         case WM_NCDESTROY:
+            context->active_dialog = nullptr;
             if (context->callbacks.dialog_window) {
                 context->callbacks.dialog_window(nullptr);
             }
@@ -514,8 +520,13 @@ INT_PTR show_adjustments_dialog(HINSTANCE instance, HWND owner,
         return -1;
     }
     DialogContext context{initial, initial, callbacks, owner};
+#if defined(LAUNCHER_USE_JMD_MODULES) && !defined(__INTELLISENSE__)
+    const INT_PTR result = jmd::show_modal_dialog(owner, instance, MAKEINTRESOURCEW(IDD_ADJUSTMENTS),
+        dialog_proc, reinterpret_cast<LPARAM>(&context), context.active_dialog);
+#else
     const INT_PTR result = DialogBoxParamW(instance, MAKEINTRESOURCEW(IDD_ADJUSTMENTS),
         owner, dialog_proc, reinterpret_cast<LPARAM>(&context));
+#endif
     if (callbacks.dialog_window) {
         callbacks.dialog_window(nullptr);
     }

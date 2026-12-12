@@ -81,7 +81,7 @@ std::optional<AdobeCCInstallation> adobe_cc_latest(
 
 // UTF-8 TOML tab, with explanatory comments and one entry per discovered family
 // (plus a Beta-only entry when present). Empty targets produces a utility report.
-std::string adobe_cc_tab_report(std::span<const AdobeCCInstallation> installations,
+std::u8string adobe_cc_tab_report(std::span<const AdobeCCInstallation> installations,
     std::span<const std::wstring> unmatched_targets = {}, std::span<const std::wstring> configured_roots = {});
 
 } // namespace launcher

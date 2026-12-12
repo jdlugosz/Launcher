@@ -171,6 +171,7 @@ struct Layout {
 
 // Text and labels remain UTF-8; native UI code converts at the API boundary.
 Configuration parse_configuration(std::string_view source);
+Configuration parse_configuration(std::u8string_view source);
 Configuration load_configuration(const std::filesystem::path& path);
 
 struct ConfigurationFiles {

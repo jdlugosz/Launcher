@@ -15,6 +15,7 @@ import jmd.updater;
 #include "updater_integration.hpp"
 #include "updater_settings.hpp"
 #include "launcher/file_lookup.hpp"
+#include "launcher/jmd_files.hpp"
 #include "launcher/launch.hpp"
 #include "launcher_resource.h"
 #include "win32/window_text_reply.hpp"
@@ -116,11 +117,10 @@ struct RegisteredUpdater {
     bool publisher_cli = false;
 };
 
-fs::path known_folder(REFKNOWNFOLDERID id) {
-    PWSTR text = nullptr;
-    const auto result = SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY, nullptr, &text);
-    const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> storage(text, CoTaskMemFree);
-    return SUCCEEDED(result) && text ? fs::path(text) : fs::path{};
+fs::path known_folder(REFKNOWNFOLDERID id) try {
+    return jmd::known_folder(id, KF_FLAG_DONT_VERIFY);
+} catch (const std::system_error&) {
+    return {};
 }
 
 bool equal_ordinal(std::wstring_view left, std::wstring_view right) noexcept {
@@ -236,24 +236,18 @@ bool start_updater(const RegisteredUpdater& updater, const InstallScope& scope, 
     return start_process(updater.executable, arguments, 0, nullptr, process_id && GetForegroundWindow() == owner) != nullptr;
 }
 
-bool stage_bootstrap(StagedBootstrap& staged) {
-    const HRSRC source = FindResourceW(nullptr, MAKEINTRESOURCEW(IDR_UPDATER_BOOTSTRAP), RT_RCDATA);
-    if (!source) { return false; }
-    const DWORD size = SizeofResource(nullptr, source);
-    const HGLOBAL loaded = LoadResource(nullptr, source);
-    const auto* content = loaded ? LockResource(loaded) : nullptr;
-    if (!size || !content) { return false; }
+bool stage_bootstrap(StagedBootstrap& staged) try {
+    const jmd::Resource<> source(nullptr, static_cast<WORD>(IDR_UPDATER_BOOTSTRAP));
+    if (!source.size_bytes()) { return false; }
 
-    wchar_t temporary[32768];
-    const DWORD length = GetTempPathW(static_cast<DWORD>(std::size(temporary)), temporary);
     GUID unique{};
     wchar_t identifier[39];
     constexpr int identifier_size = static_cast<int>(std::size(identifier));
-    if (!length || length >= std::size(temporary) || FAILED(CoCreateGuid(&unique)) ||
+    if (FAILED(CoCreateGuid(&unique)) ||
             StringFromGUID2(unique, identifier, identifier_size) != identifier_size) {
         return false;
     }
-    auto directory = fs::path(temporary) / (L"Dlugosz-Updater-" + std::wstring(identifier + 1, 36));
+    auto directory = jmd::temp_directory() / (L"Dlugosz-Updater-" + std::wstring(identifier + 1, 36));
     auto script = directory / bootstrap_name;
     auto installer = directory / L"SharedUpdaterClient-Setup.exe";
     if (!CreateDirectoryW(directory.c_str(), nullptr)) { return false; }
@@ -265,7 +259,9 @@ bool stage_bootstrap(StagedBootstrap& staged) {
     if (file == INVALID_HANDLE_VALUE) { return false; }
     const Handle storage(file, CloseHandle);
     DWORD written = 0;
-    return WriteFile(file, content, size, &written, nullptr) && written == size;
+    return WriteFile(file, source.data(), source.size_bytes(), &written, nullptr) && written == source.size_bytes();
+} catch (const std::system_error&) {
+    return false;
 }
 
 std::wstring bootstrap_environment(const fs::path& script, const fs::path& modules) {
@@ -297,11 +293,8 @@ std::wstring bootstrap_environment(const fs::path& script, const fs::path& modul
     return block;
 }
 
-Handle start_bootstrap(const fs::path& script, const InstallScope& scope) {
-    wchar_t system[32768];
-    const UINT length = GetSystemDirectoryW(system, static_cast<UINT>(std::size(system)));
-    if (length == 0 || length >= std::size(system)) { return Handle(nullptr, CloseHandle); }
-    const auto inbox = fs::path(system) / L"WindowsPowerShell" / L"v1.0";
+Handle start_bootstrap(const fs::path& script, const InstallScope& scope) try {
+    const auto inbox = jmd::system_directory() / LR"(WindowsPowerShell\v1.0)";
     auto environment = bootstrap_environment(script, inbox / L"Modules");
     if (environment.empty()) { return Handle(nullptr, CloseHandle); }
     std::wstring arguments = L"-NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned "
@@ -309,6 +302,8 @@ Handle start_bootstrap(const fs::path& script, const InstallScope& scope) {
     arguments += scope.registry == HKEY_LOCAL_MACHINE ? L"PerMachine" : L"PerUser";
     arguments += L"; exit $LASTEXITCODE } catch [System.Management.Automation.PSSecurityException] { exit 12 } catch { exit 1 }\"";
     return start_process(inbox / L"powershell.exe", arguments, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, environment.data());
+} catch (const std::system_error&) {
+    return Handle(nullptr, CloseHandle);
 }
 
 void CALLBACK finish_bootstrap(PTP_CALLBACK_INSTANCE, void* context) noexcept {

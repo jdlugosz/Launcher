@@ -13,6 +13,7 @@ import jmd.about;
 #endif
 
 #include "launcher/about.hpp"
+#include "launcher/jmd_files.hpp"
 #include "launcher_resource.h"
 
 #include <cstddef>
@@ -191,13 +192,7 @@ BuildInfo read_build_info(const std::filesystem::path& executable)
 
 const BuildInfo& current_build_info()
 {
-    static const auto info = [] {
-        const DWORD capacity = 32'769;
-        wchar_t path[capacity];
-        const auto length = GetModuleFileNameW(nullptr, path, capacity);
-        if (length == 0) { throw std::runtime_error("Cannot locate the running executable."); }
-        return read_build_info(std::filesystem::path(path, path + length));
-    }();
+    static const auto info = read_build_info(jmd::module_filename());
     return info;
 }
 

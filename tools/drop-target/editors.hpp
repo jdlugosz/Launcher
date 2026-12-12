@@ -5,6 +5,8 @@
 
 #include <windows.h>
 
+#include "launcher/jmd_files.hpp"
+
 #include <string>
 #include <string_view>
 #include <utility>
@@ -27,17 +29,6 @@ inline std::wstring editor_path(std::wstring path) {
     return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY) ? path : std::wstring{};
 }
 
-inline std::wstring registered_editor(const wchar_t* executable, HKEY root, REGSAM view) {
-    const std::wstring key = L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\" + std::wstring(executable);
-    const DWORD flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | view;
-    DWORD bytes = 0;
-    if (RegGetValueW(root, key.c_str(), nullptr, flags, nullptr, nullptr, &bytes) != ERROR_SUCCESS || bytes > 65536) { return {}; }
-    std::wstring path(bytes / sizeof(wchar_t) + 1, L'\0');
-    if (RegGetValueW(root, key.c_str(), nullptr, flags, nullptr, path.data(), &bytes) != ERROR_SUCCESS) { return {}; }
-    path.resize(path.find(L'\0'));
-    return editor_path(std::move(path));
-}
-
 inline std::wstring environment_value(const wchar_t* name) {
     const DWORD size = GetEnvironmentVariableW(name, nullptr, 0);
     if (!size) { return {}; }
@@ -58,10 +49,8 @@ inline std::wstring editor_on_path(const wchar_t* executable, const std::wstring
 }
 
 inline std::wstring find_editor(const wchar_t* executable) {
-    for (const HKEY root : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
-        for (const REGSAM view : {RRF_SUBKEY_WOW6464KEY, RRF_SUBKEY_WOW6432KEY}) {
-            if (auto path = registered_editor(executable, root, view); !path.empty()) { return path; }
-        }
+    if (const auto registered = jmd::registered_application(executable); !registered.empty()) {
+        if (auto path = editor_path(registered.native()); !path.empty()) { return path; }
     }
     if (auto path = editor_on_path(executable, environment_value(L"PATH")); !path.empty()) { return path; }
     // ZIP/portable editions need not register anything; cover common locations too.

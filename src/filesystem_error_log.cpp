@@ -47,52 +47,35 @@ struct LocalMemoryDeleter {
     void operator()(wchar_t* value) const noexcept { LocalFree(value); }
 };
 
-void append_utf8(std::string& destination, std::uint32_t value) {
-    if (value < 0x80) { destination += static_cast<char>(value); }
-    else if (value < 0x800) {
-        destination += static_cast<char>(0xc0 | (value >> 6));
-        destination += static_cast<char>(0x80 | (value & 0x3f));
-    } else if (value < 0x10000) {
-        destination += static_cast<char>(0xe0 | (value >> 12));
-        destination += static_cast<char>(0x80 | ((value >> 6) & 0x3f));
-        destination += static_cast<char>(0x80 | (value & 0x3f));
-    } else {
-        destination += static_cast<char>(0xf0 | (value >> 18));
-        destination += static_cast<char>(0x80 | ((value >> 12) & 0x3f));
-        destination += static_cast<char>(0x80 | ((value >> 6) & 0x3f));
-        destination += static_cast<char>(0x80 | (value & 0x3f));
-    }
-}
-
-void append_escaped_unit(std::string& destination, std::uint32_t value) {
-    constexpr std::string_view digits = "0123456789abcdef";
-    destination += "\\u";
+void append_escaped_unit(std::wstring& destination, std::uint16_t value) {
+    constexpr std::wstring_view digits = L"0123456789abcdef";
+    destination += L"\\u";
     for (int shift = 12; shift >= 0; shift -= 4) { destination += digits[(value >> shift) & 0xf]; }
 }
 
-std::string json_string(std::wstring_view value) {
-    std::string result = "\"";
+std::u8string json_string(std::wstring_view value) {
+    std::wstring escaped = L"\"";
     for (std::size_t index = 0; index < value.size(); ++index) {
         const auto unit = static_cast<std::uint16_t>(value[index]);
-        if (unit == L'"' || unit == L'\\') { result += '\\'; result += static_cast<char>(unit); }
-        else if (unit < 0x20 || (unit >= 0x7f && unit <= 0x9f)) { append_escaped_unit(result, unit); }
+        if (unit == L'"' || unit == L'\\') { escaped += L'\\'; escaped += value[index]; }
+        else if (unit < 0x20 || (unit >= 0x7f && unit <= 0x9f)) { append_escaped_unit(escaped, unit); }
         else if (unit >= 0xd800 && unit <= 0xdbff) {
             if (index + 1 < value.size()) {
                 const auto low = static_cast<std::uint16_t>(value[index + 1]);
                 if (low >= 0xdc00 && low <= 0xdfff) {
-                    append_utf8(result, 0x10000u + ((unit - 0xd800u) << 10) + low - 0xdc00u);
-                    ++index;
+                    escaped += value[index];
+                    escaped += value[++index];
                     continue;
                 }
             }
             // Windows paths are UTF-16 code-unit strings. Preserve an unpaired
             // surrogate in JSON rather than losing it to a replacement glyph.
-            append_escaped_unit(result, unit);
-        } else if (unit >= 0xdc00 && unit <= 0xdfff) { append_escaped_unit(result, unit); }
-        else { append_utf8(result, unit); }
+            append_escaped_unit(escaped, unit);
+        } else if (unit >= 0xdc00 && unit <= 0xdfff) { append_escaped_unit(escaped, unit); }
+        else { escaped += value[index]; }
     }
-    result += '"';
-    return result;
+    escaped += L'"';
+    return jmd::cvt_UTF8{}(escaped);
 }
 
 std::wstring generic_message(const std::error_code& error) {
@@ -118,16 +101,16 @@ std::wstring windows_message(const std::error_code& error) {
     return message;
 }
 
-std::string record_for(const TargetScanDiagnostic& diagnostic) {
+std::u8string record_for(const TargetScanDiagnostic& diagnostic) {
     SYSTEMTIME now{};
     GetSystemTime(&now);
     const auto timestamp = std::format("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
         now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, now.wMilliseconds);
     const bool native = diagnostic.error.category() == std::system_category();
     const auto code = native ? std::to_string(static_cast<DWORD>(diagnostic.error.value())) : std::to_string(diagnostic.error.value());
-    return std::format("{{\"timestamp\":\"{}\",\"path\":{},\"error_category\":\"{}\",\"error_code\":{},\"error_text\":{}}}\n",
-        timestamp, json_string(diagnostic.path.native()), native ? "Win32" : "generic", code,
-        json_string(native ? windows_message(diagnostic.error) : generic_message(diagnostic.error)));
+    return jmd::to_u8string(std::format("{{\"timestamp\":\"{}\",\"path\":{},\"error_category\":\"{}\",\"error_code\":{},\"error_text\":{}}}\n",
+        timestamp, jmd::operator+(json_string(diagnostic.path.native())), native ? "Win32" : "generic", code,
+        jmd::operator+(json_string(native ? windows_message(diagnostic.error) : generic_message(diagnostic.error)))));
 }
 
 } // namespace
@@ -147,7 +130,7 @@ bool FilesystemErrorLog::append(std::span<const TargetScanDiagnostic> diagnostic
         const auto path = files_.exact_path(path_);
         for (const auto& diagnostic : diagnostics) {
             if (is_external_filesystem_error(diagnostic)
-                && !jmd::append_rotating_log(path, record_for(diagnostic), {.maximum_bytes = maximum_bytes_})) { return false; }
+                && !jmd::append_rotating_log(path, jmd::operator+(record_for(diagnostic)), {.maximum_bytes = maximum_bytes_})) { return false; }
         }
         return true;
     } catch (...) { return false; }

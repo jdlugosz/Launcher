@@ -13,6 +13,7 @@ import launcher.icons;
 #endif
 
 #include "launcher/pending_overlay.hpp"
+#include "launcher/jmd_files.hpp"
 #include "../resources/pending_overlay_resource.h"
 
 #include <cmath>
@@ -34,13 +35,13 @@ HRESULT render_pending_overlay(IWICImagingFactory* factory, float logical_icon_e
     const auto id = static_cast<WORD>(IDR_PENDING_BLINDS_4 + pending_overlay_slats(logical_icon_extent) - 4);
     // Borrow only this process's embedded artwork: no path, Shell provider or
     // external resource module is consulted during drawing/cache preparation.
-    const auto resource = FindResourceW(nullptr, MAKEINTRESOURCEW(id), L"LAUNCHER_PENDING_SVG");
-    if (!resource) { return HRESULT_FROM_WIN32(GetLastError()); }
-    const auto size = SizeofResource(nullptr, resource);
-    const auto data = LoadResource(nullptr, resource);
-    const auto bytes = data ? LockResource(data) : nullptr;
-    if (!bytes || size == 0) { return E_FAIL; }
-    return render_svg_data(factory, std::string_view(static_cast<const char*>(bytes), size), physical_size, output);
+    try {
+        const jmd::Resource<char> resource(nullptr, id, L"LAUNCHER_PENDING_SVG");
+        if (!resource.size_bytes()) { return E_FAIL; }
+        return render_svg_data(factory, std::string_view(resource.data(), resource.size_bytes()), physical_size, output);
+    } catch (const std::system_error& error) {
+        return HRESULT_FROM_WIN32(error.code().value());
+    }
 }
 
 } // namespace launcher

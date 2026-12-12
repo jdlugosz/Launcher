@@ -1025,6 +1025,11 @@ Configuration parse_configuration(string_view source) {
     return read_configuration_files(config_text_builder::from_text(source).parse(), FileLookup({}, {}), false).configuration;
 }
 
+Configuration parse_configuration(u8string_view source) {
+    return read_configuration_files(config_text_builder::from_text(u8string(source)).parse(),
+        FileLookup({}, {}), false).configuration;
+}
+
 Configuration load_configuration(const std::filesystem::path& path) {
     return load_configuration_files(path, {}, {}).configuration;
 }

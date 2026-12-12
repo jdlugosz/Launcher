@@ -9,7 +9,7 @@ import std;
 #include "launcher/seenthemall.hh"
 #endif
 
-#include "launcher/jmd_text.hpp"
+#include "launcher/jmd_files.hpp"
 
 #include "catalog.hpp"
 #include "../drop-target/entry.hpp"
@@ -188,12 +188,13 @@ Catalog::~Catalog() = default;
 std::vector<Source> Catalog::built_in_sources() const
 {
     std::vector<Source> result{{L"Launcher stock", SourceKind::stock_collection, {}, {}}};
-    wchar_t system[MAX_PATH]{};
-    const UINT size = GetSystemDirectoryW(system, MAX_PATH);
-    if (size > 0 && size < MAX_PATH) {
+    try {
+        const auto system = jmd::system_directory();
         for (const auto* file : {L"imageres.dll", L"shell32.dll"}) {
-            result.push_back({file, SourceKind::file, path(system) / file, std::wstring(L"%SystemRoot%\\System32\\") + file});
+            result.push_back({file, SourceKind::file, system / file, std::wstring(L"%SystemRoot%\\System32\\") + file});
         }
+    } catch (const std::system_error&) {
+        // Launcher stock remains available without the Windows library entries.
     }
     return result;
 }

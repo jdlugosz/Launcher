@@ -109,7 +109,7 @@ fs::path seed_file(const fs::path& configuration_path, const std::function<std::
     const auto staging_path = staging.configuration_path();
     // A new ordinary file is editable even if the source template is read-only.
     // Neither the bundled source nor an existing configuration is modified.
-    lookup.write_text(staging_path, jmd::operator+(contents()));
+    lookup.write_text(staging_path, contents());
     if (before_publish) { before_publish(); }
     if (configuration) {
         const auto loaded = load_configuration_files(staging_path, lookup);

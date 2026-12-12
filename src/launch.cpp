@@ -172,14 +172,20 @@ std::wstring environment_value(const wchar_t* name) {
     return value;
 }
 
-std::wstring system_directory(bool windows) {
+fs::path windows_directory() {
     const UINT capacity = 32'769;
     wchar_t value[capacity];
-    const auto written = windows ? GetWindowsDirectoryW(value, capacity) : GetSystemDirectoryW(value, capacity);
+    const auto written = GetWindowsDirectoryW(value, capacity);
     if (written == 0 || written >= capacity) {
         return {};
     }
-    return {value, value + written};
+    return fs::path(value, value + written);
+}
+
+fs::path system_directory() try {
+    return jmd::system_directory();
+} catch (const std::system_error&) {
+    return {};
 }
 
 LaunchResult failure(DWORD code, std::wstring prefix) {
@@ -380,13 +386,11 @@ fs::path lookup_executable(const NativeLaunchAction& action) {
         if (auto found = in_directory(base); !found.empty()) {
             return found;
         }
-        for (const bool windows : {true, false}) {
-            const auto directory = system_directory(windows);
-            if (!directory.empty()) {
-                if (auto found = in_directory(fs::path(directory)); !found.empty()) {
-                    return found;
-                }
-            }
+        if (const auto directory = windows_directory(); !directory.empty()) {
+            if (auto found = in_directory(directory); !found.empty()) { return found; }
+        }
+        if (const auto directory = system_directory(); !directory.empty()) {
+            if (auto found = in_directory(directory); !found.empty()) { return found; }
         }
         const auto path = environment_value(L"PATH");
         bool quoted = false;
@@ -608,7 +612,7 @@ LaunchResult show_target_properties(const NativeLaunchAction& action, std::uintp
 }
 
 LaunchResult launch_prepared_action(const NativeLaunchAction& resolved,
-    std::uintptr_t owner_window, std::string_view verb, const ConfigurationEditor* editor) {
+    std::uintptr_t owner_window, std::u8string_view verb, const ConfigurationEditor* editor) {
     if (resolved.use_configuration_editor) {
         if (!verb.empty()) { return failure(ERROR_NOT_SUPPORTED, L"Editor actions do not support Shell verbs."); }
         return edit_configuration_file(editor ? *editor : ConfigurationEditor{}, resolved.working_directory,
@@ -658,7 +662,7 @@ LaunchResult launch_prepared_action(const NativeLaunchAction& resolved,
 }
 
 LaunchResult launch_action(const LaunchAction& action,
-    const fs::path& configuration_directory, std::uintptr_t owner_window, std::string_view verb) {
+    const fs::path& configuration_directory, std::uintptr_t owner_window, std::u8string_view verb) {
     const auto prepared = prepare_launch_action(action, configuration_directory);
     if (!prepared.result.success) { return prepared.result; }
     return launch_prepared_action(*prepared.action, owner_window, verb);
@@ -712,9 +716,9 @@ LaunchResult edit_configuration_file(const ConfigurationEditor& editor,
             return result;
         }
     }
-    const auto system = system_directory(false);
+    const auto system = system_directory();
     auto result = system.empty() ? failure(ERROR_PATH_NOT_FOUND, L"Cannot locate Windows Notepad.") :
-        start(fs::path(system) / L"notepad.exe", file_argument);
+        start(system / L"notepad.exe", file_argument);
     if (!notice.empty()) {
         result.message = std::move(notice) + L"\n" + (result.success ? L"Opened the file in Notepad." : result.message);
     }

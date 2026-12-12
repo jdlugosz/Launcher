@@ -23,7 +23,6 @@ import std;
 #include <memory>
 #include <optional>
 #include <span>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -508,14 +507,10 @@ TargetVersionScanResult scan_adobe_cc_detailed(std::filesystem::path root, Targe
         return normalization_failure({}, std::make_error_code(std::errc::invalid_argument), limits);
     }
     if (root.empty()) {
-        PWSTR folder = nullptr;
-        const HRESULT status = SHGetKnownFolderPath(FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, nullptr, &folder);
-        std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> owned_folder(folder, CoTaskMemFree);
-        if (FAILED(status) || !folder) {
-            return normalization_failure({}, {FAILED(status) ? static_cast<int>(status) : ERROR_PATH_NOT_FOUND,
-                std::system_category()}, limits);
+        try { root = jmd::known_folder(FOLDERID_ProgramFiles, KF_FLAG_DEFAULT) / L"Adobe"; }
+        catch (const std::system_error& error) {
+            return normalization_failure({}, error.code(), limits);
         }
-        root = std::filesystem::path(folder) / L"Adobe";
     }
     std::error_code error;
     if (root.native().find(L'\0') != std::wstring::npos || has_target_wildcards(root.native())) {
@@ -642,7 +637,7 @@ std::optional<AdobeCCInstallation> adobe_cc_latest(
     return *newest;
 }
 
-std::string adobe_cc_tab_report(std::span<const AdobeCCInstallation> installations, std::span<const std::wstring> unmatched_targets,
+std::u8string adobe_cc_tab_report(std::span<const AdobeCCInstallation> installations, std::span<const std::wstring> unmatched_targets,
         std::span<const std::wstring> configured_roots) {
     jmd::cvt_UTF8 encode;
     // Format a single-line TOML string from Windows UTF-16. Consume the view
@@ -652,32 +647,32 @@ std::string adobe_cc_tab_report(std::span<const AdobeCCInstallation> installatio
     // basic string, with backslashes and double quotes escaped and controls
     // written as \u00XX.
     const auto quote = [&encode](std::wstring_view wide) {
-        const auto text = jmd::operator+(encode(wide));
-        if (std::ranges::none_of(text, [](unsigned char unit) {
-                return unit == '\'' || (unit < 0x20 && unit != '\t') || unit == 0x7f;
+        const auto text = encode(wide);
+        if (std::ranges::none_of(text, [](char8_t unit) {
+                return unit == u8'\'' || (unit < 0x20 && unit != u8'\t') || unit == 0x7f;
             })) {
-            std::string literal = "'";
+            std::u8string literal = u8"'";
             literal += text;
-            literal += '\'';
+            literal += u8'\'';
             return literal;
         }
-        std::string result = "\"";
-        constexpr char hex[] = "0123456789ABCDEF";
+        std::u8string result = u8"\"";
+        constexpr char8_t hex[] = u8"0123456789ABCDEF";
         for (const auto byte : text) {
-            const auto unit = static_cast<unsigned char>(byte);
-            if (byte == '\\' || byte == '"') { result += '\\'; result += byte; }
-            else if (unit < 0x20 || unit == 0x7f) { result += "\\u00"; result += hex[unit >> 4]; result += hex[unit & 15]; }
+            if (byte == u8'\\' || byte == u8'"') { result += u8'\\'; result += byte; }
+            else if (byte < 0x20 || byte == 0x7f) { result += u8"\\u00"; result += hex[byte >> 4]; result += hex[byte & 15]; }
             else { result += byte; }
         }
-        result += '"';
+        result += u8'"';
         return result;
     };
-    std::ostringstream output;
-    output << "# Launcher: installed Adobe Creative Cloud applications.\n";
+    std::u8string output = u8"# Launcher: installed Adobe Creative Cloud applications.\n";
     for (const auto& target : unmatched_targets) {
-        output << "# No discovered AdobeCC application matches target = " << quote(target) << ".\n";
+        output += u8"# No discovered AdobeCC application matches target = ";
+        output += quote(target);
+        output += u8".\n";
     }
-    output << "# Below is the complete discovered list, with the exact target spellings.\n"
+    output += u8"# Below is the complete discovered list, with the exact target spellings.\n"
         "# Paste this tab into your configuration, or copy its items into an existing tab.\n"
         "# Family entries choose the newest version; (Beta) entries select Beta only.\n"
         "# Add root_path = 'D:\\Adobe' to an item to search another location.\n"
@@ -693,7 +688,8 @@ std::string adobe_cc_tab_report(std::span<const AdobeCCInstallation> installatio
     }
     for (const auto& [key, name] : products) {
         (void)key;
-        output << "    { kind = \"adobeCC\", target = " << quote(name);
+        output += u8"    { kind = \"adobeCC\", target = ";
+        output += quote(name);
         std::vector<std::wstring> needed;
         for (const auto& root : configured_roots) {
             auto prefix = lower(std::filesystem::path(root).lexically_normal().native());
@@ -703,15 +699,18 @@ std::string adobe_cc_tab_report(std::span<const AdobeCCInstallation> installatio
                 })) { needed.push_back(root); }
         }
         if (!needed.empty()) {
-            output << ", root_path = [";
-            for (std::size_t index = 0; index < needed.size(); ++index) { output << (index ? ", " : "") << quote(needed[index]); }
-            output << ']';
+            output += u8", root_path = [";
+            for (std::size_t index = 0; index < needed.size(); ++index) {
+                if (index) { output += u8", "; }
+                output += quote(needed[index]);
+            }
+            output += u8']';
         }
-        output << " },\n";
+        output += u8" },\n";
     }
-    output << "]\n";
-    if (products.empty()) { output << "\n# No installed Adobe applications were discovered on this machine.\n"; }
-    return output.str();
+    output += u8"]\n";
+    if (products.empty()) { output += u8"\n# No installed Adobe applications were discovered on this machine.\n"; }
+    return output;
 }
 
 } // namespace launcher

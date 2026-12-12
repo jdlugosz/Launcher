@@ -533,35 +533,34 @@ TEST_CASE("Editor registrations must name an existing absolute executable withou
 }
 
 TEST_CASE("Editor App Paths handle quoted and expandable registrations and reject stale entries", "[drop-target][editors]") {
-    // A volatile scratch root keeps real editor registrations and settings untouched.
+    // A unique volatile registration exercises the same App Paths lookup as the helper.
     struct RegistryFixture {
-        std::wstring name = L"Software\\LauncherDropTests-" + std::to_wstring(GetCurrentProcessId());
-        HKEY root = nullptr, entry = nullptr;
+        std::wstring name = L"LauncherDropTests-" + std::to_wstring(GetCurrentProcessId()) +
+            L"-" + std::to_wstring(GetTickCount64()) + L".exe";
+        std::wstring key = L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\" + name;
+        HKEY entry = nullptr;
         RegistryFixture() {
-            REQUIRE(RegCreateKeyExW(HKEY_CURRENT_USER, name.c_str(), 0, nullptr, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, nullptr, &root, nullptr) == ERROR_SUCCESS);
-            REQUIRE(RegCreateKeyExW(root, L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\Example.exe", 0, nullptr, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, nullptr, &entry, nullptr) == ERROR_SUCCESS);
+            REQUIRE(RegCreateKeyExW(HKEY_CURRENT_USER, key.c_str(), 0, nullptr,
+                REG_OPTION_VOLATILE, KEY_SET_VALUE, nullptr, &entry, nullptr) == ERROR_SUCCESS);
         }
         ~RegistryFixture() {
-            if (entry) { RegCloseKey(entry); }
-            if (root) { RegCloseKey(root); RegDeleteTreeW(HKEY_CURRENT_USER, name.c_str()); }
+            if (entry) {
+                RegCloseKey(entry);
+                RegDeleteKeyW(HKEY_CURRENT_USER, key.c_str());
+            }
         }
         void set(DWORD type, const std::wstring& value) {
             const DWORD bytes = static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t));
             REQUIRE(RegSetValueExW(entry, nullptr, 0, type, reinterpret_cast<const BYTE*>(value.c_str()), bytes) == ERROR_SUCCESS);
         }
     } registry;
-    std::wstring executable(32768, L'\0');
-    const DWORD length = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
-    REQUIRE(length > 0);
-    REQUIRE(length < executable.size());
-    executable.resize(length);
-    registry.set(REG_SZ, L"\"" + executable + L"\"");
-    REQUIRE(launcher::drop::registered_editor(L"Example.exe", registry.root, 0) == executable);
+    const auto executable = jmd::module_filename();
+    const auto lookup = [&] { return launcher::drop::find_editor(registry.name.c_str()); };
+    REQUIRE(lookup().empty());
+    registry.set(REG_SZ, L"\"" + executable.native() + L"\"");
+    REQUIRE(lookup() == executable.native());
     registry.set(REG_EXPAND_SZ, LR"(%WINDIR%\System32\notepad.exe)");
-    const auto expanded = launcher::drop::registered_editor(L"Example.exe", registry.root, 0);
-    REQUIRE_FALSE(expanded.empty());
-    REQUIRE(expanded.find(L'%') == std::wstring::npos);
+    REQUIRE(std::filesystem::equivalent(lookup(), jmd::system_directory() / L"notepad.exe"));
     registry.set(REG_SZ, LR"(C:\Unlikely-to-exist-LauncherDrop\Example.exe)");
-    REQUIRE(launcher::drop::registered_editor(L"Example.exe", registry.root, 0).empty());
-    REQUIRE(launcher::drop::registered_editor(L"Missing.exe", registry.root, 0).empty());
+    REQUIRE(lookup().empty());
 }

@@ -74,13 +74,13 @@ LaunchResult show_target_properties(const NativeLaunchAction& action,
 // exit. The caller reports failures; Windows retains security/elevation prompts.
 // Dispatch an existing snapshot without another path or registry search.
 LaunchResult launch_prepared_action(const NativeLaunchAction& action,
-    std::uintptr_t owner_window = 0, std::string_view verb = {},
+    std::uintptr_t owner_window = 0, std::u8string_view verb = {},
     const ConfigurationEditor* editor = nullptr);
 
 // Convenience entry point for callers that do not already own a snapshot.
 LaunchResult launch_action(const LaunchAction& action,
     const std::filesystem::path& configuration_directory,
-    std::uintptr_t owner_window = 0, std::string_view verb = {});
+    std::uintptr_t owner_window = 0, std::u8string_view verb = {});
 
 // Opens a settings file in the configured editor or the built-in editor.
 // On fallback after a configured editor fails, a successful result carries a notice.

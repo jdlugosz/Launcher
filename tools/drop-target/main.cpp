@@ -11,7 +11,7 @@ import std;
 #include "launcher/seenthemall.hh"
 #endif
 
-#include "launcher/jmd_text.hpp"
+#include "launcher/jmd_files.hpp"
 
 #include "entry.hpp"
 #include "editors.hpp"
@@ -53,25 +53,16 @@ int button_label_width(HDC dc, HWND button) {
 std::wstring wide_error(const std::exception& error) {
     const std::string_view text(error.what());
     try { return jmd::cvt_UTF16{}(text); }
-    catch (const std::system_error&) { return {text.begin(), text.end()}; }
+    catch (const std::system_error&) { return jmd::windows_ansi_to_utf16(text); }
 }
 
 void check(HRESULT result, const char* message) {
-    if (FAILED(result)) { throw std::runtime_error(message); }
+    if (FAILED(result)) { throw jmd::hresult_error(result, message); }
 }
 
 std::wstring select_configuration(const std::filesystem::path& argument) {
-    std::wstring executable;
-    executable.resize_and_overwrite(32768, [](wchar_t* buffer, std::size_t capacity) noexcept {
-        const DWORD length = GetModuleFileNameW(nullptr, buffer, static_cast<DWORD>(capacity));
-        return length < capacity ? static_cast<std::size_t>(length) : std::size_t{0};
-    });
-    if (executable.empty()) { throw std::runtime_error("Cannot find the helper executable."); }
-    return launcher::drop::default_configuration(std::filesystem::path(executable).parent_path(), [] {
-        PWSTR folder = nullptr;
-        check(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_DEFAULT, nullptr, &folder), "Cannot find the local AppData folder.");
-        launcher::drop::TaskString owned(folder);
-        return std::filesystem::path(folder) / L"D\u0142ugosz" / L"Launcher";
+    return launcher::drop::default_configuration(jmd::module_filename().parent_path(), [] {
+        return jmd::known_folder(FOLDERID_LocalAppData, KF_FLAG_DEFAULT) / LR"(Długosz\Launcher)";
     }, argument, [](const auto& destination) {
         const auto text = L"Launcher.toml was not found.\n\nIf you use a configuration with another name, exit and start Launcher Drop with --config followed by that filename.\n\nCreate a starter configuration here?\n\n" + destination.wstring();
         return MessageBoxW(nullptr, text.c_str(), window_title, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES;
@@ -484,11 +475,7 @@ private:
     }
 
     void open_documentation(HWND owner) {
-        std::wstring executable(32768, L'\0');
-        const DWORD length = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
-        if (!length || length >= executable.size()) { throw std::runtime_error("Cannot locate the documentation."); }
-        executable.resize(length);
-        const auto guide = std::filesystem::path(executable).parent_path() / L"docs" / L"LauncherDrop.html";
+        const auto guide = jmd::module_filename().parent_path() / LR"(docs\LauncherDrop.html)";
         if (!std::filesystem::is_regular_file(guide)) {
             MessageBoxW(owner, (L"The bundled guide is missing:\n\n" + guide.wstring()).c_str(), window_title, MB_OK | MB_ICONINFORMATION);
             return;
@@ -530,18 +517,14 @@ private:
     }
 
     void open_programs(REFKNOWNFOLDERID folder) {
-        PWSTR path = nullptr;
         const bool applications = IsEqualGUID(folder, FOLDERID_AppsFolder);
-        if (!applications) {
-            check(SHGetKnownFolderPath(folder, KF_FLAG_DEFAULT, nullptr, &path), "Cannot find this Start menu folder.");
-        }
-        launcher::drop::TaskString owned(path);
+        const auto target = applications ? std::wstring(L"shell:AppsFolder") : jmd::known_folder(folder, KF_FLAG_DEFAULT).native();
         std::wstring windows(32768, L'\0');
         const UINT length = GetWindowsDirectoryW(windows.data(), static_cast<UINT>(windows.size()));
         if (!length || length >= windows.size()) { throw std::runtime_error("Cannot find Windows Explorer."); }
         windows.resize(length);
         const auto explorer = windows + L"\\explorer.exe";
-        const auto arguments = L"\"" + std::wstring(applications ? L"shell:AppsFolder" : path) + L"\"";
+        const auto arguments = L"\"" + target + L"\"";
         SHELLEXECUTEINFOW execute{sizeof(execute)};
         execute.fMask = SEE_MASK_FLAG_NO_UI;
         execute.hwnd = window_;
@@ -554,11 +537,7 @@ private:
     }
 
     void open_notepad() {
-        std::wstring system(MAX_PATH, L'\0');
-        const UINT length = GetSystemDirectoryW(system.data(), static_cast<UINT>(system.size()));
-        if (!length || length >= system.size()) { throw std::runtime_error("Cannot find Windows Notepad."); }
-        system.resize(length);
-        open_configuration({L"Notepad", system + L"\\notepad.exe"});
+        open_configuration({L"Notepad", (jmd::system_directory() / L"notepad.exe").native()});
     }
 
     void choose_editor() {

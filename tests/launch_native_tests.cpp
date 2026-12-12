@@ -988,7 +988,7 @@ TEST_CASE("Explicit Shell verbs preserve launch data and reject invalid text", "
     REQUIRE(prepared.action);
     CHECK(launcher::can_run_as_administrator(*prepared.action));
 
-    const auto result = launcher::launch_action(action, fixture.directory(), 0, "open");
+    const auto result = launcher::launch_action(action, fixture.directory(), 0, u8"open");
     INFO(utf8(result.message));
     REQUIRE(result.success);
     const auto report = read_receipt(receipt);
@@ -1001,12 +1001,13 @@ TEST_CASE("Explicit Shell verbs preserve launch data and reject invalid text", "
     const auto invalid_receipt = fixture.path(L"Invalid verb must not launch.bin");
     action.arguments = quoted_utf8(invalid_receipt);
     const auto invalid = launcher::launch_action(action, fixture.directory(), 0,
-        std::string_view("open\0runas", 10));
+        std::u8string_view(u8"open\0runas", 10));
     CHECK_FALSE(invalid.success);
     CHECK(invalid.error_code == ERROR_INVALID_PARAMETER);
     CHECK_FALSE(fs::exists(invalid_receipt));
+    constexpr auto invalid_utf8 = static_cast<char8_t>(0xff);
     CHECK(launcher::launch_action(action, fixture.directory(), 0,
-        std::string_view("\xff", 1)).error_code == ERROR_NO_UNICODE_TRANSLATION);
+        std::u8string_view(&invalid_utf8, 1)).error_code == ERROR_NO_UNICODE_TRANSLATION);
 
     action.target = u8"https://example.invalid/test";
     const auto protocol = launcher::prepare_launch_action(action, fixture.directory());
@@ -1222,7 +1223,7 @@ TEST_CASE("Prepared executable dispatch cannot be redirected by later App Paths 
     const auto changed_path = launcher::prepare_launch_action(action, fixture.directory());
     REQUIRE(changed_path.action);
     CHECK(changed_path.action->target == path_replacement.wstring());
-    const auto result = launcher::launch_prepared_action(*prepared.action, 0, "open");
+    const auto result = launcher::launch_prepared_action(*prepared.action, 0, u8"open");
     INFO(utf8(result.message));
     REQUIRE(result.success);
     const auto report = read_receipt(receipt);

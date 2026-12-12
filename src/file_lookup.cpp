@@ -154,6 +154,10 @@ void FileLookup::write_text(const fs::path& name, std::string_view text) const {
     }
 }
 
+void FileLookup::write_text(const fs::path& name, std::u8string_view text) const {
+    write_text(name, +text);
+}
+
 std::u8string FileLookup::read_file(const fs::path& filename, std::size_t maximum_bytes) {
     return file_access::read_exact_file(filename, maximum_bytes);
 }

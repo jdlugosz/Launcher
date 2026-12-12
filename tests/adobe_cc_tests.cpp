@@ -203,7 +203,7 @@ TEST_CASE("Adobe roots scan directory trees across drives and establish versions
     CHECK(std::ranges::find(source.enumerated, install / L"Plugins" / L"*") == source.enumerated.end());
     const std::vector<std::wstring> configured{root.native()};
     const auto generated = launcher::adobe_cc_tab_report(scan.versions, {}, configured);
-    CHECK(generated.find(R"(root_path = ['D:\Creative Apps'])") != std::string::npos);
+    CHECK(generated.contains(u8R"(root_path = ['D:\Creative Apps'])"));
     const auto report = launcher::parse_configuration(generated);
     REQUIRE(report.tabs[0].items.size() == 2);
     for (const auto& item : report.tabs[0].items) { CHECK(item.launch->root_paths == std::vector<fs::path>{root}); }
@@ -327,8 +327,8 @@ TEST_CASE("Adobe CC report is pasteable TOML with exact discovered family and Be
         installation(L"Adobe Photoshop (Beta)", {28, 0, 0, 0}, L"D:\\Beta\\Photoshop.exe", true)};
     const std::vector<std::wstring> missing{L"PhotoShopz\"\n[[tabs]]"};
     const auto report = launcher::adobe_cc_tab_report(catalog, missing);
-    CHECK(report.find("target = 'Adobe Animate'") != std::string::npos);
-    CHECK(report.find("# No discovered AdobeCC application matches target = \"PhotoShopz\\\"\\u000A[[tabs]]\".") != std::string::npos);
+    CHECK(report.contains(u8"target = 'Adobe Animate'"));
+    CHECK(report.contains(u8"# No discovered AdobeCC application matches target = \"PhotoShopz\\\"\\u000A[[tabs]]\"."));
     const auto config = launcher::parse_configuration(report);
     REQUIRE(config.tabs.size() == 1);
     REQUIRE(config.tabs.front().items.size() == 3);
@@ -342,9 +342,9 @@ TEST_CASE("Adobe CC report is pasteable TOML with exact discovered family and Be
     CHECK(unicode.tabs.front().items.front().launch->target == u8"Adobe テスト \"Special\"\\Edition");
     const std::vector apostrophe{installation(L"Adobe Author's Edition", {1, 0, 0, 0}, L"D:\\Other.exe")};
     const auto escaped = launcher::adobe_cc_tab_report(apostrophe);
-    CHECK(escaped.find("target = \"Adobe Author's Edition\"") != std::string::npos);
+    CHECK(escaped.contains(u8"target = \"Adobe Author's Edition\""));
     CHECK(launcher::parse_configuration(escaped).tabs.front().items.front().launch->target == u8"Adobe Author's Edition");
-    CHECK(launcher::adobe_cc_tab_report({}).find("No installed Adobe applications were discovered") != std::string::npos);
+    CHECK(launcher::adobe_cc_tab_report({}).contains(u8"No installed Adobe applications were discovered"));
 }
 
 TEST_CASE("Adobe CC matches ProductName families and executable aliases", "[adobe-cc]") {

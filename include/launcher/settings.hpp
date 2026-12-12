@@ -59,6 +59,7 @@ std::filesystem::path runtime_settings_path(const std::filesystem::path& configu
 // they never borrow a matching filename from another directory root.
 // Missing runtime settings mean identity. Invalid existing content throws
 // ConfigError and is preserved for the user to repair.
+// Writers hold their directory's write lock from reading through publication.
 RuntimeAdjustments load_runtime_adjustments(const std::filesystem::path& path, const FileLookup& files = FileLookup({}, {}));
 // Atomically replaces only this runtime file. The base configuration is untouched.
 // Resolve legacy spacing and set icon_spacing_px before saving.

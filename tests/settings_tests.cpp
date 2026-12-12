@@ -26,10 +26,13 @@ import std;
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <initializer_list>
 #include <iterator>
+#include <latch>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -919,6 +922,45 @@ TEST_CASE("Active version changes and adjustment saves preserve each other's run
     REQUIRE(presets[0].values->icon_spacing_px == snapshot.icon_spacing_px);
     REQUIRE(presets[0].values->edge_position == snapshot.edge_position);
     REQUIRE(presets[0].values->thickness_dip == snapshot.thickness_dip);
+    no_staging(fixture.directory());
+}
+
+TEST_CASE("Competing runtime writers wait for the file transaction and preserve both updates", "[settings][storage][active-version]") {
+    using namespace std::chrono_literals;
+    Fixture fixture;
+    const auto path = fixture.path("choices.runtime.toml");
+    const auto alternate_path = fixture.directory() / L"." / path.filename();
+    const auto executable = fixture.path("Tool 2026/tool.exe");
+    const auto identity = version_identity();
+    write(path, "[adjustments]\ntext_scale=1.1\n");
+
+    const auto marker = fixture.path(".launcher-runtime.lock");
+    const auto handle = CreateFileW(marker.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_HIDDEN, nullptr);
+    REQUIRE(handle != INVALID_HANDLE_VALUE);
+    jmd::FileHandle held_lock(handle);
+
+    std::latch started(2);
+    auto adjustments = std::async(std::launch::async, [&] {
+        started.count_down();
+        launcher::save_runtime_adjustments(path, {2, 0.75, 1, 0.8, 6U});
+    });
+    auto pin = std::async(std::launch::async, [&] {
+        started.count_down();
+        launcher::set_active_version(alternate_path, identity, executable);
+    });
+    started.wait();
+    const auto adjustment_status = adjustments.wait_for(150ms);
+    const auto pin_status = pin.wait_for(150ms);
+    held_lock.reset();
+
+    REQUIRE(adjustment_status == std::future_status::timeout);
+    REQUIRE(pin_status == std::future_status::timeout);
+    adjustments.get();
+    pin.get();
+    const auto saved = launcher::load_runtime_adjustments(path);
+    CHECK(saved.text_scale == 2);
+    CHECK(saved.icon_spacing_px == 6U);
+    CHECK(launcher::active_version(launcher::load_active_versions(path), identity) == executable);
     no_staging(fixture.directory());
 }
 

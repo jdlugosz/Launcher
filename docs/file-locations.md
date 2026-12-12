@@ -162,6 +162,10 @@ when saved settings cannot be loaded; a failed save does not close Launcher.
 Apply, preset Store and active-version changes read and update that
 same exact sibling. A staged save is published in its own directory; neither
 the staging file nor the destination is located through the asset search list.
+Launcher instances coordinate those writes through a hidden
+`.launcher-runtime.lock` file in the runtime directory. Each writer holds an
+exclusive handle while reading, updating, and replacing the runtime file.
+Other Launcher writers wait up to five seconds before reporting a busy file.
 
 ## File operations and exact destinations
 

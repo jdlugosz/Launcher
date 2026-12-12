@@ -524,16 +524,7 @@ VersionItemIdentity item_identity(std::u8string_view tab, const Item& item) {
     return {std::u8string(tab), *item.launch, item.label, item.label_explicit, item.icon_explicit, item.icon_source};
 }
 
-void write_runtime_document(const fs::path& path, const toml::table& document, const FileLookup& files) {
-    if (path.empty() || path.filename().empty()) {
-        throw ConfigError("Runtime settings path must name a file");
-    }
-    const auto destination = files.exact_path(path);
-    std::error_code error;
-    fs::create_directories(destination.parent_path(), error);
-    if (error) {
-        storage_error("Cannot create runtime settings directory", destination.parent_path(), error);
-    }
+void write_runtime_document(const fs::path& destination, const toml::table& document, const FileLookup& files) {
     const RuntimeStaging staging(destination.parent_path());
     std::ostringstream content;
     content.imbue(std::locale::classic());
@@ -561,6 +552,44 @@ void write_runtime_document(const fs::path& path, const toml::table& document, c
     }
 }
 
+jmd::FileHandle lock_runtime_directory(const fs::path& destination) {
+    const auto directory = destination.parent_path();
+    std::error_code error;
+    fs::create_directories(directory, error);
+    if (error) {
+        storage_error("Cannot prepare runtime settings directory for", destination, error);
+    }
+
+    // Keep one marker per directory so aliases for the destination cannot
+    // acquire different locks. Replacing the runtime file leaves this handle
+    // in place, and Windows releases it if the writer exits.
+    const auto marker = directory / L".launcher-runtime.lock";
+    constexpr DWORD wait_ms = 5'000;
+    const auto start = GetTickCount64();
+    for (;;) {
+        const auto handle = CreateFileW(marker.c_str(), GENERIC_WRITE, 0,
+            nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_HIDDEN | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (handle != INVALID_HANDLE_VALUE) { return jmd::FileHandle(handle); }
+        const DWORD code = GetLastError();
+        if (code != ERROR_SHARING_VIOLATION || GetTickCount64() - start >= wait_ms) {
+            storage_error("Cannot acquire runtime settings write lock for", destination,
+                {static_cast<int>(code), std::system_category()});
+        }
+        Sleep(20);
+    }
+}
+
+template<class Update>
+void update_runtime_document(const fs::path& path, const FileLookup& files, Update update) {
+    if (path.empty() || path.filename().empty()) {
+        throw ConfigError("Runtime settings path must name a file");
+    }
+    const auto destination = files.exact_path(path);
+    const auto lock = lock_runtime_directory(destination);
+    auto document = read_runtime_document(destination, files);
+    if (update(document)) { write_runtime_document(destination, document, files); }
+}
+
 } // namespace
 
 RuntimeAdjustments load_runtime_adjustments(const fs::path& path, const FileLookup& files) {
@@ -572,9 +601,10 @@ void save_runtime_adjustments(const fs::path& path, const RuntimeAdjustments& va
     if (!values.icon_spacing_px) {
         throw ConfigError("Resolve legacy spacing at the target display DPI and set runtime icon_spacing_px before saving");
     }
-    auto document = read_runtime_document(path, files);
-    set_runtime_values(document, values);
-    write_runtime_document(path, document, files);
+    update_runtime_document(path, files, [&](toml::table& document) {
+        set_runtime_values(document, values);
+        return true;
+    });
 }
 
 std::vector<AdjustmentPreset> load_adjustment_presets(const fs::path& path, const FileLookup& files) {
@@ -583,18 +613,18 @@ std::vector<AdjustmentPreset> load_adjustment_presets(const fs::path& path, cons
 
 void store_adjustment_preset(const fs::path& path, std::u8string_view name, const RuntimeAdjustments& values, const FileLookup& files) {
     require_snapshot(values);
-    auto document = read_runtime_document(path, files);
-    if (auto* entries = document["preset"].as_array()) {
-        for (auto& entry : *entries) {
-            auto& table = *entry.as_table();
-            if (table["name"].value<std::u8string_view>() == name) {
-                set_runtime_values(table, values);
-                write_runtime_document(path, document, files);
-                return;
+    update_runtime_document(path, files, [&](toml::table& document) {
+        if (auto* entries = document["preset"].as_array()) {
+            for (auto& entry : *entries) {
+                auto& table = *entry.as_table();
+                if (table["name"].value<std::u8string_view>() == name) {
+                    set_runtime_values(table, values);
+                    return true;
+                }
             }
         }
-    }
-    throw ConfigError(std::format("Runtime preset no longer exists: '{}'", jmd::operator+(name)));
+        throw ConfigError(std::format("Runtime preset no longer exists: '{}'", jmd::operator+(name)));
+    });
 }
 
 ActiveVersions load_active_versions(const fs::path& path, const FileLookup& files) {
@@ -609,24 +639,26 @@ std::optional<fs::path> active_version(const ActiveVersions& versions, const Ver
 void set_active_version(const fs::path& path, const VersionItemIdentity& item_identity, const fs::path& executable, const FileLookup& files) {
     validate_item_identity(item_identity);
     validate_active_executable(executable);
-    auto document = read_runtime_document(path, files);
-    auto versions = read_active_versions(document);
-    const auto found = std::ranges::find(versions, item_identity, &ActiveVersion::item);
-    if (found == versions.end()) { versions.push_back({item_identity, executable}); }
-    else { found->executable = executable; }
-    set_active_versions(document, versions);
-    write_runtime_document(path, document, files);
+    update_runtime_document(path, files, [&](toml::table& document) {
+        auto versions = read_active_versions(document);
+        const auto found = std::ranges::find(versions, item_identity, &ActiveVersion::item);
+        if (found == versions.end()) { versions.push_back({item_identity, executable}); }
+        else { found->executable = executable; }
+        set_active_versions(document, versions);
+        return true;
+    });
 }
 
 void reset_active_version(const fs::path& path, const VersionItemIdentity& item_identity, const FileLookup& files) {
     validate_item_identity(item_identity);
-    auto document = read_runtime_document(path, files);
-    auto versions = read_active_versions(document);
-    const auto found = std::ranges::find(versions, item_identity, &ActiveVersion::item);
-    if (found == versions.end()) { return; }
-    versions.erase(found);
-    set_active_versions(document, versions);
-    write_runtime_document(path, document, files);
+    update_runtime_document(path, files, [&](toml::table& document) {
+        auto versions = read_active_versions(document);
+        const auto found = std::ranges::find(versions, item_identity, &ActiveVersion::item);
+        if (found == versions.end()) { return false; }
+        versions.erase(found);
+        set_active_versions(document, versions);
+        return true;
+    });
 }
 
 VersionItemIdentity version_item_identity(const Configuration& configuration, std::size_t tab_index, std::size_t item_index) {

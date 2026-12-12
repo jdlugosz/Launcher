@@ -156,33 +156,59 @@ void create_icon_directory(const fs::path& path) {
     }
 }
 
+bool matches_bundled_icon(const fs::path& source, const fs::path& destination) try {
+    const jmd::OpenedFile bundled{source, jmd::open_read_file(source)};
+    const jmd::OpenedFile existing{destination, jmd::open_read_file(destination)};
+    if (!bundled || !existing) return false;
+    const auto contents = jmd::read_text(bundled);
+    return jmd::read_text(existing, contents.size()) == contents;
+} catch (const fs::filesystem_error&) {
+    return false;
+}
+
+void complete_starter_icon_folder(const fs::path& directory) {
+    const DWORD attributes = icon_attributes(directory);
+    if (attributes == INVALID_FILE_ATTRIBUTES) {
+        storage_error("Cannot set starter icon folder attributes", directory, {ERROR_PATH_NOT_FOUND, std::system_category()});
+    }
+    if (!(attributes & FILE_ATTRIBUTE_READONLY) &&
+        !SetFileAttributesW(directory.c_str(), attributes | FILE_ATTRIBUTE_READONLY)) {
+        storage_error("Cannot set starter icon folder attributes", directory, {static_cast<int>(GetLastError()), std::system_category()});
+    }
+}
+
 void seed_icon_file(const fs::path& source, const fs::path& destination) {
-    auto missing = [&] {
+    const auto directory = destination.parent_path();
+    const bool desktop_ini = CompareStringOrdinal(destination.filename().c_str(), -1, L"desktop.ini", -1, TRUE) == CSTR_EQUAL;
+    constexpr DWORD ini_attributes = FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
+    auto keep_existing = [&] {
         const DWORD attributes = icon_attributes(destination);
-        if (attributes == INVALID_FILE_ATTRIBUTES) return true;
+        if (attributes == INVALID_FILE_ATTRIBUTES) return false;
         if (attributes & FILE_ATTRIBUTE_DIRECTORY) {
             throw ConfigError(std::format("Starter icon path must be a regular file: {}", +destination.u8string()));
         }
-        return false;
+        // Explorer also marks custom desktop.ini files hidden and system. Only
+        // a matching bundled copy qualifies for finishing our folder setup.
+        if (desktop_ini && (attributes & ini_attributes) == ini_attributes
+            && !(icon_attributes(directory) & FILE_ATTRIBUTE_READONLY) && matches_bundled_icon(source, destination)) {
+            complete_starter_icon_folder(directory);
+        }
+        return true;
     };
-    if (!missing()) return;
+    if (keep_existing()) return;
 
-    const auto directory = destination.parent_path();
     const OwnedStagingDirectory staging(create_staging_directory(directory));
     const auto path = staging.configuration_path();
-    const bool desktop_ini = CompareStringOrdinal(destination.filename().c_str(), -1, L"desktop.ini", -1, TRUE) == CSTR_EQUAL;
     if (!CopyFileW(source.c_str(), path.c_str(), TRUE) ||
-        !SetFileAttributesW(path.c_str(), desktop_ini ? FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM : FILE_ATTRIBUTE_NORMAL)) {
+        !SetFileAttributesW(path.c_str(), desktop_ini ? ini_attributes : FILE_ATTRIBUTE_NORMAL)) {
         storage_error("Cannot stage starter icon", source, {static_cast<int>(GetLastError()), std::system_category()});
     }
     if (!MoveFileExW(path.c_str(), destination.c_str(), 0)) {
         const std::error_code error(static_cast<int>(GetLastError()), std::system_category());
-        if (!missing()) return;
+        if (keep_existing()) return;
         storage_error("Cannot publish starter icon", destination, error);
     }
-    if (desktop_ini && !SetFileAttributesW(directory.c_str(), icon_attributes(directory) | FILE_ATTRIBUTE_READONLY)) {
-        storage_error("Cannot set starter icon folder attributes", directory, {static_cast<int>(GetLastError()), std::system_category()});
-    }
+    if (desktop_ini) complete_starter_icon_folder(directory);
 }
 
 void seed_starter_icons(const fs::path& examples, const fs::path& user_directory) {

@@ -549,6 +549,68 @@ TEST_CASE("Configuration recovery chooses the installed starter only in installe
     REQUIRE(read_bytes(portable_template) == portable_text);
 }
 
+TEST_CASE("Starter icon recovery finishes the folder attributes only for the bundled desktop.ini", "[config][storage][installed-starter]") {
+    TemporaryFixture fixture;
+    const auto examples = fixture.path("examples");
+    const auto bundled_demo = examples / "demo_many_colors.toml";
+    const auto bundled_icons = examples / "Icons";
+    fs::create_directories(bundled_icons);
+    constexpr std::string_view bundled_ini = "[.ShellClassInfo]\r\nIconFile=folder-icons.ico\r\nIconIndex=0\r\n";
+    write_bytes(bundled_icons / "desktop.ini", bundled_ini);
+    const auto user = fixture.path("user");
+    const auto icons = user / "Icons";
+    const auto ini = icons / "desktop.ini";
+    const launcher::FileLookup files(installed_executable(), user);
+    const auto seed = [&] {
+        REQUIRE(launcher::resolve_color_demo_configuration(bundled_demo, files) == user / "Demos" / "demo_many_colors.toml");
+    };
+    constexpr DWORD staged_flags = FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
+
+    SECTION("Retry after the file was published before the folder attribute was set") {
+        seed();
+        const DWORD ini_before = GetFileAttributesW(ini.c_str());
+        REQUIRE(ini_before != INVALID_FILE_ATTRIBUTES);
+        REQUIRE((ini_before & staged_flags) == staged_flags);
+        const DWORD folder_before = GetFileAttributesW(icons.c_str());
+        REQUIRE(folder_before != INVALID_FILE_ATTRIBUTES);
+        REQUIRE((folder_before & FILE_ATTRIBUTE_READONLY) != 0);
+        REQUIRE(SetFileAttributesW(icons.c_str(), (folder_before & ~FILE_ATTRIBUTE_READONLY) | FILE_ATTRIBUTE_HIDDEN));
+        const DWORD interrupted = GetFileAttributesW(icons.c_str());
+        REQUIRE(interrupted != INVALID_FILE_ATTRIBUTES);
+        REQUIRE((interrupted & FILE_ATTRIBUTE_READONLY) == 0);
+
+        seed();
+        REQUIRE(GetFileAttributesW(icons.c_str()) == (interrupted | FILE_ATTRIBUTE_READONLY));
+        REQUIRE(GetFileAttributesW(ini.c_str()) == ini_before);
+        REQUIRE(read_bytes(ini) == bundled_ini);
+    }
+    SECTION("An Explorer-style customized file with the staging flags stays intact") {
+        constexpr std::string_view custom_ini = "[.ShellClassInfo]\r\nIconFile=custom-icons.ico\r\nIconIndex=0\r\n";
+        static_assert(custom_ini.size() == bundled_ini.size());
+        fs::create_directories(icons);
+        write_bytes(ini, custom_ini);
+        REQUIRE(SetFileAttributesW(ini.c_str(), staged_flags));
+        const DWORD folder_before = GetFileAttributesW(icons.c_str());
+        const DWORD ini_before = GetFileAttributesW(ini.c_str());
+
+        seed();
+        REQUIRE(GetFileAttributesW(icons.c_str()) == folder_before);
+        REQUIRE(GetFileAttributesW(ini.c_str()) == ini_before);
+        REQUIRE(read_bytes(ini) == custom_ini);
+    }
+    SECTION("An unmarked copy with the bundled content stays intact") {
+        fs::create_directories(icons);
+        write_bytes(ini, bundled_ini);
+        const DWORD folder_before = GetFileAttributesW(icons.c_str());
+        const DWORD ini_before = GetFileAttributesW(ini.c_str());
+
+        seed();
+        REQUIRE(GetFileAttributesW(icons.c_str()) == folder_before);
+        REQUIRE(GetFileAttributesW(ini.c_str()) == ini_before);
+        REQUIRE(read_bytes(ini) == bundled_ini);
+    }
+}
+
 TEST_CASE("The installed color demo seeds an editable isolated profile and saves its own position", "[config][storage][color-demo]") {
     TemporaryFixture fixture;
     const auto bundled = fixture.path("bundled-demo.toml");

@@ -5,8 +5,7 @@
 
 Start with [Build and test Launcher](build.md) to configure the x64 build and
 run the application tests. Use the configured Release build for the packaging
-commands below. If you configured `windows-x64-headers`, substitute the
-`release-headers` build preset in those commands.
+commands below.
 
 The two license sources stay in version control:
 

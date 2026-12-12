@@ -20,7 +20,7 @@ file(GENERATE OUTPUT "${drop_resource}" CONTENT
     "#include \"drop_build_flags.h\"\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/drop.rc\"\n")
 set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/drop.generated.rc" "${CMAKE_CURRENT_BINARY_DIR}/drop_build_flags.h" PROPERTIES GENERATED TRUE)
 add_executable(LauncherDrop WIN32 main.cpp shortcut.cpp "${drop_resource}" "${drop_flags}")
-set_target_properties(LauncherDrop PROPERTIES CXX_SCAN_FOR_MODULES ${LAUNCHER_USE_STD_MODULE}
+set_target_properties(LauncherDrop PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/$<CONFIG>" LAUNCHER_NO_RELEASE_PDB ON)
 target_link_libraries(LauncherDrop PRIVATE LauncherCore shell32 ole32 uuid user32 gdi32 comctl32 advapi32 gdiplus dwmapi)
 launcher_use_std_module(LauncherDrop)

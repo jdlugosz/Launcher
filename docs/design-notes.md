@@ -659,9 +659,8 @@ before import if a future dependency demonstrates that need.
 
 CMake manages standard-module discovery, matching per-configuration compiler
 settings, import references, and object linkage. Share the relevant language
-flags with its generated standard-module target, particularly UTF-8. Keep the
-ordinary-header build available through `LAUNCHER_USE_STD_MODULE=OFF` and the
-separate `windows-x64-headers` preset; both modes use the same vcpkg libraries.
+flags with its generated standard-module target, particularly UTF-8. The
+`__INTELLISENSE__` branches supply header declarations for the editor.
 
 ## Configuration text preprocessing
 

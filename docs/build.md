@@ -13,8 +13,7 @@ procedure at the end of this guide.
 - Git for Windows and Visual Studio or Build Tools with **Desktop development
   with C++**, the Windows SDK, CMake, and Ninja. Use MSVC 14.51 or later with support
   for the compiler option `/std:c++23preview`.
-- CMake 4.3 for the default MSVC standard-library module build, or CMake 3.25
-  or later for the ordinary-header build.
+- CMake 4.3 for the MSVC standard-library module build.
 - PowerShell 7 (`pwsh`) for HTML guide generation. Setup itself runs on the
   Windows PowerShell 5.1 included with Windows.
 - A bootstrapped vcpkg checkout. The [vcpkg manifest](../vcpkg.json) pins the
@@ -122,13 +121,9 @@ in Release, RelWithDebInfo, and MinSizeRel because deployment requires an
 optimized executable.
 
 The `build.cmd` wrapper finds Visual Studio, initializes the x64 environment,
-closes Launcher copies running from its build folders, then configures,
+closes Launcher copies running from the standard build directory, then configures,
 builds, and runs the selected configuration's full test suite. It defaults
 to Release and accepts `Debug` and `RelWithDebInfo`.
-`.\build.cmd Release headers` selects ordinary headers. The corresponding
-configure preset is `windows-x64-headers`, the build and test preset is
-`release-headers`, and the executable is
-`build\windows-x64-headers\Release\Launcher.exe`.
 
 To build against a separate JMDlib.Cpp checkout, configure with its path.
 Clear the cached path with `-DLAUNCHER_JMDLIB_CPP_SOURCE_DIR=` to return to
@@ -253,17 +248,15 @@ for journal retention and notification behavior.
   cross-display checks when another display is connected. This tool and the
   fullscreen probe are separate from the CTest suite.
 
-## Compiler modes and rendering dependencies
+## C++ modules and rendering dependencies
 
-The default build imports `std` and the shared JMDlib.Cpp modules. The
-ordinary-header presets use the same vcpkg dependencies and corresponding
-JMDlib.Cpp headers. Run `cmake --preset windows-x64 --fresh` from the x64
-developer environment if enabling modules in a previously configured
-header-mode build directory.
+Launcher builds import `std`, the shared JMDlib.Cpp modules, and Launcher's
+own modules. The `__INTELLISENSE__` branches give the editor equivalent
+declarations from headers.
 
 Native targets use private precompiled headers for Windows SDK declarations.
 Project code, imports, and third-party headers stay outside those PCHs.
-In module mode `std_header_macros.hh` provides required C wrappers and standard
+`std_header_macros.hh` provides required C wrappers and standard
 feature macros before import. The generated `seenthemall.hh` adapter guards
 against repeated declarations in standard headers included indirectly by
 project and third-party headers. The [standalone compiler probe](../experiments/seenthemall/README.md)

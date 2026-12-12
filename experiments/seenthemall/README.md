@@ -3,9 +3,8 @@
 
 # MSVC standard-module guard experiment
 
-This standalone probe reproduces the adapter now used by Launcher's default
-standard-module build. The ordinary-header production fallback remains
-available with `build.cmd Release headers`. The generated adapter prevents
+This standalone probe reproduces the adapter used by Launcher's
+standard-module build. The generated adapter prevents
 textual standard-library declarations in project and dependency headers from
 being parsed again after `import std;`.
 

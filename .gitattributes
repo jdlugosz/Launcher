@@ -1,0 +1,4 @@
+# Launcher - .gitattributes
+# <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
+
+/build.cmd text eol=crlf

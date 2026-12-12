@@ -81,17 +81,16 @@ The script uses the same prism renderer as the interactive dock.
 Both include the side walls and soft exterior shadows in a transparent frame;
 the exported image includes the full silhouette without monitor-edge clipping.
 
-For a header build or an executable downloaded with the source:
+To choose the executable explicitly:
 
 ```powershell
 .\tools\render-lighting-previews.ps1 `
-    -LauncherPath .\build\windows-x64-headers\Release\Launcher.exe `
+    -LauncherPath .\build\windows-x64\Release\Launcher.exe `
     -Edges top,right,bottom,left -Pages 0,1
 ```
 
 With a supplied matching executable, image export needs only Windows PowerShell
-5.1 or later. For source builds, see [Build and test Launcher](build.md). The
-ordinary-header route uses `build.cmd Release headers`.
+5.1 or later. For source builds, see [Build and test Launcher](build.md).
 
 ## Other configurations
 

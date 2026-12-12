@@ -24,7 +24,6 @@
         "VCPKG_MANIFEST_FEATURES": "tests",
         "LAUNCHER_DISTRIBUTION_KIND": "Prerelease",
         "LAUNCHER_DEVELOPMENT_NUMBERING": "ON",
-        "LAUNCHER_USE_STD_MODULE": "ON",
         "BUILD_TESTING": "ON"
       }
     },
@@ -37,15 +36,6 @@
         "CMAKE_CONFIGURATION_TYPES": "Release",
         "LAUNCHER_VERSION_TEST_HOOKS": "ON",
         "LAUNCHER_BUILD_INSTRUMENTATION": "version-scenarios"
-      }
-    },
-    {
-      "name": "windows-x64-headers",
-      "displayName": "Windows x64 / MSVC / standard headers",
-      "inherits": "windows-x64",
-      "binaryDir": "${sourceDir}/build/windows-x64-headers",
-      "cacheVariables": {
-        "LAUNCHER_USE_STD_MODULE": "OFF"
       }
     }
   ],
@@ -68,21 +58,6 @@
     {
       "name": "relwithdebinfo",
       "configurePreset": "windows-x64",
-      "configuration": "RelWithDebInfo"
-    },
-    {
-      "name": "debug-headers",
-      "configurePreset": "windows-x64-headers",
-      "configuration": "Debug"
-    },
-    {
-      "name": "release-headers",
-      "configurePreset": "windows-x64-headers",
-      "configuration": "Release"
-    },
-    {
-      "name": "relwithdebinfo-headers",
-      "configurePreset": "windows-x64-headers",
       "configuration": "RelWithDebInfo"
     }
   ],
@@ -112,27 +87,6 @@
     {
       "name": "relwithdebinfo",
       "configurePreset": "windows-x64",
-      "configuration": "RelWithDebInfo",
-      "output": { "outputOnFailure": true },
-      "execution": { "noTestsAction": "error" }
-    },
-    {
-      "name": "debug-headers",
-      "configurePreset": "windows-x64-headers",
-      "configuration": "Debug",
-      "output": { "outputOnFailure": true },
-      "execution": { "noTestsAction": "error" }
-    },
-    {
-      "name": "release-headers",
-      "configurePreset": "windows-x64-headers",
-      "configuration": "Release",
-      "output": { "outputOnFailure": true },
-      "execution": { "noTestsAction": "error" }
-    },
-    {
-      "name": "relwithdebinfo-headers",
-      "configurePreset": "windows-x64-headers",
       "configuration": "RelWithDebInfo",
       "output": { "outputOnFailure": true },
       "execution": { "noTestsAction": "error" }

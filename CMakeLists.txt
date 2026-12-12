@@ -3,7 +3,11 @@
 
 cmake_minimum_required(VERSION 3.25)
 
-option(LAUNCHER_USE_STD_MODULE "Use the MSVC C++ standard-library module" ON)
+if(DEFINED LAUNCHER_USE_STD_MODULE AND NOT LAUNCHER_USE_STD_MODULE)
+    message(FATAL_ERROR
+        "Launcher builds require C++ modules. Remove LAUNCHER_USE_STD_MODULE=OFF "
+        "from your configuration and use the windows-x64 preset.")
+endif()
 option(LAUNCHER_VERSION_TEST_HOOKS "Build an isolated instrumented version-discovery scenario application" OFF)
 set(LAUNCHER_DISTRIBUTION_KIND "" CACHE STRING "Required Launcher distribution kind")
 set_property(CACHE LAUNCHER_DISTRIBUTION_KIND PROPERTY STRINGS Prerelease Beta Special Release)
@@ -25,15 +29,11 @@ set(LAUNCHER_JMDLIB_CPP_SOURCE_DIR "" CACHE PATH "Override the pinned JMDlib.Cpp
 if(NOT DEFINED CMAKE_MSVC_DEBUG_INFORMATION_FORMAT)
     set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT ProgramDatabase)
 endif()
-if(LAUNCHER_USE_STD_MODULE)
-    if(CMAKE_VERSION VERSION_LESS 4.3 OR NOT CMAKE_VERSION VERSION_LESS 4.4)
-        message(FATAL_ERROR
-            "The standard-module build requires CMake 4.3. Use LAUNCHER_USE_STD_MODULE=OFF "
-            "for the header build, or update the experimental import-std gate for this CMake version.")
-    endif()
-    # This CMake 4.3 gate must precede compiler discovery in project().
-    set(CMAKE_EXPERIMENTAL_CXX_IMPORT_STD "451f2fe2-a8a2-47c3-bc32-94786d8fc91b")
+if(CMAKE_VERSION VERSION_LESS 4.3 OR NOT CMAKE_VERSION VERSION_LESS 4.4)
+    message(FATAL_ERROR "Launcher requires CMake 4.3 for its standard-library module build.")
 endif()
+# This CMake 4.3 gate must precede compiler discovery in project().
+set(CMAKE_EXPERIMENTAL_CXX_IMPORT_STD "451f2fe2-a8a2-47c3-bc32-94786d8fc91b")
 
 project(Launcher VERSION 1.1.0 LANGUAGES CXX RC)
 
@@ -422,12 +422,11 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-set(CMAKE_CXX_SCAN_FOR_MODULES ${LAUNCHER_USE_STD_MODULE})
-if(LAUNCHER_USE_STD_MODULE AND NOT 23 IN_LIST CMAKE_CXX_COMPILER_IMPORT_STD)
+set(CMAKE_CXX_SCAN_FOR_MODULES ON)
+if(NOT 23 IN_LIST CMAKE_CXX_COMPILER_IMPORT_STD)
     message(FATAL_ERROR
-        "Compiler discovery does not report the C++23 std module. When enabling modules "
-        "in an existing header build, reconfigure with --fresh to refresh compiler metadata. "
-        "If the selected toolchain still lacks the module, use LAUNCHER_USE_STD_MODULE=OFF.")
+        "Compiler discovery does not report the C++23 std module. "
+        "Reconfigure with --fresh from the x64 developer environment to refresh compiler metadata.")
 endif()
 
 set(jmdlib_source "${LAUNCHER_JMDLIB_CPP_SOURCE_DIR}")
@@ -438,25 +437,22 @@ if(NOT EXISTS "${jmdlib_source}/include/jmd/log.hpp")
     message(FATAL_ERROR "Initialize or update vendor/JMDlib.Cpp, or set LAUNCHER_JMDLIB_CPP_SOURCE_DIR to a checkout with jmd.log.")
 endif()
 include("${jmdlib_source}/cmake/JMDModules.cmake")
-set(LAUNCHER_USE_JMD_MODULES ${LAUNCHER_USE_STD_MODULE})
 
 set(LAUNCHER_GENERATED_INCLUDE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 function(launcher_use_std_module target)
-    if(LAUNCHER_USE_STD_MODULE)
-        set_property(TARGET ${target} PROPERTY CXX_MODULE_STD ON)
-        # Prefer the adapter generated for this compiler and dependency set.
-        target_include_directories(${target} BEFORE PRIVATE "${LAUNCHER_GENERATED_INCLUDE}")
-        # This dependency also orders Ninja's module scanner and SDK PCH build
-        # after the adapter is ready; the stable headers are ordinary includes.
-        add_dependencies(${target} LauncherStdHeaderAdapter)
-    endif()
+    set_property(TARGET ${target} PROPERTY CXX_MODULE_STD ON)
+    # Prefer the adapter generated for this compiler and dependency set.
+    target_include_directories(${target} BEFORE PRIVATE "${LAUNCHER_GENERATED_INCLUDE}")
+    # This dependency also orders Ninja's module scanner and SDK PCH build
+    # after the adapter is ready; the stable headers are ordinary includes.
+    add_dependencies(${target} LauncherStdHeaderAdapter)
 endfunction()
 
 add_library(LauncherOptions INTERFACE)
 target_compile_definitions(LauncherOptions INTERFACE
     UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
     WINVER=0x0A00 _WIN32_WINNT=0x0A00
-    LAUNCHER_USE_STD_MODULE=$<BOOL:${LAUNCHER_USE_STD_MODULE}>)
+    LAUNCHER_USE_STD_MODULE=1)
 target_compile_options(LauncherOptions INTERFACE
     "$<$<COMPILE_LANGUAGE:CXX>:/W4;/WX>")
 target_link_options(LauncherOptions INTERFACE
@@ -473,28 +469,7 @@ add_library(LauncherFileAccess STATIC src/file_access.cpp)
 target_include_directories(LauncherFileAccess PRIVATE include)
 target_link_libraries(LauncherFileAccess PUBLIC LauncherOptions)
 launcher_use_std_module(LauncherFileAccess)
-if(LAUNCHER_USE_JMD_MODULES)
-    jmd_use_modules(LauncherFileAccess PUBLIC files)
-else()
-    # Use the same JMDlib implementation in both build modes.
-    foreach(component IN ITEMS files text)
-        set(jmd_module "${jmdlib_source}/modules/jmd.${component}.ixx")
-        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${jmd_module}")
-        file(READ "${jmd_module}" jmd_body)
-        string(FIND "${jmd_body}" "\nnamespace jmd {" jmd_body_start)
-        if(jmd_body_start LESS 0)
-            message(FATAL_ERROR "Cannot locate the implementation in ${jmd_module}.")
-        endif()
-        string(SUBSTRING "${jmd_body}" ${jmd_body_start} -1 jmd_${component}_body)
-    endforeach()
-    configure_file(src/jmd_files_headers.cpp.in "${LAUNCHER_GENERATED_INCLUDE}/jmd_files_headers.cpp" @ONLY)
-    target_sources(LauncherFileAccess PRIVATE "${LAUNCHER_GENERATED_INCLUDE}/jmd_files_headers.cpp")
-    target_include_directories(LauncherFileAccess PUBLIC "${jmdlib_source}/include" PRIVATE src)
-    target_link_libraries(LauncherFileAccess PRIVATE shell32 ole32 uuid advapi32)
-    if(JMD_EXPERIMENTAL_UTF8_STRING_MOVE)
-        target_compile_definitions(LauncherFileAccess PRIVATE JMD_EXPERIMENTAL_UTF8_STRING_MOVE=1)
-    endif()
-endif()
+jmd_use_modules(LauncherFileAccess PUBLIC files)
 
 find_package(tomlplusplus CONFIG REQUIRED)
 add_library(LauncherCore STATIC
@@ -505,12 +480,8 @@ target_sources(LauncherCore INTERFACE "$<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXEC
 add_dependencies(LauncherCore LauncherColorResources)
 target_link_libraries(LauncherCore PUBLIC LauncherOptions LauncherFileAccess tomlplusplus::tomlplusplus PRIVATE LauncherResources shell32 ole32)
 launcher_use_std_module(LauncherCore)
-if(LAUNCHER_USE_JMD_MODULES)
-    jmd_use_modules(LauncherCore PUBLIC log)
-    target_compile_definitions(LauncherCore PRIVATE LAUNCHER_USE_JMD_MODULES=1)
-else()
-    jmd_use_log_headers(LauncherCore)
-endif()
+jmd_use_modules(LauncherCore PUBLIC log)
+target_compile_definitions(LauncherCore PRIVATE LAUNCHER_USE_JMD_MODULES=1)
 
 # Cache stable SDK declarations privately, separately for each native target and
 # configuration. Keep project/third-party headers and module imports outside it.
@@ -529,10 +500,8 @@ target_include_directories(LauncherLaunch PUBLIC include)
 target_link_libraries(LauncherLaunch PUBLIC LauncherOptions WindowsMessaging PRIVATE LauncherCore shell32 ole32 advapi32 user32 version windowsapp runtimeobject)
 launcher_use_windows_pch(LauncherLaunch)
 launcher_use_std_module(LauncherLaunch)
-if(LAUNCHER_USE_JMD_MODULES)
-    target_include_directories(LauncherLaunch PRIVATE "${jmdlib_source}/include")
-    target_compile_definitions(LauncherLaunch PRIVATE LAUNCHER_USE_JMD_MODULES=1)
-endif()
+target_include_directories(LauncherLaunch PRIVATE "${jmdlib_source}/include")
+target_compile_definitions(LauncherLaunch PRIVATE LAUNCHER_USE_JMD_MODULES=1)
 
 find_package(lunasvg CONFIG REQUIRED)
 add_library(LauncherIconRendering STATIC src/icon_images.cpp src/svg_images.cpp src/pe_resources.cpp)
@@ -541,20 +510,18 @@ target_link_libraries(LauncherIconRendering PUBLIC LauncherOptions
     PRIVATE LauncherFileAccess LauncherResources windowscodecs shell32 shlwapi ole32 user32 gdi32 uuid xmllite lunasvg::lunasvg)
 launcher_use_windows_pch(LauncherIconRendering)
 launcher_use_std_module(LauncherIconRendering)
-if(LAUNCHER_USE_STD_MODULE)
-    add_library(LauncherIconSource STATIC)
-    target_include_directories(LauncherIconSource PRIVATE include)
-    target_link_libraries(LauncherIconSource PUBLIC LauncherOptions)
-    target_sources(LauncherIconSource PUBLIC
-        FILE_SET icon_source_modules TYPE CXX_MODULES FILES src/launcher.icon_source.ixx)
-    target_link_libraries(LauncherCore PUBLIC LauncherIconSource)
-    target_link_libraries(LauncherIconRendering PUBLIC LauncherIconSource)
+add_library(LauncherIconSource STATIC)
+target_include_directories(LauncherIconSource PRIVATE include)
+target_link_libraries(LauncherIconSource PUBLIC LauncherOptions)
+target_sources(LauncherIconSource PUBLIC
+    FILE_SET icon_source_modules TYPE CXX_MODULES FILES src/launcher.icon_source.ixx)
+target_link_libraries(LauncherCore PUBLIC LauncherIconSource)
+target_link_libraries(LauncherIconRendering PUBLIC LauncherIconSource)
 
-    set_source_files_properties(src/launcher.icons.ixx src/icon_images.cpp src/svg_images.cpp src/pe_resources.cpp
-        PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
-    target_sources(LauncherIconRendering PUBLIC
-        FILE_SET icon_modules TYPE CXX_MODULES FILES src/launcher.icons.ixx)
-endif()
+set_source_files_properties(src/launcher.icons.ixx src/icon_images.cpp src/svg_images.cpp src/pe_resources.cpp
+    PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+target_sources(LauncherIconRendering PUBLIC
+    FILE_SET icon_modules TYPE CXX_MODULES FILES src/launcher.icons.ixx)
 
 add_library(LauncherImages STATIC src/png.cpp src/item_presentation.cpp src/pending_overlay.cpp src/menu_icons.cpp)
 target_include_directories(LauncherImages PUBLIC include)
@@ -562,19 +529,15 @@ target_link_libraries(LauncherImages PUBLIC LauncherIconRendering
     PRIVATE LauncherCore LauncherResources LauncherLaunch windowscodecs shlwapi ole32 user32)
 launcher_use_windows_pch(LauncherImages)
 launcher_use_std_module(LauncherImages)
-if(LAUNCHER_USE_JMD_MODULES)
-    target_include_directories(LauncherImages PRIVATE "${jmdlib_source}/include")
-endif()
+target_include_directories(LauncherImages PRIVATE "${jmdlib_source}/include")
 
 add_library(LauncherAbout STATIC src/about.cpp)
 target_include_directories(LauncherAbout PUBLIC include PRIVATE resources)
 target_link_libraries(LauncherAbout PUBLIC LauncherOptions PRIVATE LauncherFileAccess version user32 gdi32 comctl32)
 launcher_use_windows_pch(LauncherAbout)
 launcher_use_std_module(LauncherAbout)
-if(LAUNCHER_USE_JMD_MODULES)
-    jmd_use_modules(LauncherAbout PUBLIC about)
-    target_compile_definitions(LauncherAbout PRIVATE LAUNCHER_USE_JMD_MODULES=1)
-endif()
+jmd_use_modules(LauncherAbout PUBLIC about)
+target_compile_definitions(LauncherAbout PRIVATE LAUNCHER_USE_JMD_MODULES=1)
 
 add_library(LauncherMenus STATIC src/popup_menu.cpp)
 target_include_directories(LauncherMenus PUBLIC include)
@@ -588,10 +551,8 @@ add_executable(Launcher WIN32
 target_compile_definitions(Launcher PRIVATE
     LAUNCHER_UPDATER_BOOTSTRAP_ENABLED=${LAUNCHER_UPDATER_BOOTSTRAP_ENABLED}
     "LAUNCHER_UPDATER_INFO_URL=L\"${LAUNCHER_UPDATER_INFO_URL}\"")
-if(LAUNCHER_USE_JMD_MODULES)
-    jmd_use_modules(Launcher updater)
-    target_compile_definitions(Launcher PRIVATE LAUNCHER_USE_JMD_MODULES=1)
-endif()
+jmd_use_modules(Launcher updater)
+target_compile_definitions(Launcher PRIVATE LAUNCHER_USE_JMD_MODULES=1)
 if(LAUNCHER_VERSION_TEST_HOOKS)
     set_target_properties(Launcher PROPERTIES OUTPUT_NAME LauncherVersionTest)
     target_sources(Launcher PRIVATE src/version_scenarios.cpp)
@@ -956,82 +917,80 @@ set(ENV{TMPDIR} "$ENV{TEMP}")
     target_link_options(LauncherFullscreenEventsProbe PRIVATE /MANIFEST:NO)
 endif()
 
-if(LAUNCHER_USE_STD_MODULE)
-    get_filename_component(LAUNCHER_MSVC_BIN "${CMAKE_CXX_COMPILER}" DIRECTORY)
-    get_filename_component(LAUNCHER_MSVC_TOOLSET "${LAUNCHER_MSVC_BIN}/../../.." ABSOLUTE)
-    set(LAUNCHER_STL_INCLUDE "")
-    foreach(candidate IN ITEMS
-            "${LAUNCHER_MSVC_TOOLSET}/include" "$ENV{VCToolsInstallDir}/include")
-        if(EXISTS "${candidate}/yvals_core.h")
-            get_filename_component(LAUNCHER_STL_INCLUDE "${candidate}" REALPATH)
-            break()
-        endif()
-    endforeach()
-    if(NOT LAUNCHER_STL_INCLUDE)
-        message(FATAL_ERROR "Cannot find the selected MSVC STL headers for the module adapter.")
+get_filename_component(LAUNCHER_MSVC_BIN "${CMAKE_CXX_COMPILER}" DIRECTORY)
+get_filename_component(LAUNCHER_MSVC_TOOLSET "${LAUNCHER_MSVC_BIN}/../../.." ABSOLUTE)
+set(LAUNCHER_STL_INCLUDE "")
+foreach(candidate IN ITEMS
+        "${LAUNCHER_MSVC_TOOLSET}/include" "$ENV{VCToolsInstallDir}/include")
+    if(EXISTS "${candidate}/yvals_core.h")
+        get_filename_component(LAUNCHER_STL_INCLUDE "${candidate}" REALPATH)
+        break()
     endif()
-    set(LAUNCHER_DEPENDENCY_INCLUDE "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include")
-    if(NOT EXISTS "${LAUNCHER_DEPENDENCY_INCLUDE}/toml++/toml.hpp")
-        message(FATAL_ERROR "Cannot find the selected vcpkg dependency headers for the module adapter.")
-    endif()
-    set(LAUNCHER_ADAPTER_COMMAND
-        "${LAUNCHER_POWERSHELL_EXECUTABLE}" -NoProfile -ExecutionPolicy Bypass
-        -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/generate-seenthemall.ps1"
-        -StlInclude "${LAUNCHER_STL_INCLUDE}"
-        -ProjectRoot "${CMAKE_CURRENT_SOURCE_DIR}"
-        -DependencyInclude "${LAUNCHER_DEPENDENCY_INCLUDE}"
-        -OutputDirectory "${LAUNCHER_GENERATED_INCLUDE}/launcher"
-        -IncludeTests)
-    # Establish the initial headers during configuration, before CMake asks the
-    # compiler to discover module dependencies. Later source edits use the small
-    # build-time rule below, without repeating CMake/vcpkg configuration.
-    execute_process(
-        COMMAND ${LAUNCHER_ADAPTER_COMMAND}
-        RESULT_VARIABLE LAUNCHER_ADAPTER_RESULT
-        OUTPUT_VARIABLE LAUNCHER_ADAPTER_OUTPUT
-        ERROR_VARIABLE LAUNCHER_ADAPTER_ERROR)
-    if(NOT LAUNCHER_ADAPTER_RESULT EQUAL 0)
-        message(FATAL_ERROR "Generating the standard-header adapter failed:\n${LAUNCHER_ADAPTER_ERROR}")
-    endif()
-    string(STRIP "${LAUNCHER_ADAPTER_OUTPUT}" LAUNCHER_ADAPTER_OUTPUT)
-    message(STATUS "${LAUNCHER_ADAPTER_OUTPUT}")
+endforeach()
+if(NOT LAUNCHER_STL_INCLUDE)
+    message(FATAL_ERROR "Cannot find the selected MSVC STL headers for the module adapter.")
+endif()
+set(LAUNCHER_DEPENDENCY_INCLUDE "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include")
+if(NOT EXISTS "${LAUNCHER_DEPENDENCY_INCLUDE}/toml++/toml.hpp")
+    message(FATAL_ERROR "Cannot find the selected vcpkg dependency headers for the module adapter.")
+endif()
+set(LAUNCHER_ADAPTER_COMMAND
+    "${LAUNCHER_POWERSHELL_EXECUTABLE}" -NoProfile -ExecutionPolicy Bypass
+    -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/generate-seenthemall.ps1"
+    -StlInclude "${LAUNCHER_STL_INCLUDE}"
+    -ProjectRoot "${CMAKE_CURRENT_SOURCE_DIR}"
+    -DependencyInclude "${LAUNCHER_DEPENDENCY_INCLUDE}"
+    -OutputDirectory "${LAUNCHER_GENERATED_INCLUDE}/launcher"
+    -IncludeTests)
+# Establish the initial headers during configuration, before CMake asks the
+# compiler to discover module dependencies. Later source edits use the small
+# build-time rule below, without repeating CMake/vcpkg configuration.
+execute_process(
+    COMMAND ${LAUNCHER_ADAPTER_COMMAND}
+    RESULT_VARIABLE LAUNCHER_ADAPTER_RESULT
+    OUTPUT_VARIABLE LAUNCHER_ADAPTER_OUTPUT
+    ERROR_VARIABLE LAUNCHER_ADAPTER_ERROR)
+if(NOT LAUNCHER_ADAPTER_RESULT EQUAL 0)
+    message(FATAL_ERROR "Generating the standard-header adapter failed:\n${LAUNCHER_ADAPTER_ERROR}")
+endif()
+string(STRIP "${LAUNCHER_ADAPTER_OUTPUT}" LAUNCHER_ADAPTER_OUTPUT)
+message(STATUS "${LAUNCHER_ADAPTER_OUTPUT}")
 
-    # GLOB's verification catches added/deleted input files. Changes to existing
-    # file contents regenerate the adapter at build time. Idempotent header
-    # writes preserve unrelated translation units when include usage is stable.
-    set(LAUNCHER_ADAPTER_INPUTS "")
-    foreach(directory IN ITEMS src include tests tools/icon-browser)
-        file(GLOB_RECURSE LAUNCHER_ADAPTER_DIRECTORY_INPUTS CONFIGURE_DEPENDS LIST_DIRECTORIES false
-            "${CMAKE_CURRENT_SOURCE_DIR}/${directory}/*.cpp"
-            "${CMAKE_CURRENT_SOURCE_DIR}/${directory}/*.h"
-            "${CMAKE_CURRENT_SOURCE_DIR}/${directory}/*.hh"
-            "${CMAKE_CURRENT_SOURCE_DIR}/${directory}/*.hpp"
-            "${CMAKE_CURRENT_SOURCE_DIR}/${directory}/*.ixx")
-        list(APPEND LAUNCHER_ADAPTER_INPUTS ${LAUNCHER_ADAPTER_DIRECTORY_INPUTS})
-    endforeach()
-    file(GLOB_RECURSE LAUNCHER_ADAPTER_DEPENDENCY_INPUTS CONFIGURE_DEPENDS LIST_DIRECTORIES false
-        "${LAUNCHER_DEPENDENCY_INCLUDE}/*")
-    list(APPEND LAUNCHER_ADAPTER_INPUTS ${LAUNCHER_ADAPTER_DEPENDENCY_INPUTS})
-    set(LAUNCHER_ADAPTER_STAMP "${LAUNCHER_GENERATED_INCLUDE}/launcher/adapter.stamp")
-    add_custom_command(
-        OUTPUT "${LAUNCHER_ADAPTER_STAMP}"
-        BYPRODUCTS
-            "${LAUNCHER_GENERATED_INCLUDE}/launcher/std_header_macros.hh"
-            "${LAUNCHER_GENERATED_INCLUDE}/launcher/seenthemall.hh"
-        COMMAND ${LAUNCHER_ADAPTER_COMMAND}
-        COMMAND "${CMAKE_COMMAND}" -E touch "${LAUNCHER_ADAPTER_STAMP}"
-        DEPENDS ${LAUNCHER_ADAPTER_INPUTS}
-            "${CMAKE_CURRENT_SOURCE_DIR}/tools/generate-seenthemall.ps1"
-            "${LAUNCHER_STL_INCLUDE}/yvals_core.h"
-            "${LAUNCHER_MSVC_TOOLSET}/modules/std.ixx"
-        COMMENT "Updating the standard-header adapter"
-        VERBATIM)
-    add_custom_target(LauncherStdHeaderAdapter DEPENDS "${LAUNCHER_ADAPTER_STAMP}")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+# GLOB's verification catches added/deleted input files. Changes to existing
+# file contents regenerate the adapter at build time. Idempotent header
+# writes preserve unrelated translation units when include usage is stable.
+set(LAUNCHER_ADAPTER_INPUTS "")
+foreach(directory IN ITEMS src include tests tools/icon-browser)
+    file(GLOB_RECURSE LAUNCHER_ADAPTER_DIRECTORY_INPUTS CONFIGURE_DEPENDS LIST_DIRECTORIES false
+        "${CMAKE_CURRENT_SOURCE_DIR}/${directory}/*.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/${directory}/*.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/${directory}/*.hh"
+        "${CMAKE_CURRENT_SOURCE_DIR}/${directory}/*.hpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/${directory}/*.ixx")
+    list(APPEND LAUNCHER_ADAPTER_INPUTS ${LAUNCHER_ADAPTER_DIRECTORY_INPUTS})
+endforeach()
+file(GLOB_RECURSE LAUNCHER_ADAPTER_DEPENDENCY_INPUTS CONFIGURE_DEPENDS LIST_DIRECTORIES false
+    "${LAUNCHER_DEPENDENCY_INCLUDE}/*")
+list(APPEND LAUNCHER_ADAPTER_INPUTS ${LAUNCHER_ADAPTER_DEPENDENCY_INPUTS})
+set(LAUNCHER_ADAPTER_STAMP "${LAUNCHER_GENERATED_INCLUDE}/launcher/adapter.stamp")
+add_custom_command(
+    OUTPUT "${LAUNCHER_ADAPTER_STAMP}"
+    BYPRODUCTS
+        "${LAUNCHER_GENERATED_INCLUDE}/launcher/std_header_macros.hh"
+        "${LAUNCHER_GENERATED_INCLUDE}/launcher/seenthemall.hh"
+    COMMAND ${LAUNCHER_ADAPTER_COMMAND}
+    COMMAND "${CMAKE_COMMAND}" -E touch "${LAUNCHER_ADAPTER_STAMP}"
+    DEPENDS ${LAUNCHER_ADAPTER_INPUTS}
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/generate-seenthemall.ps1"
         "${LAUNCHER_STL_INCLUDE}/yvals_core.h"
-        "${LAUNCHER_MSVC_TOOLSET}/modules/std.ixx")
-endif()
+        "${LAUNCHER_MSVC_TOOLSET}/modules/std.ixx"
+    COMMENT "Updating the standard-header adapter"
+    VERBATIM)
+add_custom_target(LauncherStdHeaderAdapter DEPENDS "${LAUNCHER_ADAPTER_STAMP}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/generate-seenthemall.ps1"
+    "${LAUNCHER_STL_INCLUDE}/yvals_core.h"
+    "${LAUNCHER_MSVC_TOOLSET}/modules/std.ixx")
 
 if(LAUNCHER_VERSION_TEST_HOOKS OR NOT LAUNCHER_BUILD_INSTRUMENTATION STREQUAL "")
     install(CODE "message(FATAL_ERROR \"Instrumented builds cannot be installed or packaged.\")")

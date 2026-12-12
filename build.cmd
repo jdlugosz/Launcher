@@ -10,20 +10,11 @@ if /i "%BUILD_PRESET%"=="Debug" set "BUILD_PRESET=debug"
 if /i "%BUILD_PRESET%"=="Release" set "BUILD_PRESET=release"
 if /i "%BUILD_PRESET%"=="RelWithDebInfo" set "BUILD_PRESET=relwithdebinfo"
 if not "%BUILD_PRESET%"=="debug" if not "%BUILD_PRESET%"=="release" if not "%BUILD_PRESET%"=="relwithdebinfo" (
-    echo Usage: build.cmd [Debug^|Release^|RelWithDebInfo] [modules^|headers]
+    echo Usage: build.cmd [Debug^|Release^|RelWithDebInfo]
     exit /b 2
 )
-set "CONFIGURE_PRESET=windows-x64"
-set "BUILD_CONFIGURATION=Release"
-if "%BUILD_PRESET%"=="debug" set "BUILD_CONFIGURATION=Debug"
-if "%BUILD_PRESET%"=="relwithdebinfo" set "BUILD_CONFIGURATION=RelWithDebInfo"
-set "BUILD_MODE=modules"
-if not "%~2"=="" set "BUILD_MODE=%~2"
-if /i "%BUILD_MODE%"=="headers" (
-    set "CONFIGURE_PRESET=windows-x64-headers"
-    set "BUILD_PRESET=%BUILD_PRESET%-headers"
-) else if /i not "%BUILD_MODE%"=="modules" (
-    echo Usage: build.cmd [Debug^|Release^|RelWithDebInfo] [modules^|headers]
+if not "%~2"=="" if /i not "%~2"=="modules" (
+    echo Launcher builds use modules. Usage: build.cmd [Debug^|Release^|RelWithDebInfo]
     exit /b 2
 )
 
@@ -37,9 +28,9 @@ if not exist "%TEMP%\." (
 )
 
 rem --stop checks the full executable path and waits for graceful shutdown.
-for %%D in (windows-x64 windows-x64-headers) do for %%C in (Debug Release RelWithDebInfo) do (
-    if exist "%~dp0build\%%D\%%C\Launcher.exe" (
-        "%~dp0build\%%D\%%C\Launcher.exe" --stop
+for %%C in (Debug Release RelWithDebInfo) do (
+    if exist "%~dp0build\windows-x64\%%C\Launcher.exe" (
+        "%~dp0build\windows-x64\%%C\Launcher.exe" --stop
         if errorlevel 1 (
             echo Launcher could not close cleanly. The build has been canceled.
             exit /b 1
@@ -100,7 +91,7 @@ if errorlevel 1 (
 
 pushd "%~dp0"
 if errorlevel 1 exit /b 1
-"%CMAKE_EXE%" --preset "%CONFIGURE_PRESET%"
+"%CMAKE_EXE%" --preset windows-x64
 if errorlevel 1 goto failed
 "%CMAKE_EXE%" --build --preset "%BUILD_PRESET%"
 if errorlevel 1 goto failed
@@ -108,11 +99,7 @@ if errorlevel 1 goto failed
 if errorlevel 1 goto failed
 popd
 echo Build and configuration/layout tests passed.
-if /i "%BUILD_MODE%"=="headers" (
-    echo Header fallback: build\windows-x64-headers\%BUILD_CONFIGURATION%\Launcher.exe
-) else (
-    echo Run Run-Launcher.cmd to show Launcher.
-)
+echo Run Run-Launcher.cmd to show Launcher.
 exit /b 0
 
 :failed

@@ -9,9 +9,7 @@ target_link_libraries(LauncherIconBrowser PRIVATE LauncherIconRendering Launcher
     comctl32 gdi32 msimg32 ole32 shell32 user32 uuid windowscodecs)
 target_link_options(LauncherIconBrowser PRIVATE /MANIFEST:NO "$<$<CONFIG:Release>:/Brepro>")
 launcher_use_std_module(LauncherIconBrowser)
-if(LAUNCHER_USE_JMD_MODULES)
-    jmd_use_modules(LauncherIconBrowser dialog)
-endif()
+jmd_use_modules(LauncherIconBrowser dialog)
 set_target_properties(LauncherIconBrowser PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>" LAUNCHER_NO_RELEASE_PDB ON)
 set_source_files_properties(icon-browser.rc PROPERTIES

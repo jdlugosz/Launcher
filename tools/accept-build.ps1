@@ -49,8 +49,8 @@ function Write-LauncherDevelopmentOverride([string]$Directory, [string]$Sha256) 
     $setupHash = [string](Get-LauncherDiscoveryProperty $current 'Sha256')
     if ($setupHash -notmatch '\A[0-9A-Fa-f]{64}\z' -or $setupHash -eq $Sha256) { return }
 
-    # Keep Setup's receipt intact. Suppress its reminder only while this exact
-    # accepted executable is active and that same Setup transaction is current.
+    # Marker-aware Updaters suppress automatic reminders only for this exact
+    # executable and Setup transaction. This is separate from the user's Keep decision.
     $marker = Join-Path $Directory 'Launcher.development-override.txt'
     $entry = Get-LauncherEntry $marker
     if ($entry -and ($entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
@@ -58,8 +58,13 @@ function Write-LauncherDevelopmentOverride([string]$Directory, [string]$Sha256) 
     }
     $stage = Join-Path $Directory ('.launcher-override-' + [Guid]::NewGuid().ToString('N'))
     try {
-        [IO.File]::WriteAllText($stage, "1|$($transaction.ToString('N'))|$Sha256", [Text.Encoding]::ASCII)
+        $expected = "1|$($transaction.ToString('N'))|$Sha256"
+        [IO.File]::WriteAllText($stage, $expected, [Text.Encoding]::ASCII)
         Move-LauncherSetupFile $stage $marker ($null -ne $entry)
+        if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($marker)) -cne $expected) {
+            throw "Development override failed verification: $marker"
+        }
+        return $marker
     } finally {
         [IO.File]::Delete($stage)
     }
@@ -140,11 +145,12 @@ try {
     elseif (!$snapshot -or !(Test-Path -LiteralPath $snapshot -PathType Leaf)) { $snapshot = $null }
 
     $hash = $published.Hash
+    $developmentOverride = $null
     $verifyAcceptance = {
         if ($release -and (Get-FileHash -LiteralPath $release.Path -Algorithm SHA256).Hash -ne $release.Hash) {
             throw 'Preserved release failed verification during development acceptance.'
         }
-        Write-LauncherDevelopmentOverride $install $hash
+        $script:developmentOverride = Write-LauncherDevelopmentOverride $install $hash
     }
     $prior = Install-LauncherAcceptedBuild -Directory $install -SourceDirectory $source `
         -VersionedExecutable $published.Path -Sha256 $hash -IconBrowserExecutable $browserSource `
@@ -175,7 +181,7 @@ try {
     }
     [pscustomobject]@{ ActiveExecutable = $active; ReleaseExecutable = $(if ($release) { $release.Path } else { $null }); ConfigurationBackup = $snapshot;
         VersionedExecutable = $published.Path; PreviousExecutable = $prior; LegacyExecutableBackup = $legacyBackup;
-        Sha256 = $hash; StoppedInstanceCount = $stoppedIds.Count }
+        Sha256 = $hash; StoppedInstanceCount = $stoppedIds.Count; DevelopmentOverride = $developmentOverride }
 } catch {
     if (!$accepted -and $stoppedIds.Count) {
         $recovery = @(Restore-LauncherInstallationInstances -Instances $restartPlan -StoppedProcessIds $stoppedIds.ToArray() `

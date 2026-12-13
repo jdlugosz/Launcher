@@ -170,8 +170,18 @@ Check ((Hash $numberedActive) -eq $numberedHash) 'Rejected acceptance changed th
 Check (@(Get-ChildItem -LiteralPath $numberedCase.Install -Force).Count -eq 1) 'Rejected acceptance changed the installation directory.'
 Check (@(Get-ChildItem -LiteralPath $numberedCase.Data -Force).Count -eq 0) 'Rejected acceptance changed personal data.'
 
+# Dogfood acceptance leaves Setup's transaction intact across successive builds.
+$receiptPath = Join-Path $numberedCase.Install 'Launcher.install-manifest.json'
+$overridePath = Join-Path $numberedCase.Install 'Launcher.development-override.txt'
+$transactionId = [Guid]::NewGuid().ToString('N')
+WriteText $receiptPath (@{ LastUpdate = @{
+    SchemaVersion = 1; TransactionId = $transactionId; Current = @{ Version = '1.1.0.41'; Sha256 = $numberedHash }
+} } | ConvertTo-Json -Depth 4)
+$receiptHash = Hash $receiptPath
 $nextNumberedSource = NewRelease '1.1.0.42' 'NextPrereleaseAcceptance' 'Launcher distribution: Prerelease'
 $numberedResult = AcceptBuild $numberedCase $nextNumberedSource
+Check ($numberedResult.DevelopmentOverride -eq $overridePath -and
+    [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($overridePath)) -ceq "1|$transactionId|$(Hash $numberedActive)") 'The override must bind the original Setup transaction to the active EXE with no BOM or newline.'
 $firstNumbered = Join-Path $numberedCase.Install 'Launcher-R1.1.0.41.exe'
 Check ($numberedResult.PreviousExecutable -eq $firstNumbered) 'Acceptance did not return the prior numbered executable for rollback.'
 Check ((Hash $numberedActive) -eq (Hash (Join-Path $nextNumberedSource 'Launcher.exe'))) 'Acceptance failed to activate a newer prerelease when no final release was installed.'
@@ -179,6 +189,9 @@ Check ((Hash $numberedResult.PreviousExecutable) -eq $numberedHash) 'Acceptance 
 Check (!$numberedResult.ReleaseExecutable) 'Acceptance treated a prerelease as a preserved final release.'
 $thirdNumberedSource = NewRelease '1.1.0.43' 'ThirdPrereleaseAcceptance' 'Launcher distribution: Prerelease'
 $thirdNumberedResult = AcceptBuild $numberedCase $thirdNumberedSource
+Check ($thirdNumberedResult.DevelopmentOverride -eq $overridePath -and
+    [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($overridePath)) -ceq "1|$transactionId|$(Hash $numberedActive)") 'The next acceptance must replace the override with the new active hash.'
+Check ((Hash $receiptPath) -ceq $receiptHash) 'Development acceptance changed the Setup receipt.'
 Check ($thirdNumberedResult.PreviousExecutable -eq $numberedResult.VersionedExecutable) 'Acceptance created a separate copy of the already retained prerelease.'
 Check ((Hash $thirdNumberedResult.PreviousExecutable) -eq (Hash (Join-Path $nextNumberedSource 'Launcher.exe'))) 'Switching the alias changed the preceding numbered executable.'
 Check ((Hash $firstNumbered) -eq $numberedHash) 'Switching the alias changed an older numbered executable.'

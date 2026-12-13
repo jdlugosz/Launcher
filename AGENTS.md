@@ -3,6 +3,13 @@
 
 # Launcher development installs
 
+For John's development installation, finish each tested Launcher change by
+delivering the passing Release build to Program Files through the Dogfood
+procedure below. Do this by default unless John asks to hold the installation.
+Check the offline Updater review status before and after acceptance, and verify
+the development override against the Setup transaction and active EXE hash
+when applicable.
+
 Use [Build and test Launcher](docs/build.md) for toolchain setup and the build
 checks. Use the [Launcher release procedure](docs/release-procedure.md) for
 packaging, signing, and publication.

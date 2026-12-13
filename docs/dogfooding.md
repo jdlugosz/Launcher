@@ -29,8 +29,11 @@ cmake --build --preset release
 ctest --preset release
 ```
 
-Close the installed Icon Browser before accepting the new build. In your regular
-desktop session, run the acceptance script from the source checkout.
+Before switching away from a Setup installation, [check the pending
+review](#check-the-setup-review). Updater can offer **Keep this version** only
+while the active EXE matches the Setup receipt. Close the installed Icon
+Browser, then run the acceptance script from the source checkout in your
+regular desktop session.
 
 ```powershell
 .\tools\accept-build.ps1
@@ -52,6 +55,11 @@ the version and hash under Git's common directory, outside the tracked source.
 The next build picks up the next revision automatically. Acceptance itself
 performs no build. For a separately checked ZIP, pass its staged payload folder
 with `-SourceDirectory`.
+
+The preset uses the same durable sequence as numbered prerelease and Beta
+packages. Custom build contexts with numbering disabled can still produce
+revision-zero builds. The acceptance script refuses to replace a numbered build
+of that same source version with revision zero.
 
 For a loose copy to share, give the tested EXE to
 `tools/export-launcher-build.ps1` with an outside destination directory. The
@@ -115,15 +123,41 @@ PIDs, and the same restart strings including duplicates. An implicit default
 configuration has no `--config` argument. Check the new processes' File versions
 with `Get-Process -Id <pid>` and `MainModule.FileVersionInfo.FileVersion`.
 
-Development acceptance switches the active EXE without rewriting the Windows
-uninstall registration, Setup's recovery receipt, or your chosen update track.
-Verify the active hard link and running images directly. Use Setup or Shared
-Updater when testing their registration and recovery workflow.
+## Check the Setup review
 
-The preset uses the same durable sequence as numbered prerelease and Beta
-packages. Custom build contexts with numbering disabled can still produce
-revision-zero builds. The acceptance script refuses to replace a numbered build
-of that same source version with revision zero.
+Development acceptance preserves the Windows uninstall registration, Setup's
+recovery receipt and your update track. The version in the review window is
+the **package** version. The EXE in that package can have a different file
+version. In `Launcher.install-manifest.json`, use `LastUpdate.Current.Version`
+to locate `Launcher-R<version>.exe` and verify its SHA-256 against
+`LastUpdate.Current.Sha256`.
+
+Run this offline check before and after acceptance in the desktop user's
+session. For **Just me**, use `$env:LOCALAPPDATA\Programs` as the base
+directory and change `machine` to `user`.
+
+```powershell
+$updater = Join-Path $env:ProgramFiles 'Długosz\Updater\Updater.exe'
+$status = Start-Process -FilePath $updater -WindowStyle Hidden -Wait -PassThru `
+    -ArgumentList 'Dlugosz Launcher --review-status --scope machine'
+$status.ExitCode
+```
+
+Exit code `0` means no review is pending. Code `3` means Setup still awaits a
+decision from this account. Treat any other result as unverified. If you want
+to keep the Setup update, select **Keep this version** in **Launcher Update
+History and Recovery** while `Launcher.exe` links to that verified build,
+then check for `0`. If you have already switched away, use the retained-build procedure
+below to restore that exact link for the review, then reaccept the checked
+development build. Never edit the receipt to claim Setup installed a local EXE.
+
+When the active EXE differs from a recorded Setup update, the script returns
+the verified `DevelopmentOverride` path. `Launcher.development-override.txt`
+binds the Setup transaction ID to the accepted EXE's SHA-256. Shared Updater
+Client builds with change `14e98cd` suppress automatic reminders for that
+exact pair. Manual review can still report `3`. **Updater 1.2.1.0 predates
+this support** and can remind again while the review is pending. Reaccepting
+the same build or choosing **Review later** won't settle that review.
 
 ## Compare or switch back to a retained build
 

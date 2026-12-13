@@ -546,8 +546,11 @@ launcher_use_windows_pch(LauncherMenus)
 launcher_use_std_module(LauncherMenus)
 
 add_executable(Launcher WIN32
-    src/main.cpp src/desktop_icons.cpp src/adjustments_dialog.cpp src/about_review_status.cpp src/updater_integration.cpp
-    src/default_drawer.cpp)
+    src/main.cpp src/arguments.cpp src/application_reports.cpp src/default_drawer.cpp
+    src/window.cpp src/window_layout.cpp src/window_display.cpp src/window_drawing.cpp src/layered_frame.cpp
+    src/window_input.cpp src/window_items.cpp src/window_versions.cpp src/window_launch.cpp src/window_menus.cpp
+    src/window_smoke.cpp src/window_smoke_input.cpp src/window_smoke_versions.cpp
+    src/desktop_icons.cpp src/adjustments_dialog.cpp src/about_review_status.cpp src/updater_integration.cpp)
 target_compile_definitions(Launcher PRIVATE
     LAUNCHER_UPDATER_BOOTSTRAP_ENABLED=${LAUNCHER_UPDATER_BOOTSTRAP_ENABLED}
     "LAUNCHER_UPDATER_INFO_URL=L\"${LAUNCHER_UPDATER_INFO_URL}\"")

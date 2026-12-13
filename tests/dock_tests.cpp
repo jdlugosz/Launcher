@@ -18,6 +18,8 @@ import std;
 namespace {
 
 void require_inside(launcher::PixelRect rectangle, launcher::PixelRect area) {
+    REQUIRE(rectangle.left < rectangle.right);
+    REQUIRE(rectangle.top < rectangle.bottom);
     REQUIRE(rectangle.left >= area.left);
     REQUIRE(rectangle.top >= area.top);
     REQUIRE(rectangle.right <= area.right);
@@ -62,6 +64,7 @@ TEST_CASE("Every sliding viewport stays on its selected monitor at shared edges"
         int previous_depth = 0;
         for (const auto expansion : {0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0}) {
             const auto canvas = launcher::dock_canvas(placement, expansion);
+            require_inside(launcher::dock_viewport(canvas, area), area);
             const auto viewport = launcher::dock_viewport(canvas, area, 12);
             require_inside(viewport, area);
             REQUIRE(canvas.right - canvas.left == placement.expanded.right - placement.expanded.left);

@@ -20,14 +20,16 @@ public:
     HRESULT present(HWND window, IWICBitmap* image, const WICRect* crop = nullptr);
 
 private:
+    HRESULT build_alpha_region(HRGN region) const;
     void reset() noexcept;
 
     HDC dc_{};
     HBITMAP bitmap_{};
     HGDIOBJ original_{};
     BYTE* bits_{};
-    UINT width_ = 0;
-    UINT height_ = 0;
+    // Both dimensions are zero after reset and positive while a bitmap is cached.
+    int width_ = 0;
+    int height_ = 0;
 };
 
 } // namespace launcher::app

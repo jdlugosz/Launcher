@@ -49,7 +49,12 @@ HRESULT Window::Impl::verify_installed_versions()
         const auto latest = latest_item_version(item);
         const auto action = resolved_item_action(item);
         const auto expected_tip = icon.label.empty() ? L"" : icon.label + L"\n" + version_description(item);
-        if (action.has_value() != latest.has_value() || icon.tooltip != expected_tip) { return E_FAIL; }
+        if (action.has_value() != latest.has_value() || icon.tooltip != expected_tip) {
+            log_.write("Smoke version binding failed: item=", std::to_string(icon.item_index),
+                "; action=", std::to_string(action.has_value()), "; latest=", std::to_string(latest.has_value()),
+                "; tooltip matches current status=", std::to_string(icon.tooltip == expected_tip), ".");
+            return E_FAIL;
+        }
         if (action) {
             const auto prepared = launcher::prepare_launch_action(*action, config_directory_);
             if (action->handler != u8"shell" || !prepared.action ||
@@ -419,6 +424,10 @@ HRESULT Window::Impl::verify_pending_overlay()
     const auto overlay = pending_overlay_bitmap_;
     const auto icon_bitmap = found->bitmap;
     state.activity = launcher::VersionDiscoveryActivity::queued;
+    // A catalog refresh for another item can reuse this bitmap. The
+    // registered tooltip still has to follow this item's activity.
+    refresh_version_icons();
+    if (!found->label.empty() && !found->tooltip.ends_with(L"Checking installed versions..."))  return E_FAIL;
     if (!pending_overlay_visible(index) || FAILED(render())) { return E_FAIL; }
     ComPtr<IWICBitmap> pending;
     if (FAILED(copy_window_image(pending))) { return E_FAIL; }
@@ -447,6 +456,8 @@ HRESULT Window::Impl::verify_pending_overlay()
     if (pending_overlay_visible(index)) { return E_FAIL; }
     hovered_icon_ = index;
     state.activity = launcher::VersionDiscoveryActivity::idle;
+    refresh_version_icons();
+    if (found->tooltip.ends_with(L"Checking installed versions...") || found->bitmap.Get() != icon_bitmap.Get())  return E_FAIL;
     if (pending_overlay_visible(index)) { return E_FAIL; }
     if (FAILED(render()) || FAILED(window_bitmap_->CopyPixels(nullptr, stride, static_cast<UINT>(after.size()), after.data())) ||
             before != after) { return E_FAIL; }

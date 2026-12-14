@@ -76,8 +76,10 @@ void Window::Impl::load_icons()
         if (!icon.image) {
             icon.label = cold_item_label(item);
             icon.image = fallback_item_image(size);
-            icon.tooltip = icon.label.empty() ? L"" : icon.label + (versioned_item(item) ? L"\n" + version_description(item) : L"");
         }
+        // A batch can contain a new catalog for one item and a failed
+        // check for another. The latter keeps its image but needs new text.
+        icon.tooltip = icon.label.empty() ? L"" : icon.label + (versioned_item(item) ? L"\n" + version_description(item) : L"");
         queue_item_presentation(icon, size);
     }
     trim_item_presentations();

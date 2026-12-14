@@ -13,7 +13,7 @@ suppress_fullscreen = true
 columns = 6
 rows = 1
 icon_size_dip = 38.4
-icon_spacing_px = 8
+icon_spacing_dip = 4.0
 
 [appearance]
 reverse_stacking_order = true

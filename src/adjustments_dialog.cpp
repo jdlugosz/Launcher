@@ -22,9 +22,7 @@ import jmd.dialog;
 #include <cmath>
 #include <cwchar>
 #include <cwctype>
-#include <iomanip>
-#include <locale>
-#include <sstream>
+#include <format>
 #include <string_view>
 #include <system_error>
 #include <vector>
@@ -45,8 +43,7 @@ struct Field {
 constexpr std::array<Field, 6> fields{{
     {IDC_TEXT_SCALE, IDC_TEXT_SPIN, 25.0, 400.0, L"Text scale", true},
     {IDC_ICON_SCALE, IDC_ICON_SPIN, 25.0, 400.0, L"Icon/panel scale", true},
-    {IDC_ICON_SPACING, IDC_SPACING_SPIN, 0.0,
-        static_cast<double>(max_icon_spacing_px), L"Icon spacing", false},
+    {IDC_ICON_SPACING, IDC_SPACING_SPIN, 0.0, max_icon_spacing_dip, L"Icon spacing", false, 0.1},
     {IDC_THICKNESS, IDC_THICKNESS_SPIN, 0.0, max_thickness_dip, L"Thickness", false, 0.1},
     {IDC_TAB_SHADOW, IDC_TAB_SHADOW_SPIN, 0.0, max_adjustment_scale * 100, L"Tab shadow", true},
     {IDC_OUTER_SHADOW, IDC_OUTER_SHADOW_SPIN, 0.0, max_adjustment_scale * 100, L"Ambient shadow", true}
@@ -70,12 +67,14 @@ struct DialogContext {
 
 void position_dialog(HWND dialog, HWND owner, bool only_if_overlap = false);
 
-std::wstring number_text(double value)
+std::wstring control_text(HWND control)
 {
-    std::wostringstream text;
-    text.imbue(std::locale::classic());
-    text << std::setprecision(10) << value;
-    return text.str();
+    const int length = GetWindowTextLengthW(control);
+    std::wstring result;
+    result.resize_and_overwrite(length + 1uz, [=](wchar_t* buffer, std::size_t) {
+        return GetWindowTextW(control, buffer, length + 1);
+    });
+    return result;
 }
 
 void status(HWND dialog, const std::wstring& message, StatusKind kind = StatusKind::information)
@@ -90,9 +89,8 @@ void status(HWND dialog, const std::wstring& message, StatusKind kind = StatusKi
 
 void draw_status(const DRAWITEMSTRUCT& item, StatusKind kind)
 {
-    const int length = GetWindowTextLengthW(item.hwndItem);
-    std::wstring message(static_cast<std::size_t>(length), L'\0');
-    const int copied = GetWindowTextW(item.hwndItem, message.data(), length + 1);
+    const auto message = control_text(item.hwndItem);
+    const int copied = static_cast<int>(message.size());
     const HDC dc = item.hDC;
     const auto saved = SaveDC(dc);
     if (!saved) { return; }
@@ -144,22 +142,18 @@ void report_error(HWND dialog, const std::wstring& message)
 
 using FieldValues = std::array<double, fields.size()>;
 
-FieldValues displayed_values(const RuntimeAdjustments& values, const AppearanceOptions& base)
+FieldValues displayed_values(const RuntimeAdjustments& values, const Configuration& base)
 {
     return {values.text_scale * 100.0, values.icon_scale * 100.0,
-        static_cast<double>(values.icon_spacing_px.value_or(8)), values.thickness_dip.value_or(base.thickness_dip),
-        values.tab_shadow_scale.value_or(base.tab_shadow_scale) * 100.0,
-        values.outer_shadow_scale.value_or(base.outer_shadow_scale) * 100.0};
+        values.icon_spacing_dip.value_or(base.grid.icon_spacing_dip),
+        values.thickness_dip.value_or(base.appearance.thickness_dip),
+        values.tab_shadow_scale.value_or(base.appearance.tab_shadow_scale) * 100.0,
+        values.outer_shadow_scale.value_or(base.appearance.outer_shadow_scale) * 100.0};
 }
 
 bool read_number(HWND dialog, const Field& field, double& value)
 {
-    std::array<wchar_t, 64> text{};
-    const int length = GetDlgItemTextW(dialog, field.edit, text.data(),
-        static_cast<int>(text.size()));
-    if (length <= 0 || length >= static_cast<int>(text.size()) - 1) {
-        return false;
-    }
+    const auto text = control_text(GetDlgItem(dialog, field.edit));
     wchar_t* end = nullptr;
     value = std::wcstod(text.data(), &end);
     if (end == text.data()) {
@@ -169,8 +163,7 @@ bool read_number(HWND dialog, const Field& field, double& value)
         ++end;
     }
     return *end == L'\0' && std::isfinite(value) &&
-        value >= field.minimum && value <= field.maximum &&
-        (field.edit != IDC_ICON_SPACING || std::floor(value) == value);
+        value >= field.minimum && value <= field.maximum;
 }
 
 bool read_values(HWND dialog, DialogContext& context, RuntimeAdjustments& values)
@@ -182,15 +175,13 @@ bool read_values(HWND dialog, DialogContext& context, RuntimeAdjustments& values
             status(dialog, std::wstring(fields[index].label) + L" must be " +
                 std::to_wstring(static_cast<int>(fields[index].minimum)) + L"–" +
                 std::to_wstring(static_cast<int>(fields[index].maximum)) +
-                (fields[index].percentage ? L"%." : fields[index].edit == IDC_THICKNESS
-                    ? L" DIPs (decimals allowed)." : L" px (whole pixels)."), StatusKind::error);
+                (fields[index].percentage ? L"%." : L" DIPs (decimals allowed)."), StatusKind::error);
             return false;
         }
     }
     values.text_scale = numbers[0] / 100.0;
     values.icon_scale = numbers[1] / 100.0;
-    values.spacing_scale = 1.0;
-    values.icon_spacing_px = static_cast<std::uint32_t>(numbers[2]);
+    values.icon_spacing_dip = numbers[2];
     values.thickness_dip = numbers[3];
     values.tab_shadow_scale = numbers[4] / 100.0;
     values.outer_shadow_scale = numbers[5] / 100.0;
@@ -208,9 +199,11 @@ void update_description(HWND dialog, DialogContext& context)
 void show_values(HWND dialog, DialogContext& context, const RuntimeAdjustments& values)
 {
     context.initializing = true;
-    const auto numbers = displayed_values(values, context.callbacks.base_appearance);
+    const auto numbers = displayed_values(values, context.callbacks.base);
     for (std::size_t index = 0; index < fields.size(); ++index) {
-        const auto text = number_text(numbers[index]);
+        // Preserve typed DIP precision across Apply, Recall and unrelated edits.
+        const auto text = fields[index].percentage ? std::format(L"{:.10g}", numbers[index])
+                                                   : std::format(L"{}", numbers[index]);
         SetDlgItemTextW(dialog, fields[index].edit, text.c_str());
         SendDlgItemMessageW(dialog, fields[index].spin, UDM_SETPOS32, 0,
             static_cast<LPARAM>(std::lround(numbers[index] / fields[index].step)));
@@ -465,9 +458,7 @@ INT_PTR CALLBACK dialog_proc(HWND dialog, UINT message, WPARAM word, LPARAM para
                 auto reset = context->draft;
                 reset.text_scale = 1.0;
                 reset.icon_scale = 1.0;
-                reset.spacing_scale = 1.0;
-                reset.icon_spacing_px = context->callbacks.default_icon_spacing_px
-                    ? context->callbacks.default_icon_spacing_px() : 8;
+                reset.icon_spacing_dip.reset();
                 reset.thickness_dip.reset();
                 reset.tab_shadow_scale.reset();
                 reset.outer_shadow_scale.reset();
@@ -500,10 +491,10 @@ INT_PTR CALLBACK dialog_proc(HWND dialog, UINT message, WPARAM word, LPARAM para
                     double current = 100.0;
                     if (!read_number(dialog, *field, current)) {
                         const auto index = static_cast<std::size_t>(field - fields.begin());
-                        current = displayed_values(context->draft, context->callbacks.base_appearance)[index];
+                        current = displayed_values(context->draft, context->callbacks.base)[index];
                     }
                     const double next = std::clamp(current + notification->iDelta * field->step, field->minimum, field->maximum);
-                    const auto text = number_text(next);
+                    const auto text = std::format(L"{:.10g}", next);
                     SetDlgItemTextW(dialog, field->edit, text.c_str());
                     SendDlgItemMessageW(dialog, field->spin, UDM_SETPOS32, 0,
                         static_cast<LPARAM>(std::lround(next / field->step)));

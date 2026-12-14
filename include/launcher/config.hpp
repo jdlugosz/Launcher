@@ -30,9 +30,8 @@ inline constexpr std::size_t max_grid_dimension = 128;
 inline constexpr float max_icon_size_dip = 256.0F;
 inline constexpr float max_text_size_dip = 128.0F;
 inline constexpr float max_text_size_pt = 96.0F;
-inline constexpr float max_padding_dip = 256.0F;
 inline constexpr double max_thickness_dip = 16.0;
-inline constexpr std::uint32_t max_icon_spacing_px = 1024;
+inline constexpr double max_icon_spacing_dip = 1024.0;
 inline constexpr double min_size_scale = 0.25;
 inline constexpr double max_adjustment_scale = 4.0;
 inline constexpr std::uint32_t max_dock_delay_ms = 5000;
@@ -64,15 +63,13 @@ struct GridOptions {
     std::optional<std::size_t> rows;
     Flow flow = Flow::row_major;
     std::optional<float> icon_size_dip; // nullopt follows the desktop's nominal size.
-    float icon_padding_dip = 4.0F; // Legacy half-gap in DIPs.
-    std::optional<std::uint32_t> icon_spacing_px = 8U;
+    double icon_spacing_dip = 4.0;
 };
 
 struct AppearanceOptions {
     std::u8string font_family = u8"Segoe UI Variable";
     std::uint32_t font_weight = 600;
     float text_size_pt = 9.0F;
-    float panel_padding_dip = 8.0F; // Parsed for compatibility; no longer a grid margin.
     std::uint32_t tooltip_delay_ms = 700;
     double thickness_dip = 2.0;
     bool reverse_thickness = false;
@@ -85,7 +82,6 @@ struct AppearanceOptions {
 struct AdjustmentFactors {
     double text_scale = 1.0;
     double icon_scale = 1.0;
-    double spacing_scale = 1.0; // Legacy spacing reader only.
 };
 
 struct LoggingOptions {

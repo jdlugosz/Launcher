@@ -40,7 +40,7 @@ columns = 7
 rows = "auto"
 flow = "row-major" # Also "column-major".
 icon_size_dip = "desktop" # Follow Explorer's desktop icon size live, or specify DIPs.
-icon_spacing_px = 8 # Integer physical pixels, 0..1024; shared gaps and panel margin.
+icon_spacing_dip = 4.0 # Fractional DIPs, 0..1024, for gaps and the panel margin.
 
 [appearance]
 font_family = "Segoe UI Variable" # Automatic optical sizing; Segoe UI fallback.
@@ -57,7 +57,7 @@ tooltip_delay_ms = 700 # Icon-label dwell, integer milliseconds from 0 through 5
 
 # Optional [adjustments]: text_scale and icon_scale default to 1.0.
 # Interactive adjustments multiply these bases and are saved separately.
-# Interactive spacing is a separate absolute [grid].icon_spacing_px override.
+# Interactive spacing is a separate absolute [grid].icon_spacing_dip override.
 
 [[tabs]]
 name = "Launcher"

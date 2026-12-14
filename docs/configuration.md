@@ -117,7 +117,7 @@ columns = 6
 rows = "auto"
 flow = "row-major"
 icon_size_dip = "desktop"
-icon_spacing_px = 8
+icon_spacing_dip = 4.0
 ```
 
 Put the `[grid]` table before the first `[[tabs]]` block. Each dimension can be
@@ -133,9 +133,11 @@ the tabs. Its items fill from top to bottom, then the next row fills the column
 nearer the tabs. Bottom-edge labels remain horizontal.
 
 Set `icon_size_dip` to `"desktop"` to use the desktop's nominal icon size, or
-enter a positive size through 256 DIPs. Launcher can shrink the contents of an
-oversized grid to fit the display work area while preserving the gap in physical
-pixels. If the gaps alone cannot fit, choose fewer cells or a smaller gap. See
+enter a positive size through 256 DIPs. Set `icon_spacing_dip` to a number
+from 0 through 1024 for the gap between icons and along the panel edge.
+Launcher rounds the gap to whole pixels at the monitor's scale and keeps
+that gap when shrinking an oversized grid to fit the display work area.
+If the gaps alone cannot fit, choose fewer cells or a smaller gap. See
 [icon sizes and gaps](appearance.md#icon-size-and-spacing) for scaling details.
 
 ## Place the dock and set its motion

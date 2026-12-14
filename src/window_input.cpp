@@ -340,7 +340,8 @@ bool Window::Impl::rebuild_view(const launcher::RuntimeAdjustments& candidate,
         }
         log_.write(operation, ": text-dip=", std::to_string(effective_.text_size_dip),
             "; icon-dip=", std::to_string(effective_.icon_size_dip),
-            "; icon-and-edge-gap-px=", std::to_string(effective_.icon_spacing_px), ".");
+            "; icon-and-edge-gap-dip=", std::to_string(effective_.icon_spacing_dip),
+            "; icon-and-edge-gap-px=", std::to_string(effective_.icon_gap_px), ".");
         return true;
     } catch (const std::exception& failure) {
         error = utf16(failure.what());
@@ -393,8 +394,9 @@ std::wstring Window::Impl::adjustment_description() const
         text << L"\r\nIcon scale clamped at " << std::setprecision(fitted_percent < 1.0 ? 2 : 0)
             << fitted_percent << L"% to fit on this monitor.";
     }
-    text << L"\r\nIcon/edge spacing: " << effective_.icon_spacing_px << L" px"
-        << L"\r\nThickness: " << std::defaultfloat << std::setprecision(6) << effective_.thickness_dip
+    text << std::defaultfloat << std::setprecision(6)
+        << L"\r\nIcon/edge spacing: " << effective_.icon_spacing_dip << L" DIP; drawn: " << effective_.icon_gap_px << L" px"
+        << L"\r\nThickness: " << effective_.thickness_dip
         << L" DIP; drawn: " << sheet_thickness_pixels() << L" px at "
         << std::lround(static_cast<double>(dpi_) * 100.0 / 96.0) << L"%";
     return text.str();
@@ -424,16 +426,12 @@ void Window::Impl::adjust_sizes()
         return;
     }
     set_interaction_hold(true);
-    launcher::AdjustmentCallbacks callbacks{configuration_.appearance};
+    launcher::AdjustmentCallbacks callbacks{configuration_};
     callbacks.preview = [this](const launcher::RuntimeAdjustments& candidate,
         std::wstring& error) { return rebuild_view(candidate, active_tab_, error); };
     callbacks.commit = [this](const launcher::RuntimeAdjustments& candidate,
         std::wstring& error) { return persist_adjustments(candidate, error); };
     callbacks.describe = [this] { return adjustment_description(); };
-    callbacks.default_icon_spacing_px = [this] {
-        return launcher::resolve_effective_settings(configuration_, {}, desktop_icons_.size_dip,
-            dpi_).icon_spacing_px;
-    };
     callbacks.load_presets = [this] { return launcher::load_adjustment_presets(runtime_path_, files_); };
     callbacks.store_preset = [this](std::u8string_view name, const launcher::RuntimeAdjustments& candidate, std::wstring& error) {
         try {

@@ -52,33 +52,31 @@ milestone sections below record decisions from earlier implementations.
 - Use the same logical tab widths and wrapping for all edges. Rotating a
   side-edge layout retains the same collapsed strip depth, derived from the
   current font metrics and tab padding, with label text following the edge.
-- Keep nominal text and icon sizes in the base configuration. Sample desktop
-  icon size once at startup unless explicitly configured. Offer separate text
-  and icon/panel factors and an integer physical-pixel spacing control in a
-  native adjustment dialog with live preview and Apply/OK/Cancel/Reset. The
+- Keep nominal text and icon sizes in the base configuration. Track the desktop
+  icon size unless explicitly configured. Offer separate text and icon/panel
+  factors and a fractional DIP spacing control in a native adjustment dialog
+  with live preview and Apply/OK/Cancel/Reset. The
   preview checkbox switches between the edits and the last applied values. Save
   runtime settings in a sibling TOML file whose comments explain merging them
   into the base configuration.
-- Use one `grid.icon_spacing_px` integer from 0 through 1024, default 8, for
-  both inter-icon canvas gaps and outer icon-canvas-to-panel margins. Zero is
-  flush. Preserve this physical pixel count across DPI, text-scale, and
-  icon-scale changes; icon scaling changes the panel through icon size only.
-  Runtime spacing is an absolute override copied into the base as-is, while
-  text and icon factors continue to multiply. Resolve legacy DIP padding and
-  base/runtime spacing percentages once at the actual display DPI, then save
-  the absolute pixel form. Legacy panel padding no longer determines margins.
+- Use `grid.icon_spacing_dip` from 0 through 1024, default 4, for both the
+  gap between icon canvases and their margin at the panel edge. Zero is flush.
+  Store fractional DIPs and round once to the nearest pixel on the target
+  monitor. Share this count across all gaps, margins and hover calculations.
+  Recalculate from DIPs whenever the monitor scale changes. Text and icon
+  factors multiply their base values. Runtime spacing overrides the base gap.
   Reset sizes restores the base gap, thickness, shadow strengths and identity
   runtime text/icon factors, preserving the position and base factors.
-  Fitting oversized content must preserve the physical-pixel gap; reject a
-  layout if the fixed gaps alone cannot fit. An invalid live preview restores
-  the previous valid sizes. Use the same fitting policy in native smoke tests
+  Keep the snapped gap when fitting oversized content. Reject a layout if
+  the gaps alone cannot fit. An invalid live preview restores the previous
+  valid sizes. Use the same fitting policy in native smoke tests
   and verify inter-icon gaps plus all four outer margins.
 - Express nominal tab text as `appearance.text_size_pt`, defaulting to 9
   points. Request the generic Segoe UI Variable typographic family at weight
   600, enable automatic optical sizing, and fall back to Segoe UI when the
   requested family is unavailable. Convert points to DirectWrite DIPs once
   using 96/72; the monitor-DPI transform then supplies physical scaling. Keep
-  nominal icon size in DIPs and icon spacing in physical pixels. Preserve
+  nominal icon size and icon spacing in DIPs. Preserve
   legacy `text_size_dip` by converting it to points, and reject configurations
   specifying both text-size fields.
   Base and runtime text factors continue to multiply the nominal size.
@@ -87,8 +85,8 @@ milestone sections below record decisions from earlier implementations.
   23 pixels high. Derive tab dimensions from the effective font em, with total
   vertical padding of 0.2 em added to the measured line height and pixel-snapped
   height. Text adjustments and explicit nominal point sizes must affect the
-  tab geometry consistently. Icon spacing remains an independent physical-pixel
-  grid setting. The slightly different active/inactive tab heights remain
+  tab geometry consistently. Icon spacing remains an independent grid
+  setting in DIPs. The slightly different active/inactive tab heights remain
   deferred detail work; stacked connections and active-row ordering are in the
   current unreleased milestone.
 - Drag blank panel space only along the selected edge. Save a fraction of the
@@ -473,7 +471,7 @@ the PCH. Standard-library imports now follow this boundary, as described below.
 
 The user supplied a new Stardock screenshot scaled to match the desktop icons,
 then authorized applying its compact text and tab height. Keep the desktop-icon
-nominal size and shared pixel gap unchanged. The current default is 9-point
+nominal size and shared gap unchanged. The current default is 9-point
 Segoe UI Variable at weight 600, with tab dimensions based on the effective
 font em rather than the icon gap. Preserve explicit point sizes and both text
 adjustment factors.

@@ -9,7 +9,7 @@ auto_hide = true
 [grid]
 columns = 4
 icon_size_dip = 64
-icon_spacing_px = 6
+icon_spacing_dip = 6.25
 [[tabs]]
 name = "Hover examples"
 color = "orange"

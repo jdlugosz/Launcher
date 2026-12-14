@@ -602,10 +602,10 @@ HRESULT Window::Impl::verify_hover(bool expanded)
         auto* bitmap = icon.bitmap.Get();
         const auto center = client((bounds.left + bounds.right) * 0.5F, (bounds.top + bounds.bottom) * 0.5F);
         const auto gap = client(bounds.left - icon_gap_dip_ * 0.25F, (bounds.top + bounds.bottom) * 0.5F);
-        const float padding = launcher::icon_hover_padding_px(effective_.icon_spacing_px) *
+        const float padding = launcher::icon_hover_padding_px(effective_.icon_gap_px) *
             96.0F / static_cast<float>(dpi_) / fit_scale_;
         const auto frame_pixel = client(bounds.left - padding, (bounds.top + bounds.bottom) * 0.5F);
-        const bool test_gap = effective_.icon_spacing_px >= 4;
+        const bool test_gap = effective_.icon_gap_px >= 4;
         std::array<BYTE, 4> before{}, during{}, after{};
         if (test_gap && FAILED(pixel(frame_pixel, before))) { return E_FAIL; }
         move(center);
@@ -674,8 +674,8 @@ HRESULT Window::Impl::verify_hover(bool expanded)
         sync_hover();
         const bool retained = !hovered_icon_ && !hovered_tab_ && highlighted_icon() == index;
         result = render();
-        if (SUCCEEDED(result) && effective_.icon_spacing_px >= 4) {
-            const float padding = launcher::icon_hover_padding_px(effective_.icon_spacing_px) *
+        if (SUCCEEDED(result) && effective_.icon_gap_px >= 4) {
+            const float padding = launcher::icon_hover_padding_px(effective_.icon_gap_px) *
                 96.0F / static_cast<float>(dpi_) / fit_scale_;
             const auto point = client(source->bounds.left - padding, (source->bounds.top + source->bounds.bottom) * 0.5F);
             const auto rgb = configuration_.tabs[active_tab_].colors.page.hover;

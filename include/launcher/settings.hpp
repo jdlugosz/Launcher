@@ -13,9 +13,8 @@ namespace launcher {
 struct RuntimeAdjustments {
     double text_scale = 1.0;
     double icon_scale = 1.0;
-    double spacing_scale = 1.0; // Legacy spacing reader only.
     std::optional<double> edge_position;
-    std::optional<std::uint32_t> icon_spacing_px;
+    std::optional<double> icon_spacing_dip;
     std::optional<double> thickness_dip; // Absolute DIPs, independent of text/icon scale.
     std::optional<double> tab_shadow_scale;
     std::optional<double> outer_shadow_scale;
@@ -52,7 +51,8 @@ struct EffectiveSettings {
     float text_size_dip = 12.0F;
     float icon_size_dip = 0;
     double edge_position = 0.5;
-    std::uint32_t icon_spacing_px = 8U;
+    double icon_spacing_dip = 4.0;
+    std::uint32_t icon_gap_px = 4; // Rounded once for the target display, shared by all cells and margins.
     double thickness_dip = 2.0;
     double tab_shadow_scale = 1.0;
     double outer_shadow_scale = 0.0;
@@ -66,7 +66,6 @@ std::filesystem::path runtime_settings_path(const std::filesystem::path& configu
 // Writers hold their directory's write lock from reading through publication.
 RuntimeAdjustments load_runtime_adjustments(const std::filesystem::path& path, const FileLookup& files = FileLookup({}, {}));
 // Atomically replaces only this runtime file. The base configuration is untouched.
-// Resolve legacy spacing and set icon_spacing_px before saving.
 void save_runtime_adjustments(const std::filesystem::path& path,
                               const RuntimeAdjustments& adjustments, const FileLookup& files = FileLookup({}, {}));
 // Read afresh so hand-edited slots appear without restarting Launcher.

@@ -20,7 +20,7 @@ suppress_fullscreen = true
 columns = 30
 rows = 3
 icon_size_dip = 38.4
-icon_spacing_px = 8
+icon_spacing_dip = 4.0
 
 [appearance]
 text_size_pt = 9

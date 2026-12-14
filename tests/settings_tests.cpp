@@ -194,16 +194,13 @@ std::string changed_source(std::string source, std::string_view old_text, std::s
 TEST_CASE("Nominal sizing defaults follow desktop icons and compact appearance", "[settings][config]") {
     const auto base = launcher::parse_configuration("[[tabs]]\nname='General'\n");
     REQUIRE_FALSE(base.grid.icon_size_dip.has_value());
-    REQUIRE(base.grid.icon_padding_dip == 4);
-    REQUIRE(base.grid.icon_spacing_px == 8U);
+    REQUIRE(base.grid.icon_spacing_dip == 4.0);
     REQUIRE(base.appearance.font_family == u8"Segoe UI Variable");
     REQUIRE(base.appearance.font_weight == 600);
     REQUIRE(base.appearance.text_size_pt == 9);
     REQUIRE(launcher::resolve_effective_settings(base, {}, 32).text_size_dip == 12);
-    REQUIRE(base.appearance.panel_padding_dip == 8);
     REQUIRE(base.adjustments.text_scale == 1);
     REQUIRE(base.adjustments.icon_scale == 1);
-    REQUIRE(base.adjustments.spacing_scale == 1);
     REQUIRE(base.dock.position == 0.5);
 
     const auto appearance = launcher::parse_configuration(
@@ -222,19 +219,19 @@ TEST_CASE("Nominal sizing defaults follow desktop icons and compact appearance",
 TEST_CASE("Effective settings multiply base and runtime factors with absolute position override", "[settings]") {
     launcher::Configuration base;
     base.grid.icon_size_dip = 32.0F;
-    base.grid.icon_padding_dip = 4;
-    base.grid.icon_spacing_px.reset();
-    base.appearance = {u8"Custom Font", 650, 15, 8};
-    base.adjustments = {1.5, 0.5, 2};
+    base.grid.icon_spacing_dip = 2.5;
+    base.appearance = {u8"Custom Font", 650, 15};
+    base.adjustments = {1.5, 0.5};
     base.dock.position = 0.2;
-    const launcher::RuntimeAdjustments runtime{2, 1.5, 0.25, 0.75};
+    const launcher::RuntimeAdjustments runtime{2, 1.5, 0.75, 4.25};
 
     const auto result = launcher::resolve_effective_settings(base, runtime, 96);
     REQUIRE(result.font_family == u8"Custom Font");
     REQUIRE(result.font_weight == 650);
     REQUIRE(result.text_size_dip == 60);
     REQUIRE(result.icon_size_dip == 24);
-    REQUIRE(result.icon_spacing_px == 4);
+    REQUIRE(result.icon_spacing_dip == 4.25);
+    REQUIRE(result.icon_gap_px == 4);
     REQUIRE(result.edge_position == 0.75);
 }
 
@@ -277,7 +274,7 @@ TEST_CASE("Legacy DIP-sized text remains visually equivalent and cannot be ambig
         launcher::ConfigError);
 }
 
-TEST_CASE("Desktop nominal icons are used only in desktop mode and zero factors are meaningful", "[settings]") {
+TEST_CASE("Desktop nominal icons are used only in desktop mode and zero overrides are meaningful", "[settings]") {
     launcher::Configuration base;
     base.dock.position = 0.2;
     auto result = launcher::resolve_effective_settings(base, {}, 48);
@@ -285,10 +282,10 @@ TEST_CASE("Desktop nominal icons are used only in desktop mode and zero factors 
     REQUIRE(result.edge_position == 0.2);
 
     launcher::RuntimeAdjustments runtime;
-    runtime.spacing_scale = 0;
+    runtime.icon_spacing_dip = 0;
     runtime.edge_position = 0;
     result = launcher::resolve_effective_settings(base, runtime, 48);
-    REQUIRE(result.icon_spacing_px == 0);
+    REQUIRE(result.icon_spacing_dip == 0);
     REQUIRE(result.edge_position == 0);
 
     base.grid.icon_size_dip = 36.0F;
@@ -308,21 +305,18 @@ TEST_CASE("Effective settings reject invalid programmatic values and excessive m
     SECTION("Nonfinite numeric nominal icon") { base.grid.icon_size_dip = std::numeric_limits<float>::quiet_NaN(); }
     SECTION("Invalid desktop nominal icon") { desktop_nominal = -1; }
     SECTION("Nonfinite desktop nominal icon") { desktop_nominal = std::numeric_limits<float>::quiet_NaN(); }
-    SECTION("Negative padding") { base.appearance.panel_padding_dip = -1; }
-    SECTION("Nonfinite padding") { base.grid.icon_padding_dip = std::numeric_limits<float>::quiet_NaN(); }
+    SECTION("Negative spacing") { base.grid.icon_spacing_dip = -1; }
+    SECTION("Nonfinite base spacing") { base.grid.icon_spacing_dip = std::numeric_limits<double>::quiet_NaN(); }
     SECTION("Invalid font weight") { base.appearance.font_weight = 1000; }
     SECTION("Empty font family") { base.appearance.font_family.clear(); }
     SECTION("Too-small text factor") { runtime.text_scale = 0.2; }
     SECTION("Negative icon factor") { runtime.icon_scale = -1; }
-    SECTION("Nonfinite spacing factor") { runtime.spacing_scale = std::numeric_limits<double>::quiet_NaN(); }
+    SECTION("Nonfinite runtime spacing") { runtime.icon_spacing_dip = std::numeric_limits<double>::quiet_NaN(); }
     SECTION("Excessive merged icon") { base.adjustments.icon_scale = 4; runtime.icon_scale = 4; }
     SECTION("Excessive merged text") { base.adjustments.text_scale = 4; runtime.text_scale = 4; }
-    SECTION("Excessive legacy pixel gap") {
-        base.grid.icon_spacing_px.reset();
-        base.grid.icon_padding_dip = 256; base.adjustments.spacing_scale = 4; runtime.spacing_scale = 4;
-    }
-    SECTION("Excessive base pixel gap") { base.grid.icon_spacing_px = launcher::max_icon_spacing_px + 1U; }
-    SECTION("Excessive runtime pixel gap") { runtime.icon_spacing_px = launcher::max_icon_spacing_px + 1U; }
+    SECTION("Negative override") { runtime.icon_spacing_dip = -0.1; }
+    SECTION("Excessive base DIP gap") { base.grid.icon_spacing_dip = launcher::max_icon_spacing_dip + 0.01; }
+    SECTION("Excessive runtime DIP gap") { runtime.icon_spacing_dip = launcher::max_icon_spacing_dip + 0.01; }
     SECTION("Negative base position") { base.dock.position = -0.01; }
     SECTION("Nonfinite runtime position") { runtime.edge_position = std::numeric_limits<double>::quiet_NaN(); }
     REQUIRE_THROWS_AS(launcher::resolve_effective_settings(base, runtime, desktop_nominal), launcher::ConfigError);
@@ -331,7 +325,7 @@ TEST_CASE("Effective settings reject invalid programmatic values and excessive m
 TEST_CASE("New nominal and adjustment TOML keys are strictly validated", "[settings][config]") {
     const std::string_view invalid_sections[] = {
         "[grid]\nicon_size_dip='auto'\n",
-        "[grid]\nicon_padding_dip=-1\n",
+        "[grid]\nicon_padding_dip=4\n",
         "[appearance]\ntext_size_pt=nan\n",
         "[appearance]\ntext_size_pt=inf\n",
         "[appearance]\ntext_size_pt=0\n",
@@ -344,10 +338,10 @@ TEST_CASE("New nominal and adjustment TOML keys are strictly validated", "[setti
         "[appearance]\ntext_size_dip=1e-300\n",
         "[appearance]\nfont_family=''\n",
         "[appearance]\nfont_weight=600.0\n",
-        "[appearance]\npanel_padding_dip=257\n",
+        "[appearance]\npanel_padding_dip=8\n",
         "[adjustments]\ntext_scale=0\n",
         "[adjustments]\nicon_scale=4.1\n",
-        "[adjustments]\nspacing_scale=-1\n",
+        "[adjustments]\nspacing_scale=1\n",
         "[dock]\nposition=nan\n",
         "[dock]\nposition=1.01\n",
     };
@@ -361,14 +355,12 @@ TEST_CASE("New nominal and adjustment TOML keys are strictly validated", "[setti
 font_family = "Segoe UI"
 font_weight = 700
 text_size_pt = 13.5
-panel_padding_dip = 10
 [grid]
 icon_size_dip = "desktop"
-icon_padding_dip = 3
+icon_spacing_dip = 3.5
 [adjustments]
 text_scale = 0.75
 icon_scale = 1.25
-spacing_scale = 0
 [dock]
 position = 1
 [[tabs]]
@@ -376,85 +368,59 @@ name = "General"
 )toml");
     REQUIRE(valid.appearance.font_weight == 700);
     REQUIRE(valid.appearance.text_size_pt == 13.5F);
-    REQUIRE(valid.adjustments.spacing_scale == 0);
-    REQUIRE_FALSE(valid.grid.icon_spacing_px.has_value());
+    REQUIRE(valid.grid.icon_spacing_dip == 3.5);
     REQUIRE(valid.dock.position == 1);
 }
 
-TEST_CASE("Absolute icon spacing is independent of DPI and icon scale", "[settings][spacing]") {
+TEST_CASE("Spacing snaps once for the target display independently of icon scale", "[settings][spacing]") {
     launcher::Configuration base;
     base.grid.icon_size_dip = 16.0F;
-    base.grid.icon_spacing_px = 7U;
-    base.appearance.panel_padding_dip = launcher::max_padding_dip;
+    base.grid.icon_spacing_dip = 4.5;
     base.adjustments.icon_scale = 4;
     launcher::RuntimeAdjustments runtime;
     runtime.icon_scale = 4;
-    for (const std::uint32_t dpi : {96U, 144U, 192U}) {
+    struct Sample { std::uint32_t dpi, base_px, override_px; };
+    constexpr Sample samples[]{{96, 5, 0}, {120, 6, 0}, {144, 7, 0}, {192, 9, 1}, {288, 14, 1}};
+    for (const auto [dpi, base_px, override_px] : samples) {
         CAPTURE(dpi);
-        auto result = launcher::resolve_effective_settings(base, runtime, 32, dpi);
-        REQUIRE(result.icon_size_dip == 256);
-        REQUIRE(result.icon_spacing_px == 7);
-        for (const std::uint32_t gap : {0U, 8U, launcher::max_icon_spacing_px}) {
-            CAPTURE(gap);
-            runtime.icon_spacing_px = gap;
-            result = launcher::resolve_effective_settings(base, runtime, 32, dpi);
-            REQUIRE(result.icon_spacing_px == gap);
-        }
-        runtime.icon_spacing_px.reset();
+        runtime.icon_spacing_dip.reset();
+        const auto inherited = launcher::resolve_effective_settings(base, runtime, 32, dpi);
+        REQUIRE(inherited.icon_size_dip == 256);
+        REQUIRE(inherited.icon_spacing_dip == 4.5);
+        REQUIRE(inherited.icon_gap_px == base_px);
+        runtime.icon_spacing_dip = 0.25;
+        const auto adjusted = launcher::resolve_effective_settings(base, runtime, 32, dpi);
+        REQUIRE(adjusted.icon_spacing_dip == 0.25);
+        REQUIRE(adjusted.icon_gap_px == override_px);
     }
-    REQUIRE_THROWS_AS(launcher::resolve_effective_settings(base, runtime, 32, 0),
-                      launcher::ConfigError);
+    REQUIRE_THROWS_AS(launcher::resolve_effective_settings(base, runtime, 32, 0), launcher::ConfigError);
 }
 
-TEST_CASE("Legacy spacing converts at the target DPI and rounds after all legacy factors", "[settings][spacing]") {
-    auto base = launcher::parse_configuration(
-        "[grid]\nicon_padding_dip=3\n[adjustments]\nspacing_scale=1.5\n"
-        "[[tabs]]\nname='General'\n");
-    REQUIRE_FALSE(base.grid.icon_spacing_px.has_value());
+TEST_CASE("Spacing can be flush or larger in pixels than the DIP limit", "[settings][spacing]") {
+    launcher::Configuration base;
+    base.grid.icon_spacing_dip = launcher::max_icon_spacing_dip;
+    REQUIRE(launcher::resolve_effective_settings(base, {}, 32, 192).icon_gap_px == 2048);
+    REQUIRE_THROWS_AS(launcher::resolve_effective_settings(base, {}, 32,
+        std::numeric_limits<std::uint32_t>::max()), launcher::ConfigError);
     launcher::RuntimeAdjustments runtime;
-    runtime.spacing_scale = 0.5;
-    REQUIRE(launcher::resolve_effective_settings(base, runtime, 32, 96).icon_spacing_px == 5);
-    REQUIRE(launcher::resolve_effective_settings(base, runtime, 32, 144).icon_spacing_px == 7);
-    base.adjustments.icon_scale = 4;
-    REQUIRE(launcher::resolve_effective_settings(base, runtime, 32, 144).icon_spacing_px == 7);
-    runtime.spacing_scale = 0;
-    REQUIRE(launcher::resolve_effective_settings(base, runtime, 32, 192).icon_spacing_px == 0);
-
-    // A previously saved percentage still applies when the base file migrates first.
-    base.grid.icon_spacing_px = 8U;
-    runtime.spacing_scale = 1.5;
-    REQUIRE(launcher::resolve_effective_settings(base, runtime, 32, 192).icon_spacing_px == 12);
-    runtime.icon_spacing_px = 9U;
-    REQUIRE(launcher::resolve_effective_settings(base, runtime, 32, 192).icon_spacing_px == 9);
+    runtime.icon_spacing_dip = 0;
+    REQUIRE(launcher::resolve_effective_settings(base, runtime, 32, 192).icon_gap_px == 0);
 }
 
-TEST_CASE("Base pixel spacing accepts zero and rejects ambiguous legacy keys", "[settings][config][spacing]") {
-    const std::uint32_t gaps[] = {0U, 8U, launcher::max_icon_spacing_px};
-    for (const auto gap : gaps) {
-        CAPTURE(gap);
+TEST_CASE("Grid spacing accepts integer and fractional DIPs only", "[settings][config][spacing]") {
+    for (const auto source : {"0", "4.0", "0.125", "4.123456789012345", "1024"}) {
+        CAPTURE(source);
         const auto base = launcher::parse_configuration(
-            "[grid]\nicon_spacing_px=" + std::to_string(gap) +
-            "\n[[tabs]]\nname='General'\n");
-        REQUIRE(base.grid.icon_spacing_px == gap);
+            std::string("[grid]\nicon_spacing_dip=") + source + "\n[[tabs]]\nname='General'\n");
+        REQUIRE(base.grid.icon_spacing_dip == std::stod(source));
     }
-    const std::string_view invalid[] = {
-        "[grid]\nicon_spacing_px=-1\n",
-        "[grid]\nicon_spacing_px=1025\n",
-        "[grid]\nicon_spacing_px=8.0\n",
-        "[grid]\nicon_spacing_px='8'\n",
-        "[grid]\nicon_spacing_px=true\n",
-        "[grid]\nicon_spacing_px=0\nicon_padding_dip=0\n",
-        "[grid]\nicon_spacing_px=8\n[adjustments]\nspacing_scale=1\n",
-    };
-    for (const auto section : invalid) {
-        CAPTURE(section);
-        REQUIRE_THROWS_AS(launcher::parse_configuration(std::string(section) +
-                          "[[tabs]]\nname='General'\n"), launcher::ConfigError);
+    for (const auto source : {"icon_spacing_dip=-0.01", "icon_spacing_dip=1024.001",
+             "icon_spacing_dip=nan", "icon_spacing_dip=inf", "icon_spacing_dip='8'",
+             "icon_spacing_dip=true", "icon_spacing_px=8"}) {
+        CAPTURE(source);
+        REQUIRE_THROWS_AS(launcher::parse_configuration(
+            std::string("[grid]\n") + source + "\n[[tabs]]\nname='General'\n"), launcher::ConfigError);
     }
-    const auto old_factor_only = launcher::parse_configuration(
-        "[adjustments]\nspacing_scale=1\n[[tabs]]\nname='General'\n");
-    REQUIRE_FALSE(old_factor_only.grid.icon_spacing_px.has_value());
-    REQUIRE(launcher::resolve_effective_settings(old_factor_only, {}, 32, 192).icon_spacing_px == 16);
 }
 
 TEST_CASE("Runtime settings paths stay beside each base configuration", "[settings][storage]") {
@@ -472,9 +438,8 @@ TEST_CASE("Missing runtime settings mean identity without creating a file", "[se
     const auto values = launcher::load_runtime_adjustments(path);
     REQUIRE(values.text_scale == 1);
     REQUIRE(values.icon_scale == 1);
-    REQUIRE(values.spacing_scale == 1);
     REQUIRE_FALSE(values.edge_position.has_value());
-    REQUIRE_FALSE(values.icon_spacing_px.has_value());
+    REQUIRE_FALSE(values.icon_spacing_dip.has_value());
     REQUIRE(launcher::load_adjustment_presets(path).empty());
     REQUIRE(launcher::load_active_versions(path).empty());
     REQUIRE_FALSE(fs::exists(path));
@@ -493,7 +458,7 @@ TEST_CASE("Runtime I/O uses only the selected configuration sibling through the 
     const auto runtime = files.runtime_path(base);
     REQUIRE(runtime == config_dir / "desk.v2.runtime.toml");
     REQUIRE(files.runtime_path(config_dir / "desk.runtime.toml") == config_dir / "desk.runtime.runtime.toml");
-    const std::string other_source = "[adjustments]\ntext_scale=2\nicon_scale=2\n[grid]\nicon_spacing_px=12\n"
+    const std::string other_source = "[adjustments]\ntext_scale=2\nicon_scale=2\n[grid]\nicon_spacing_dip=12\n"
         "[[preset]]\nname='Another profile'\n" + active_version_source();
     for (const auto& directory : {portable_dir, user_dir}) { write(directory / runtime.filename(), other_source); }
     const auto relative_runtime = fs::path(fixture.directory().filename().wstring() + L".runtime.toml");
@@ -508,7 +473,7 @@ TEST_CASE("Runtime I/O uses only the selected configuration sibling through the 
     REQUIRE(launcher::load_active_versions(runtime, files).empty());
     REQUIRE_FALSE(fs::exists(runtime));
 
-    const launcher::RuntimeAdjustments values{1.25, 0.75, 1, 0.25, 9U, 3.0};
+    const launcher::RuntimeAdjustments values{1.25, 0.75, 0.25, 9.0, 3.0};
     launcher::save_runtime_adjustments(runtime, values, files);
     REQUIRE(launcher::load_runtime_adjustments(runtime, files).text_scale == values.text_scale);
     write(runtime, read(runtime) + "\n[[preset]]\nname='My slot'\n");
@@ -545,14 +510,13 @@ items = [{ label = 'Tool', target = '$P\Tools\tool.exe' }]
 )";
     write(base, original);
     const auto path = launcher::runtime_settings_path(base);
-    const launcher::RuntimeAdjustments saved{1.1234567890123457, 0.75, 1, 0.1234567890123456, 11U};
+    const launcher::RuntimeAdjustments saved{1.1234567890123457, 0.75, 0.1234567890123456, 11.123456789012346};
     launcher::save_runtime_adjustments(path, saved);
     const auto restored = launcher::load_runtime_adjustments(path);
     REQUIRE(restored.text_scale == saved.text_scale);
     REQUIRE(restored.icon_scale == saved.icon_scale);
-    REQUIRE(restored.spacing_scale == saved.spacing_scale);
     REQUIRE(restored.edge_position == saved.edge_position);
-    REQUIRE(restored.icon_spacing_px == saved.icon_spacing_px);
+    REQUIRE(restored.icon_spacing_dip == saved.icon_spacing_dip);
     REQUIRE(read(base) == original);
     REQUIRE(launcher::load_configuration(base).tabs[0].items[0].launch->target ==
         u8R"(C:\Program Files\Tools\tool.exe)");
@@ -561,15 +525,15 @@ items = [{ label = 'Tool', target = '$P\Tools\tool.exe' }]
     REQUIRE(content.find("existing base factors") != std::string::npos);
     REQUIRE(content.find("text_size_pt") != std::string::npos);
     REQUIRE(content.find("base [grid]") != std::string::npos);
-    REQUIRE(content.find("icon_spacing_px = 11") != std::string::npos);
+    REQUIRE(content.find("icon_spacing_dip = 11") != std::string::npos);
     REQUIRE(content.find("\nspacing_scale =") == std::string::npos);
     REQUIRE(content.find("remove") != std::string::npos);
     REQUIRE(content.find("base [dock]") != std::string::npos);
     no_staging(fixture.directory());
 
-    launcher::save_runtime_adjustments(path, {1, 1, 1, std::nullopt, 0U});
+    launcher::save_runtime_adjustments(path, {1, 1, std::nullopt, 0.0});
     REQUIRE_FALSE(launcher::load_runtime_adjustments(path).edge_position.has_value());
-    REQUIRE(launcher::load_runtime_adjustments(path).icon_spacing_px == 0U);
+    REQUIRE(launcher::load_runtime_adjustments(path).icon_spacing_dip == 0.0);
     REQUIRE(read(base) == original);
     no_staging(fixture.directory());
 }
@@ -582,10 +546,10 @@ TEST_CASE("Invalid existing runtime content is preserved and reported", "[settin
         "[adjustments]\nicon_scale=-1\n", "[adjustments]\nspacing_scale=5\n",
         "[adjustments]\ntext_scale='1'\n", "[dock]\nposition=-1\n",
         "[dock]\nposition=inf\n", "[dock]\nunknown=1\n",
-        "[grid]\nicon_spacing_px=-1\n", "[grid]\nicon_spacing_px=1025\n",
-        "[grid]\nicon_spacing_px=1.5\n", "[grid]\nicon_spacing_px='8'\n",
-        "[grid]\nicon_spacing_px=true\n", "grid=8\n",
-        "[adjustments]\nspacing_scale=1\n[grid]\nicon_spacing_px=8\n",
+        "[grid]\nicon_spacing_dip=-1\n", "[grid]\nicon_spacing_dip=1025\n",
+        "[grid]\nicon_spacing_dip=nan\n", "[grid]\nicon_spacing_dip='8'\n",
+        "[grid]\nicon_spacing_dip=true\n", "grid=8\n",
+        "[grid]\nicon_spacing_dip=inf\n", "[grid]\nicon_spacing_px=8\n",
     };
     for (const auto content : invalid) {
         CAPTURE(content);
@@ -600,41 +564,29 @@ TEST_CASE("Invalid existing runtime content is preserved and reported", "[settin
     no_staging(fixture.directory());
 }
 
-TEST_CASE("Legacy runtime spacing requires explicit pixel migration before publication", "[settings][storage][spacing]") {
+TEST_CASE("Omitted runtime spacing follows base DIPs even after saving position", "[settings][storage][spacing]") {
     Fixture fixture;
-    const auto path = fixture.path("legacy.runtime.toml");
-    const std::string original = "# Saved percentage\n[adjustments]\ntext_scale=1.25\nspacing_scale=0.5\n";
-    write(path, original);
-    auto runtime = launcher::load_runtime_adjustments(path);
-    REQUIRE(runtime.text_scale == 1.25);
-    REQUIRE(runtime.spacing_scale == 0.5);
-    REQUIRE_FALSE(runtime.icon_spacing_px.has_value());
-    const auto timestamp = fs::last_write_time(path);
-    REQUIRE_THROWS_AS(launcher::save_runtime_adjustments(path, runtime), launcher::ConfigError);
-    REQUIRE(read(path) == original);
-    REQUIRE(fs::last_write_time(path) == timestamp);
-    no_staging(fixture.directory());
-
-    const auto base = launcher::parse_configuration(
-        "[grid]\nicon_padding_dip=3\n[[tabs]]\nname='General'\n");
-    const auto resolved = launcher::resolve_effective_settings(base, runtime, 32, 144);
-    REQUIRE(resolved.icon_spacing_px == 5);
-    runtime.icon_spacing_px = resolved.icon_spacing_px;
-    runtime.spacing_scale = 1;
+    const auto path = fixture.path("position.runtime.toml");
+    launcher::Configuration base;
+    base.grid.icon_spacing_dip = 3.75;
+    launcher::RuntimeAdjustments runtime;
+    runtime.icon_spacing_dip = 9;
     launcher::save_runtime_adjustments(path, runtime);
-    const auto migrated = launcher::load_runtime_adjustments(path);
-    REQUIRE(migrated.text_scale == 1.25);
-    REQUIRE(migrated.spacing_scale == 1);
-    REQUIRE(migrated.icon_spacing_px == 5U);
-    REQUIRE(launcher::resolve_effective_settings(base, migrated, 32, 192).icon_spacing_px == 5);
-    REQUIRE(read(path).find("\nspacing_scale =") == std::string::npos);
+    runtime.icon_spacing_dip.reset();
+    runtime.edge_position = 0.5;
+    launcher::save_runtime_adjustments(path, runtime);
+    const auto restored = launcher::load_runtime_adjustments(path);
+    REQUIRE_FALSE(restored.icon_spacing_dip);
+    REQUIRE(restored.edge_position == 0.5);
+    REQUIRE(launcher::resolve_effective_settings(base, restored, 32, 96).icon_gap_px == 4);
+    REQUIRE(launcher::resolve_effective_settings(base, restored, 32, 192).icon_gap_px == 8);
     no_staging(fixture.directory());
 }
 
 TEST_CASE("Runtime file errors never become missing-file defaults or overwrite attempts", "[settings][storage][runtime-errors]") {
     Fixture fixture;
     auto path = fixture.path("blocked.runtime.toml");
-    const launcher::RuntimeAdjustments snapshot{1.25, 1.5, 1, 0.7, 12U, 3.5};
+    const launcher::RuntimeAdjustments snapshot{1.25, 1.5, 0.7, 12.0, 3.5};
     const auto expect_errors = [&] {
         const auto expect_file_error = [&](auto&& operation) {
             try {
@@ -688,7 +640,7 @@ TEST_CASE("Atomic publication failures preserve existing runtime settings", "[se
     {
         FileLock lock(path);
         REQUIRE(lock.valid());
-        REQUIRE_THROWS_AS(launcher::save_runtime_adjustments(path, {2, 2, 1, 0.75, 16U}),
+        REQUIRE_THROWS_AS(launcher::save_runtime_adjustments(path, {2, 2, 0.75, 16.0}),
                           launcher::ConfigError);
     }
     REQUIRE(read(path) == original);
@@ -705,10 +657,10 @@ TEST_CASE("Fractional sheet thickness is absolute and round trips independently 
     Fixture fixture;
     auto base = launcher::parse_configuration("[appearance]\nthickness=2.4\n[[tabs]]\nname='General'\n");
     REQUIRE(base.appearance.thickness_dip == 2.4);
-    launcher::RuntimeAdjustments runtime{2, 3, 1, std::nullopt, 8U, 1.6};
+    launcher::RuntimeAdjustments runtime{2, 3, std::nullopt, 8.0, 1.6};
     REQUIRE(launcher::resolve_effective_settings(base, {}, 32, 120).thickness_dip == 2.4);
     REQUIRE(launcher::resolve_effective_settings(base, runtime, 32, 120).thickness_dip == 1.6);
-    base.adjustments = {0.5, 0.5, 1};
+    base.adjustments = {0.5, 0.5};
     REQUIRE(launcher::resolve_effective_settings(base, runtime, 64, 96).thickness_dip == 1.6);
     const auto path = fixture.path("thickness.runtime.toml");
     launcher::save_runtime_adjustments(path, runtime);
@@ -745,7 +697,7 @@ TEST_CASE("Tab and outer shadows resolve independently and round trip through ru
     const auto base = launcher::parse_configuration(
         "[appearance]\ntab_shadow_scale=1.5\nouter_shadow_scale=0.6\n[[tabs]]\nname='General'\n");
     launcher::RuntimeAdjustments runtime;
-    runtime.icon_spacing_px = 8;
+    runtime.icon_spacing_dip = 8;
     runtime.tab_shadow_scale = 0;
     launcher::save_runtime_adjustments(path, runtime);
     const auto stored = launcher::load_runtime_adjustments(path);
@@ -781,7 +733,7 @@ TEST_CASE("Preset slots store full snapshots without applying them and survive a
 text_scale = 1.1
 icon_scale = 1.2
 [grid]
-icon_spacing_px = 8
+icon_spacing_dip = 8
 [dock]
 position = 0.3
 [appearance]
@@ -802,12 +754,12 @@ name = '图标测试'
     REQUIRE(read(path) == original);
     REQUIRE(fs::last_write_time(path) == timestamp);
 
-    const launcher::RuntimeAdjustments snapshot{1.1234567890123457, 0.75, 1, 0.1234567890123456, 11U, 2.5, 1.75, 0.55};
+    const launcher::RuntimeAdjustments snapshot{1.1234567890123457, 0.75, 0.1234567890123456, 11.123456789012346, 2.5, 1.75, 0.55};
     launcher::store_adjustment_preset(path, u8"图标测试", snapshot);
     auto active = launcher::load_runtime_adjustments(path);
     REQUIRE(active.text_scale == 1.1);
     REQUIRE(active.icon_scale == 1.2);
-    REQUIRE(active.icon_spacing_px == 8U);
+    REQUIRE(active.icon_spacing_dip == 8.0);
     REQUIRE(active.edge_position == 0.3);
     REQUIRE(active.thickness_dip == 2);
     slots = launcher::load_adjustment_presets(path);
@@ -817,15 +769,14 @@ name = '图标测试'
     REQUIRE(restored.text_scale == snapshot.text_scale);
     REQUIRE(restored.icon_scale == snapshot.icon_scale);
     REQUIRE(restored.edge_position == snapshot.edge_position);
-    REQUIRE(restored.icon_spacing_px == snapshot.icon_spacing_px);
+    REQUIRE(restored.icon_spacing_dip == snapshot.icon_spacing_dip);
     REQUIRE(restored.thickness_dip == snapshot.thickness_dip);
     REQUIRE(restored.tab_shadow_scale == snapshot.tab_shadow_scale);
     REQUIRE(restored.outer_shadow_scale == snapshot.outer_shadow_scale);
-    REQUIRE(restored.spacing_scale == 1);
     REQUIRE(read(path).find("# A handwritten comment") == std::string::npos);
     REQUIRE(read(path).find("# Launcher runtime adjustments") == 0);
 
-    launcher::save_runtime_adjustments(path, {2, 1, 1, 0.8, 6U, 0});
+    launcher::save_runtime_adjustments(path, {2, 1, 0.8, 6.0, 0});
     active = launcher::load_runtime_adjustments(path);
     REQUIRE(active.text_scale == 2);
     REQUIRE(active.edge_position == 0.8);
@@ -837,7 +788,7 @@ name = '图标测试'
 
     // Reload the whole document for each action, including slots added while running.
     write(path, read(path) + "\n[[preset]]\nname='Added later'\n");
-    launcher::store_adjustment_preset(path, u8"Normal", {1, 1.5, 1, 0.9, 0U, 0});
+    launcher::store_adjustment_preset(path, u8"Normal", {1, 1.5, 0.9, 0.0, 0});
     slots = launcher::load_adjustment_presets(path);
     REQUIRE(slots.size() == 3);
     REQUIRE(slots[0].values->icon_scale == 1.5);
@@ -853,16 +804,16 @@ name = '图标测试'
 TEST_CASE("Invalid or removed preset slots cannot overwrite runtime data", "[settings][storage][presets][runtime-errors]") {
     Fixture fixture;
     const auto path = fixture.path("presets.runtime.toml");
-    const launcher::RuntimeAdjustments snapshot{1.25, 1.5, 1, 0.7, 12U, 3.5};
+    const launcher::RuntimeAdjustments snapshot{1.25, 1.5, 0.7, 12.0, 3.5};
     const std::string_view invalid[] = {
         "preset=1\n", "preset=[1]\n", "[[preset]]\n", "[[preset]]\nname=3\n",
         "[[preset]]\nname='  '\n", "[[preset]]\nname='A'\n[[preset]]\nname='A'\n",
         "[[preset]]\nname='A'\nunknown=1\n", "[[preset]]\nname='A'\nappearance.thickness=2\n",
         "[[preset]]\nname='A'\nadjustments={text_scale=1,icon_scale=1}\n",
         "[[preset]]\nname='A'\nadjustments={text_scale=1,icon_scale=1}\n"
-            "grid.icon_spacing_px=8\nappearance.thickness=2\ndock.position=nan\n",
+            "grid.icon_spacing_dip=8\nappearance.thickness=2\ndock.position=nan\n",
         "[[preset]]\nname='A'\nadjustments={text_scale=1,icon_scale=1,spacing_scale=1}\n"
-            "grid.icon_spacing_px=8\nappearance.thickness=2\ndock.position=0.5\n",
+            "grid.icon_spacing_dip=8\nappearance.thickness=2\ndock.position=0.5\n",
     };
     for (const auto source : invalid) {
         CAPTURE(source);
@@ -935,15 +886,14 @@ TEST_CASE("Active versions retain exact installation paths and reset items indep
 TEST_CASE("Active version changes and adjustment saves preserve each other's runtime data", "[settings][storage][active-version][presets]") {
     Fixture fixture;
     const auto path = fixture.path("choices.runtime.toml");
-    write(path, "[adjustments]\ntext_scale=1.1\nicon_scale=1.2\nspacing_scale=0.5\n"
+    write(path, "[adjustments]\ntext_scale=1.1\nicon_scale=1.2\n[grid]\nicon_spacing_dip=0.5\n"
         "[dock]\nposition=0.3\n[appearance]\nthickness=2.5\n[[preset]]\nname='Normal'\n");
     const auto executable = fixture.path("Tool 2025/tool.exe");
     launcher::set_active_version(path, version_identity(), executable);
     auto active = launcher::load_runtime_adjustments(path);
     REQUIRE(active.text_scale == 1.1);
     REQUIRE(active.icon_scale == 1.2);
-    REQUIRE(active.spacing_scale == 0.5);
-    REQUIRE_FALSE(active.icon_spacing_px);
+    REQUIRE(active.icon_spacing_dip == 0.5);
     REQUIRE(active.edge_position == 0.3);
     REQUIRE(active.thickness_dip == 2.5);
     auto presets = launcher::load_adjustment_presets(path);
@@ -951,23 +901,23 @@ TEST_CASE("Active version changes and adjustment saves preserve each other's run
     REQUIRE(presets[0].name == u8"Normal");
     REQUIRE_FALSE(presets[0].values);
 
-    const launcher::RuntimeAdjustments snapshot{1.25, 1.5, 1, 0.7, 12U, 3.5};
+    const launcher::RuntimeAdjustments snapshot{1.25, 1.5, 0.7, 12.0, 3.5};
     launcher::store_adjustment_preset(path, u8"Normal", snapshot);
     REQUIRE(launcher::active_version(launcher::load_active_versions(path), version_identity()) == executable);
-    REQUIRE(launcher::load_runtime_adjustments(path).spacing_scale == 0.5);
-    launcher::save_runtime_adjustments(path, {2, 0.75, 1, 0.8, 6U, 0});
+    REQUIRE(launcher::load_runtime_adjustments(path).icon_spacing_dip == 0.5);
+    launcher::save_runtime_adjustments(path, {2, 0.75, 0.8, 6.0, 0});
     REQUIRE(launcher::active_version(launcher::load_active_versions(path), version_identity()) == executable);
     launcher::reset_active_version(path, version_identity());
     active = launcher::load_runtime_adjustments(path);
     REQUIRE(active.text_scale == 2);
     REQUIRE(active.icon_scale == 0.75);
-    REQUIRE(active.icon_spacing_px == 6U);
+    REQUIRE(active.icon_spacing_dip == 6.0);
     REQUIRE(active.edge_position == 0.8);
     REQUIRE(active.thickness_dip == 0);
     presets = launcher::load_adjustment_presets(path);
     REQUIRE(presets[0].values->text_scale == snapshot.text_scale);
     REQUIRE(presets[0].values->icon_scale == snapshot.icon_scale);
-    REQUIRE(presets[0].values->icon_spacing_px == snapshot.icon_spacing_px);
+    REQUIRE(presets[0].values->icon_spacing_dip == snapshot.icon_spacing_dip);
     REQUIRE(presets[0].values->edge_position == snapshot.edge_position);
     REQUIRE(presets[0].values->thickness_dip == snapshot.thickness_dip);
     no_staging(fixture.directory());
@@ -990,7 +940,7 @@ TEST_CASE("Competing runtime writers wait for the file transaction and preserve 
     std::latch started(2);
     auto adjustments = std::async(std::launch::async, [&] {
         started.count_down();
-        launcher::save_runtime_adjustments(path, {2, 0.75, 1, 0.8, 6U});
+        launcher::save_runtime_adjustments(path, {2, 0.75, 0.8, 6.0});
     });
     auto pin = std::async(std::launch::async, [&] {
         started.count_down();
@@ -1007,7 +957,7 @@ TEST_CASE("Competing runtime writers wait for the file transaction and preserve 
     pin.get();
     const auto saved = launcher::load_runtime_adjustments(path);
     CHECK(saved.text_scale == 2);
-    CHECK(saved.icon_spacing_px == 6U);
+    CHECK(saved.icon_spacing_dip == 6.0);
     CHECK(launcher::active_version(launcher::load_active_versions(path), identity) == executable);
     no_staging(fixture.directory());
 }
@@ -1104,7 +1054,7 @@ TEST_CASE("Malformed active version entries cannot be loaded or overwritten", "[
     Fixture fixture;
     const auto path = fixture.path("choices.runtime.toml");
     const auto executable = fixture.path("Tool/tool.exe");
-    const launcher::RuntimeAdjustments snapshot{1.25, 1.5, 1, 0.7, 12U, 3.5};
+    const launcher::RuntimeAdjustments snapshot{1.25, 1.5, 0.7, 12.0, 3.5};
     const auto valid = active_version_source();
     const std::vector<std::string> invalid = {
         "active_version=1\n", "active_version=[1]\n", "[active_version]\nitem='Tool'\n",

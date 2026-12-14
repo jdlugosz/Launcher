@@ -417,6 +417,7 @@ HRESULT Window::Impl::verify_thickness_dialog()
     unsigned commits = 0;
     bool saw_fraction = false;
     bool saw_tenth_step = false;
+    bool saw_spacing_step = false;
     bool saw_zero = false;
     bool saw_reset = false;
     bool saw_shadow_step = false;
@@ -429,7 +430,7 @@ HRESULT Window::Impl::verify_thickness_dialog()
     bool saw_status_recovery = false;
     unsigned preset_loads = 0;
     std::vector<launcher::AdjustmentPreset> presets{
-        {u8"Empty", std::nullopt}, {u8"Normal", launcher::RuntimeAdjustments{1.5, 1.25, 1, 0.15, 7U, 1.6}}};
+        {u8"Empty", std::nullopt}, {u8"Normal", launcher::RuntimeAdjustments{1.5, 1.25, 0.15, 3.512345678901234, 1.6}}};
     bool failed = false;
     HWND test_dialog = nullptr;
     const auto status_border = [](HWND label) -> COLORREF {
@@ -453,7 +454,7 @@ HRESULT Window::Impl::verify_thickness_dialog()
         if (paint) { DeleteDC(paint); }
         return color;
     };
-    launcher::AdjustmentCallbacks callbacks{configuration_.appearance};
+    launcher::AdjustmentCallbacks callbacks{configuration_};
     callbacks.preview = [&](const launcher::RuntimeAdjustments& candidate, std::wstring& error) {
         if (test_dialog && commits == 1) {
             const bool enabled = IsDlgButtonChecked(test_dialog, IDC_PREVIEW_CHANGES) == BST_CHECKED;
@@ -487,9 +488,14 @@ HRESULT Window::Impl::verify_thickness_dialog()
         }
         saw_fraction |= value == 1.6 && candidate.icon_scale == 1.25;
         saw_tenth_step |= value == 1.7;
+        if (candidate.icon_spacing_dip == 4.6) {
+            saw_spacing_step = true;
+            if (FAILED(verify_grid_spacing()))  failed = true;
+        }
         saw_zero |= value == 0;
         const auto& base = configuration_.appearance;
         saw_reset |= commits == 2 && value == base.thickness_dip && candidate.icon_scale == 1 &&
+            candidate.icon_spacing_dip == configuration_.grid.icon_spacing_dip &&
             candidate.tab_shadow_scale == base.tab_shadow_scale && candidate.outer_shadow_scale == base.outer_shadow_scale;
         saw_shadow_step |= effective_.tab_shadow_scale == 1.5 && effective_.outer_shadow_scale == 0.61;
         saw_legacy_shadows |= candidate.edge_position == 0.15 && !candidate.outer_shadow_scale &&
@@ -498,7 +504,7 @@ HRESULT Window::Impl::verify_thickness_dialog()
         return true;
     };
     callbacks.commit = [&](const launcher::RuntimeAdjustments& candidate, std::wstring&) {
-        if (candidate.thickness_dip != 1.6 || candidate.icon_scale != 1.25 ||
+        if (candidate.icon_spacing_dip != 4.5 || candidate.thickness_dip != 1.6 || candidate.icon_scale != 1.25 ||
                 candidate.tab_shadow_scale != 1.5 || candidate.outer_shadow_scale != (commits ? 0.65 : 0.6) ||
                 effective_.outer_shadow_scale != candidate.outer_shadow_scale) { failed = true; }
         ++commits;
@@ -509,6 +515,8 @@ HRESULT Window::Impl::verify_thickness_dialog()
         const auto expected = L"drawn: " + std::to_wstring(sheet_thickness_pixels()) + L" px at " +
             std::to_wstring(std::lround(static_cast<double>(dpi_) * 100.0 / 96.0)) + L"%";
         if (description.find(expected) == std::wstring::npos) { failed = true; }
+        const auto gap = L" DIP; drawn: " + std::to_wstring(effective_.icon_gap_px) + L" px\r\nThickness:";
+        if (!description.contains(gap))  failed = true;
         const bool fixed = configuration_.grid.icon_size_dip.has_value();
         if (description.contains(L"\r\nIcons: set at ") != fixed ||
             !description.contains(fixed ? L" (desktop: " : L" (follows desktop: ")) {
@@ -547,11 +555,10 @@ HRESULT Window::Impl::verify_thickness_dialog()
         }
         return description;
     };
-    callbacks.default_icon_spacing_px = [this] { return configuration_.grid.icon_spacing_px.value_or(8); };
     callbacks.load_presets = [&] { ++preset_loads; return presets; };
     callbacks.store_preset = [&](std::u8string_view name, const launcher::RuntimeAdjustments& candidate, std::wstring&) {
         if (name != u8"Empty" || candidate.text_scale != 1.5 || candidate.icon_scale != 1.25 ||
-            candidate.icon_spacing_px != 7U || candidate.thickness_dip != 0.6 || candidate.edge_position != 0.15 ||
+            candidate.icon_spacing_dip != 3.512345678901234 || candidate.thickness_dip != 0.6 || candidate.edge_position != 0.15 ||
             candidate.tab_shadow_scale != configuration_.appearance.tab_shadow_scale ||
             candidate.outer_shadow_scale != configuration_.appearance.outer_shadow_scale) {
             failed = true;
@@ -574,6 +581,13 @@ HRESULT Window::Impl::verify_thickness_dialog()
                 SendMessageW(window, WM_NOTIFY, IDC_THICKNESS_SPIN, reinterpret_cast<LPARAM>(&step));
                 step.iDelta = -1;
                 SendMessageW(window, WM_NOTIFY, IDC_THICKNESS_SPIN, reinterpret_cast<LPARAM>(&step));
+                SetDlgItemTextW(window, IDC_ICON_SPACING, L"4.5");
+                step.hdr.hwndFrom = GetDlgItem(window, IDC_SPACING_SPIN);
+                step.hdr.idFrom = IDC_SPACING_SPIN;
+                step.iDelta = 1;
+                SendMessageW(window, WM_NOTIFY, IDC_SPACING_SPIN, reinterpret_cast<LPARAM>(&step));
+                step.iDelta = -1;
+                SendMessageW(window, WM_NOTIFY, IDC_SPACING_SPIN, reinterpret_cast<LPARAM>(&step));
                 SetDlgItemTextW(window, IDC_TAB_SHADOW, L"150");
                 SetDlgItemTextW(window, IDC_OUTER_SHADOW, L"60");
                 step.hdr.hwndFrom = GetDlgItem(window, IDC_OUTER_SHADOW_SPIN);
@@ -621,7 +635,8 @@ HRESULT Window::Impl::verify_thickness_dialog()
     const auto result = launcher::show_adjustments_dialog(instance_, window_, original, callbacks);
     // Give up any activation returned by the modal dialog.
     if (GetActiveWindow() == window_) { SetActiveWindow(nullptr); }
-    const bool restored_apply = runtime_.thickness_dip == 1.6 && runtime_.icon_scale == 1.25 &&
+    const bool restored_apply = runtime_.icon_spacing_dip == 4.5 && runtime_.thickness_dip == 1.6 &&
+        runtime_.icon_scale == 1.25 &&
         runtime_.tab_shadow_scale == 1.5 && runtime_.outer_shadow_scale == 0.65 &&
         runtime_.edge_position == original.edge_position && runtime_.text_scale == original.text_scale;
     std::wstring error;
@@ -632,7 +647,7 @@ HRESULT Window::Impl::verify_thickness_dialog()
     }
     if (result != IDCANCEL || failed || commits != 2 || !saw_fraction || !saw_tenth_step || !saw_zero || !saw_reset ||
             !saw_saved || !saw_edits || !saw_shadow_step || !saw_legacy_shadows || !restored_apply || !restored_original ||
-            !saw_preset_position || !stored_preset || preset_loads != 4) {
+            !saw_spacing_step || !saw_preset_position || !stored_preset || preset_loads != 4) {
         log_.write("Smoke thickness/presets dialog failed: preview, shadows, Reset, Apply, Cancel, Store, Recall, or position rollback.");
         return E_FAIL;
     }
@@ -733,7 +748,7 @@ bool Window::Impl::verify_native_state(launcher::DockState expected)
 HRESULT Window::Impl::verify_grid_spacing()
 {
     const double to_pixels = static_cast<double>(dpi_) * fit_scale_ / 96.0;
-    const double expected_gap = effective_.icon_spacing_px;
+    const double expected_gap = std::round(effective_.icon_spacing_dip * dpi_ / 96.0);
     const auto cell = [&](std::size_t column, std::size_t row) {
         return grid_cell_view_dip_bounds(column, row);
     };
@@ -784,7 +799,8 @@ HRESULT Window::Impl::verify_grid_spacing()
             check_bounds(actual);
         }
     }
-    log_.write("Smoke pixel spacing: gap-px=", std::to_string(effective_.icon_spacing_px),
+    log_.write("Smoke pixel spacing: gap-px=", std::to_string(effective_.icon_gap_px),
+        "; gap-dip=", std::to_string(effective_.icon_spacing_dip),
         "; dpi=", std::to_string(dpi_), "; fit-scale=", std::to_string(fit_scale_),
         "; maximum-error-px=", std::to_string(maximum_error), ".");
     if (maximum_error > 0.01 || icon_index != icons_.size()) {

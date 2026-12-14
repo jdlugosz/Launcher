@@ -640,7 +640,7 @@ TEST_CASE("The installed color demo seeds an editable isolated profile and saves
     REQUIRE(runtime == configuration.parent_path() / "demo_many_colors.runtime.toml");
     launcher::RuntimeAdjustments moved;
     moved.edge_position = 0.23;
-    moved.icon_spacing_px = 8U;
+    moved.icon_spacing_dip = 4.5;
     launcher::save_runtime_adjustments(runtime, moved, files);
     REQUIRE(launcher::load_runtime_adjustments(runtime, files).edge_position == moved.edge_position);
     REQUIRE(read_bytes(configuration) == embedded);

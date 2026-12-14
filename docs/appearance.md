@@ -166,16 +166,22 @@ The **Icons** line in **Adjust sizes** says **follows desktop** when Launcher
 tracks Explorer and **set at** when the profile specifies a numeric size.
 It shows the scaled size alongside the desktop size for comparison.
 
-`grid.icon_spacing_px` sets both the gap between icons and the margin at the
-panel edge. It defaults to 8 and accepts integers from 0 through 1024. The gap
-stays the same number of physical pixels when either DPI or icon or text size
-changes. Zero places the icon canvases flush with each other and the panel.
+Use `grid.icon_spacing_dip` for both the gap between icons and the margin
+at the panel edge. The default is 4 DIPs. Values from 0 through 1024 can
+include fractions. Zero puts the icon canvases flush with each other and
+the panel.
+
+Launcher rounds the gap to the nearest pixel on the dock's monitor, with
+half pixels rounding up. For example, 4.5 DIPs gives 5 pixels at 100%,
+6 at 125%, and 9 at 200%. The gap is independent of text and icon scale.
+Moving to another monitor recalculates the gap from the saved DIP value.
 
 ## Save live adjustments
 
 Choose **Adjust sizes...** to preview text scale, icon and panel scale, spacing
-in physical pixels, page thickness, and both shadow strengths. Text and icon
-scales accept 25–400%.
+in DIPs, page thickness, and both shadow strengths. Text and icon scales
+accept 25–400%. The spacing arrows move in tenths of a DIP. Type a more
+precise value directly. The summary shows the gap in DIPs and pixels.
 
 **Preview changes** below the size summary starts checked. Clear it to see
 the saved dock while keeping your edits in the dialog. Check it again to see
@@ -192,11 +198,6 @@ uses `Studio.runtime.toml`. The runtime text and icon scales multiply the base
 the two factors and remove the corresponding runtime key. Spacing, thickness,
 and shadow strengths are absolute overrides, so copy the saved value into the base key and remove
 the runtime key. See [runtime settings and file locations](file-locations.md#runtime-settings).
-
-For a legacy profile, convert to `grid.icon_spacing_px` by removing
-`grid.icon_padding_dip` and `adjustments.spacing_scale` from the base file and
-using the physical gap shown in the dialog. `appearance.panel_padding_dip` is
-accepted for compatibility. The current margin follows the icon gap.
 
 ### Size and position presets
 

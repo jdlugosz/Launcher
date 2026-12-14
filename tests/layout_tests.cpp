@@ -260,8 +260,8 @@ TEST_CASE("Shared prototype bounds reject excessive programmatic geometry", "[la
     SECTION("A zero icon size") {
         config.grid.icon_size_dip = 0.0F;
     }
-    SECTION("An excessive pixel gap") {
-        config.grid.icon_spacing_px = launcher::max_icon_spacing_px + 1U;
+    SECTION("An excessive DIP gap") {
+        config.grid.icon_spacing_dip = launcher::max_icon_spacing_dip + 0.1;
     }
     REQUIRE_THROWS_AS(launcher::layout_configuration(config), launcher::ConfigError);
 }

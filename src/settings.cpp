@@ -47,10 +47,8 @@ void require_range(double value, double minimum, double maximum, std::string_vie
 void validate_runtime(const RuntimeAdjustments& values) {
     require_range(values.text_scale, min_size_scale, max_adjustment_scale, "runtime text_scale");
     require_range(values.icon_scale, min_size_scale, max_adjustment_scale, "runtime icon_scale");
-    require_range(values.spacing_scale, 0, max_adjustment_scale, "runtime spacing_scale");
-    if (values.icon_spacing_px && *values.icon_spacing_px > max_icon_spacing_px) {
-        throw ConfigError("runtime icon_spacing_px must be from 0 through " +
-                          std::to_string(max_icon_spacing_px));
+    if (values.icon_spacing_dip) {
+        require_range(*values.icon_spacing_dip, 0, max_icon_spacing_dip, "runtime grid.icon_spacing_dip");
     }
     if (values.edge_position) {
         require_range(*values.edge_position, 0, 1, "runtime dock.position");
@@ -92,17 +90,6 @@ double number(const toml::table& table, std::string_view key, double fallback) {
     return *value;
 }
 
-std::uint32_t spacing_pixels(const toml::table& table) {
-    const auto* node = table.get("icon_spacing_px");
-    const auto value = node ? node->value<std::int64_t>() : std::nullopt;
-    if (!node || !node->is_integer() || !value || *value < 0 ||
-        *value > static_cast<std::int64_t>(max_icon_spacing_px)) {
-        throw ConfigError("runtime 'icon_spacing_px' must be an integer from 0 through " +
-                          std::to_string(max_icon_spacing_px));
-    }
-    return static_cast<std::uint32_t>(*value);
-}
-
 [[noreturn]] void storage_error(std::string_view action, const fs::path& path,
                                 const std::error_code& error) {
     throw ConfigError(std::format("{} '{}': {}", action, +path.u8string(), error.message()));
@@ -140,10 +127,10 @@ private:
     fs::path file_;
 };
 
-float effective_value(double value, double maximum, std::string_view key, bool positive) {
+float effective_value(double value, double maximum, std::string_view key) {
     require_range(value, 0, maximum, key);
     const auto converted = static_cast<float>(value);
-    if (positive && converted <= 0) {
+    if (converted <= 0) {
         throw ConfigError(std::string(key) + " must be positive");
     }
     return converted;
@@ -343,30 +330,23 @@ toml::table read_runtime_document(const fs::path& path, const FileLookup& files)
 
 RuntimeAdjustments read_runtime_values(const toml::table& document) {
     RuntimeAdjustments values;
-    bool legacy_spacing_explicit = false;
     if (const auto* node = document.get("adjustments")) {
         const auto* adjustments = node->as_table();
         if (!adjustments) {
             throw ConfigError("runtime 'adjustments' must be a table");
         }
-        known_keys(*adjustments, {"text_scale", "icon_scale", "spacing_scale"}, "runtime adjustments");
+        known_keys(*adjustments, {"text_scale", "icon_scale"}, "runtime adjustments");
         values.text_scale = number(*adjustments, "text_scale", 1);
         values.icon_scale = number(*adjustments, "icon_scale", 1);
-        values.spacing_scale = number(*adjustments, "spacing_scale", 1);
-        legacy_spacing_explicit = adjustments->contains("spacing_scale");
     }
     if (const auto* node = document.get("grid")) {
         const auto* grid = node->as_table();
         if (!grid) {
             throw ConfigError("runtime 'grid' must be a table");
         }
-        known_keys(*grid, {"icon_spacing_px"}, "runtime grid");
-        if (grid->contains("icon_spacing_px")) {
-            if (legacy_spacing_explicit) {
-                throw ConfigError("runtime 'grid.icon_spacing_px' cannot be combined with "
-                                  "legacy 'adjustments.spacing_scale'");
-            }
-            values.icon_spacing_px = spacing_pixels(*grid);
+        known_keys(*grid, {"icon_spacing_dip"}, "runtime grid");
+        if (grid->contains("icon_spacing_dip")) {
+            values.icon_spacing_dip = number(*grid, "icon_spacing_dip", 0);
         }
     }
     if (const auto* node = document.get("dock")) {
@@ -400,8 +380,8 @@ RuntimeAdjustments read_runtime_values(const toml::table& document) {
 void require_snapshot(const RuntimeAdjustments& values) {
     validate_runtime(values);
     // Older presets inherit any missing shadow settings from the base profile.
-    if (!values.icon_spacing_px || !values.edge_position || !values.thickness_dip || values.spacing_scale != 1) {
-        throw ConfigError("A preset must include pixel spacing, dock position and page thickness");
+    if (!values.icon_spacing_dip || !values.edge_position || !values.thickness_dip) {
+        throw ConfigError("A preset must include icon spacing, dock position and page thickness");
     }
 }
 
@@ -425,9 +405,8 @@ std::vector<AdjustmentPreset> read_presets(const toml::table& document) {
         }
         AdjustmentPreset preset{std::move(*name), std::nullopt};
         if (table->size() > 1) {
-            if (!(*table)["adjustments"]["text_scale"] || !(*table)["adjustments"]["icon_scale"] ||
-                (*table)["adjustments"]["spacing_scale"]) {
-                throw ConfigError(std::format("Preset '{}' must contain both scale factors and use pixel spacing", jmd::operator+(preset.name)));
+            if (!(*table)["adjustments"]["text_scale"] || !(*table)["adjustments"]["icon_scale"]) {
+                throw ConfigError(std::format("Preset '{}' must contain both scale factors", jmd::operator+(preset.name)));
             }
             preset.values = read_runtime_values(*table);
             require_snapshot(*preset.values);
@@ -439,7 +418,11 @@ std::vector<AdjustmentPreset> read_presets(const toml::table& document) {
 
 void set_runtime_values(toml::table& document, const RuntimeAdjustments& values) {
     document.insert_or_assign("adjustments", toml::table{{"text_scale", values.text_scale}, {"icon_scale", values.icon_scale}});
-    document.insert_or_assign("grid", toml::table{{"icon_spacing_px", *values.icon_spacing_px}});
+    if (values.icon_spacing_dip) {
+        document.insert_or_assign("grid", toml::table{{"icon_spacing_dip", *values.icon_spacing_dip}});
+    } else {
+        document.erase("grid");
+    }
     if (values.edge_position) { document.insert_or_assign("dock", toml::table{{"position", *values.edge_position}}); }
     else { document.erase("dock"); }
     toml::table appearance;
@@ -552,9 +535,8 @@ void write_runtime_document(const fs::path& destination, const toml::table& docu
             << "# Alternatively multiply base text_size_pt and numeric icon_size_dip by their\n"
             << "# runtime text_scale and icon_scale respectively, then remove those runtime keys;\n"
             << "# Desktop icon mode should be merged using [adjustments].\n"
-            << "# Copy grid.icon_spacing_px into base [grid], then remove the runtime grid key.\n"
-            << "# It is an absolute physical-pixel gap; remove legacy base icon_padding_dip and\n"
-            << "# spacing_scale when migrating. The outer grid margin uses this same gap.\n"
+            << "# Copy grid.icon_spacing_dip into base [grid], then remove the runtime grid key.\n"
+            << "# Fractional DIPs set both the gap between icons and the outer grid margin.\n"
             << "# Copy runtime dock.position into base [dock] and remove the runtime position.\n"
             << "# Copy thickness and shadow scales into base [appearance] and remove their runtime keys.\n"
             << "# Add [[preset]] entries with name = 'Normal' to define empty preset slots.\n"
@@ -615,9 +597,6 @@ RuntimeAdjustments load_runtime_adjustments(const fs::path& path, const FileLook
 
 void save_runtime_adjustments(const fs::path& path, const RuntimeAdjustments& values, const FileLookup& files) {
     validate_runtime(values);
-    if (!values.icon_spacing_px) {
-        throw ConfigError("Resolve legacy spacing at the target display DPI and set runtime icon_spacing_px before saving");
-    }
     update_runtime_document(path, files, [&](toml::table& document) {
         set_runtime_values(document, values);
         return true;
@@ -707,13 +686,9 @@ EffectiveSettings resolve_effective_settings(const Configuration& base,
     if (target_dpi == 0) {
         throw ConfigError("Target display DPI must be positive");
     }
-    if (base.grid.icon_spacing_px && *base.grid.icon_spacing_px > max_icon_spacing_px) {
-        throw ConfigError("base icon_spacing_px must be from 0 through " +
-                          std::to_string(max_icon_spacing_px));
-    }
+    require_range(base.grid.icon_spacing_dip, 0, max_icon_spacing_dip, "base grid.icon_spacing_dip");
     require_range(base.adjustments.text_scale, min_size_scale, max_adjustment_scale, "base text_scale");
     require_range(base.adjustments.icon_scale, min_size_scale, max_adjustment_scale, "base icon_scale");
-    require_range(base.adjustments.spacing_scale, 0, max_adjustment_scale, "base spacing_scale");
     require_range(base.dock.position, 0, 1, "base dock.position");
     require_range(base.appearance.thickness_dip, 0, max_thickness_dip, "base appearance.thickness");
     require_range(base.appearance.tab_shadow_scale, 0, max_adjustment_scale, "base appearance.tab_shadow_scale");
@@ -724,32 +699,23 @@ EffectiveSettings resolve_effective_settings(const Configuration& base,
     }
     const double nominal_icon = base.grid.icon_size_dip.value_or(desktop_nominal_dip);
     const auto nominal_text_pt = effective_value(base.appearance.text_size_pt, max_text_size_pt,
-                                                  "nominal text size in points", true);
+                                                  "nominal text size in points");
     const double nominal_text_dip = static_cast<double>(nominal_text_pt) * 96.0 / 72.0;
     const auto checked_icon = effective_value(nominal_icon, max_icon_size_dip,
-                                               "nominal icon size", true);
-    (void)effective_value(base.appearance.panel_padding_dip,
-                         max_padding_dip, "legacy nominal panel padding", false);
-    const auto nominal_icon_padding = effective_value(base.grid.icon_padding_dip,
-                                                       max_padding_dip, "nominal icon padding", false);
+                                               "nominal icon size");
     const double text_scale = base.adjustments.text_scale * runtime.text_scale;
     const double icon_scale = base.adjustments.icon_scale * runtime.icon_scale;
-    std::uint32_t gap = 0;
-    if (runtime.icon_spacing_px) {
-        gap = *runtime.icon_spacing_px;
-    } else {
-        const double base_gap = base.grid.icon_spacing_px
-            ? static_cast<double>(*base.grid.icon_spacing_px)
-            : 2.0 * nominal_icon_padding * base.adjustments.spacing_scale *
-                static_cast<double>(target_dpi) / 96.0;
-        const double legacy_gap = std::round(base_gap * runtime.spacing_scale);
-        require_range(legacy_gap, 0, max_icon_spacing_px, "legacy spacing in pixels");
-        gap = static_cast<std::uint32_t>(legacy_gap);
+    // Snap each gap to the same whole pixel count. Keep the original DIPs for
+    // the dialog and for the next monitor, even when the result rounds to zero.
+    const double gap = runtime.icon_spacing_dip.value_or(base.grid.icon_spacing_dip);
+    const double gap_px = std::round(gap * target_dpi / 96.0);
+    if (gap_px > std::numeric_limits<std::uint32_t>::max()) {
+        throw ConfigError("Icon spacing exceeds the pixel range for this display");
     }
     return {base.appearance.font_family, base.appearance.font_weight,
-        effective_value(nominal_text_dip * text_scale, max_text_size_dip, "effective text size", true),
-        effective_value(checked_icon * icon_scale, max_icon_size_dip, "effective icon size", true),
-        runtime.edge_position.value_or(base.dock.position), gap,
+        effective_value(nominal_text_dip * text_scale, max_text_size_dip, "effective text size"),
+        effective_value(checked_icon * icon_scale, max_icon_size_dip, "effective icon size"),
+        runtime.edge_position.value_or(base.dock.position), gap, static_cast<std::uint32_t>(gap_px),
         runtime.thickness_dip.value_or(base.appearance.thickness_dip),
         runtime.tab_shadow_scale.value_or(base.appearance.tab_shadow_scale),
         runtime.outer_shadow_scale.value_or(base.appearance.outer_shadow_scale)};

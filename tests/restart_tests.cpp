@@ -664,7 +664,7 @@ suppress_fullscreen = false
 columns = 2
 rows = 1
 icon_size_dip = 32
-icon_spacing_px = 8
+icon_spacing_dip = 4.0
 [[tabs]]
 name = 'Restart fixture'
 color = 'red'
@@ -735,7 +735,7 @@ items = [{ label = 'Folder', icon = { stock = 'folder' } }]
 text_scale = 1.1
 icon_scale = 0.625
 [grid]
-icon_spacing_px = 9
+icon_spacing_dip = 4.5
 [dock]
 position = 0.31
 [appearance]

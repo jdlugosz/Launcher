@@ -14,7 +14,7 @@ auto_hide = true
 columns = 4
 rows = 32
 icon_size_dip = 96
-icon_spacing_px = 8
+icon_spacing_dip = 4.5
 
 [appearance]
 thickness = 2.4

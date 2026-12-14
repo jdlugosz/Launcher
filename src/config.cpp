@@ -18,6 +18,7 @@ import std;
 #include <algorithm>
 #include <climits>
 #include <cmath>
+#include <format>
 #include <initializer_list>
 #include <limits>
 #include <map>
@@ -368,17 +369,6 @@ std::uint32_t read_item_flags(const toml::table& table, string_view location) {
     return static_cast<std::uint32_t>(*value);
 }
 
-std::uint32_t read_spacing_pixels(const toml::table& table) {
-    const auto* node = table.get("icon_spacing_px");
-    const auto value = node ? node->value<std::int64_t>() : std::nullopt;
-    if (!node || !node->is_integer() || !value || *value < 0 ||
-        *value > static_cast<std::int64_t>(max_icon_spacing_px)) {
-        invalid("grid", "'icon_spacing_px' must be an integer from 0 through " +
-                            std::to_string(max_icon_spacing_px));
-    }
-    return static_cast<std::uint32_t>(*value);
-}
-
 std::optional<size_t> read_dimension(const toml::table& table,
                                           string_view key,
                                           std::optional<size_t> fallback) {
@@ -562,8 +552,7 @@ void read_grid(const toml::table& document, GridOptions& options) {
     if (!grid) {
         invalid("configuration", "'grid' must be a table");
     }
-    check_keys(*grid, {"columns", "rows", "flow", "icon_size_dip", "icon_padding_dip",
-                      "icon_spacing_px"}, "grid");
+    check_keys(*grid, {"columns", "rows", "flow", "icon_size_dip", "icon_spacing_dip"}, "grid");
     options.columns = read_dimension(*grid, "columns", options.columns);
     options.rows = read_dimension(*grid, "rows", options.rows);
     const auto flow = read_string(*grid, "flow", "grid", u8"row-major");
@@ -581,10 +570,8 @@ void read_grid(const toml::table& document, GridOptions& options) {
             options.icon_size_dip = static_cast<float>(read_number(*grid, "icon_size_dip", "grid", 0, 0, max_icon_size_dip, true));
         }
     }
-    options.icon_padding_dip = static_cast<float>(read_number(*grid, "icon_padding_dip", "grid", 4, 0, max_padding_dip));
-    if (grid->contains("icon_spacing_px")) {
-        options.icon_spacing_px = read_spacing_pixels(*grid);
-    }
+    options.icon_spacing_dip = read_number(*grid, "icon_spacing_dip", "grid",
+        options.icon_spacing_dip, 0, max_icon_spacing_dip);
 }
 
 void read_appearance(const toml::table& document, AppearanceOptions& options) {
@@ -595,7 +582,7 @@ void read_appearance(const toml::table& document, AppearanceOptions& options) {
         invalid("configuration", "'appearance' must be a table");
     }
     check_keys(*appearance, {"font_family", "font_weight", "text_size_pt", "text_size_dip",
-                            "panel_padding_dip", "tooltip_delay_ms", "thickness",
+                            "tooltip_delay_ms", "thickness",
                             "reverse_thickness", "tab_text_direction", "tab_shadow_scale",
                             "outer_shadow_scale", "reverse_stacking_order"}, "appearance");
     options.font_family = read_string(*appearance, "font_family", "appearance", options.font_family);
@@ -621,7 +608,6 @@ void read_appearance(const toml::table& document, AppearanceOptions& options) {
     } else {
         options.text_size_pt = static_cast<float>(read_number(*appearance, "text_size_pt", "appearance", 9, 0, max_text_size_pt, true));
     }
-    options.panel_padding_dip = static_cast<float>(read_number(*appearance, "panel_padding_dip", "appearance", 8, 0, max_padding_dip));
     options.thickness_dip = read_number(*appearance, "thickness", "appearance", 2, 0, max_thickness_dip);
     options.tab_shadow_scale = read_number(*appearance, "tab_shadow_scale", "appearance", 1, 0, max_adjustment_scale);
     options.outer_shadow_scale = read_number(*appearance, "outer_shadow_scale", "appearance", 0, 0, max_adjustment_scale);
@@ -647,10 +633,9 @@ void read_adjustments(const toml::table& document, AdjustmentFactors& options) {
     if (!adjustments) {
         invalid("configuration", "'adjustments' must be a table");
     }
-    check_keys(*adjustments, {"text_scale", "icon_scale", "spacing_scale"}, "adjustments");
+    check_keys(*adjustments, {"text_scale", "icon_scale"}, "adjustments");
     options.text_scale = read_number(*adjustments, "text_scale", "adjustments", 1, min_size_scale, max_adjustment_scale);
     options.icon_scale = read_number(*adjustments, "icon_scale", "adjustments", 1, min_size_scale, max_adjustment_scale);
-    options.spacing_scale = read_number(*adjustments, "spacing_scale", "adjustments", 1, 0, max_adjustment_scale);
 }
 
 void read_logging(const toml::table& document, LoggingOptions& options) {
@@ -675,19 +660,6 @@ void read_configuration_options(const toml::table& document, Configuration& conf
     read_appearance(document, configuration.appearance);
     read_adjustments(document, configuration.adjustments);
     read_logging(document, configuration.logging);
-
-    const auto* grid = document["grid"].as_table();
-    const auto* adjustments = document["adjustments"].as_table();
-    const bool pixel_spacing_explicit = grid && grid->contains("icon_spacing_px");
-    const bool legacy_spacing_explicit = (grid && grid->contains("icon_padding_dip")) ||
-        (adjustments && adjustments->contains("spacing_scale"));
-    if (pixel_spacing_explicit && legacy_spacing_explicit) {
-        invalid("configuration", "'grid.icon_spacing_px' cannot be combined with legacy "
-                                 "'grid.icon_padding_dip' or 'adjustments.spacing_scale'");
-    }
-    if (legacy_spacing_explicit) {
-        configuration.grid.icon_spacing_px.reset();
-    }
 }
 
 LaunchAction read_launch_action(const toml::table& table, const string& location, const PathVariables& paths, u8string target, bool adobe_cc) {
@@ -1086,10 +1058,9 @@ Layout layout_configuration(const Configuration& configuration) {
         invalid("grid", "'icon_size_dip' must be finite, positive, and at most " +
                             std::to_string(static_cast<unsigned>(max_icon_size_dip)));
     }
-    if (configuration.grid.icon_spacing_px &&
-        *configuration.grid.icon_spacing_px > max_icon_spacing_px) {
-        invalid("grid", "'icon_spacing_px' must be from 0 through " +
-                            std::to_string(max_icon_spacing_px));
+    const auto gap = configuration.grid.icon_spacing_dip;
+    if (!std::isfinite(gap) || gap < 0 || gap > max_icon_spacing_dip) {
+        invalid("grid", std::format("'icon_spacing_dip' must be finite and from 0 through {}", max_icon_spacing_dip));
     }
     if (configuration.appearance.tooltip_delay_ms > max_tooltip_delay_ms) {
         invalid("appearance", "'tooltip_delay_ms' must be from 0 through " +

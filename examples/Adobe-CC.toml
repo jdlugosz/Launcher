@@ -21,7 +21,7 @@ columns = 6
 rows = "auto"
 flow = "row-major"
 icon_size_dip = "desktop"
-icon_spacing_px = 8
+icon_spacing_dip = 4.0
 
 [appearance]
 font_family = "Segoe UI Variable"

@@ -349,11 +349,7 @@ HRESULT Window::Impl::initialize(bool smoke_test, bool test_ui, bool restart_pen
         effective_ = launcher::resolve_effective_settings(configuration_, runtime_,
             desktop_icons_.size_dip, dpi_);
     }
-    // Convert any legacy spacing factor only after the selected display's
-    // actual DPI is known. Future previews/saves use this absolute gap.
-    runtime_.icon_spacing_px = effective_.icon_spacing_px;
     runtime_.thickness_dip = effective_.thickness_dip;
-    runtime_.spacing_scale = 1.0;
     create_text_format();
     calculate_layout();
     // A saved adjustment may outgrow a changed display; keep it accessible

@@ -16,6 +16,7 @@ import std;
 #include "adjustments_resource.h"
 
 #include <algorithm>
+#include <format>
 #include <stdexcept>
 #include <tuple>
 
@@ -230,7 +231,8 @@ void Window::Impl::update_placement(bool strict_fit, bool log_placement)
     if (log_placement) {
         log_.write("Dock placement: display=", utf8(monitor_.information.szDevice),
             "; edge=", edge_name(configuration_.dock.edge), "; dpi=",
-            std::to_string(dpi_), "; fit-scale=", std::to_string(fit_scale_), ".");
+            std::to_string(dpi_), "; fit-scale=", std::to_string(fit_scale_),
+            std::format("; icon spacing={} DIP ({} px).", effective_.icon_spacing_dip, effective_.icon_gap_px));
     }
 }
 
@@ -922,7 +924,7 @@ void Window::Impl::refresh_display()
     } catch (const launcher::ConfigError& error) {
         // A valid fixed gap may become impossible after losing a display or
         // receiving a smaller work area. Explain this before closing rather
-        // than silently exiting or reducing the requested pixel spacing.
+        // than silently exiting or reducing the requested spacing.
         display_layout_failed_ = true;
         cancel_timer();
         cancel_pointer_tracking();
@@ -931,12 +933,13 @@ void Window::Impl::refresh_display()
         if (!smoke_mode_ && window_ != nullptr) {
             const std::wstring text = L"The launcher cannot fit on the selected display after "
                 L"the display or work area changed.\n\nIcon and panel-edge spacing is fixed at " +
-                std::to_wstring(effective_.icon_spacing_px) + L" pixels.\n" + utf16(error.what()) +
+                std::format(L"{} DIPs ({} pixels).\n", effective_.icon_spacing_dip, effective_.icon_gap_px) +
+                utf16(error.what()) +
                 L"\n\nChoose another display or reduce the grid dimensions in:\n" +
                 config_path_.wstring() +
-                L"\n\nTo reduce spacing, edit icon_spacing_px in the runtime adjustments "
+                L"\n\nTo reduce spacing, edit icon_spacing_dip in the runtime adjustments "
                 L"file if it contains a saved override:\n" + runtime_path_.wstring() +
-                L"\nOtherwise edit icon_spacing_px in the configuration above."
+                L"\nOtherwise edit icon_spacing_dip in the configuration above."
                 L"\n\nRestart Launcher after editing.";
             // The hidden 1x1 owner is already on the selected display.
             // Activation is limited to this actual failure notification.

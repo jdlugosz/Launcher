@@ -350,7 +350,7 @@ void Window::Impl::calculate_layout(bool strict_fit)
         ? work.bottom - work.top : work.right - work.left) * pixel_to_dip;
     const float available_depth = static_cast<float>(vertical()
         ? work.right - work.left : work.bottom - work.top) * pixel_to_dip;
-    const float gap_dip = static_cast<float>(effective_.icon_spacing_px) * pixel_to_dip;
+    const float gap_dip = static_cast<float>(effective_.icon_gap_px) * pixel_to_dip;
     if ((static_cast<float>(layout_.columns) + 1.0F) * gap_dip +
             static_cast<float>(layout_.columns) * pixel_to_dip > available_parallel ||
         (static_cast<float>(layout_.rows) + 1.0F) * gap_dip +

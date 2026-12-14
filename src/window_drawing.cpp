@@ -388,7 +388,7 @@ void Window::Impl::draw_icon_hover()
     const auto index = highlighted_icon();
     if (!index || *index >= icons_.size()) { return; }
     const auto& bounds = icons_[*index].bounds;
-    const float padding = launcher::icon_hover_padding_px(effective_.icon_spacing_px) *
+    const float padding = launcher::icon_hover_padding_px(effective_.icon_gap_px) *
         96.0F / static_cast<float>(dpi_) / fit_scale_;
     const auto fill = D2D1::RectF(bounds.left - padding, bounds.top - padding,
         bounds.right + padding, bounds.bottom + padding);
@@ -402,7 +402,7 @@ void Window::Impl::draw_version_choices_badge(const IconVisual& icon)
     // The badge stays upright with the artwork on every dock edge.
     const float extent = std::min(icon.bounds.right - icon.bounds.left, icon.bounds.bottom - icon.bounds.top);
     const float pixel = 96.0F / static_cast<float>(dpi_) / fit_scale_;
-    const float outset = effective_.icon_spacing_px >= 1 ? pixel : 0.0F;
+    const float outset = effective_.icon_gap_px >= 1 ? pixel : 0.0F;
     const float left = icon.bounds.left - outset;
     const float top = icon.bounds.top - outset;
     const auto badge = D2D1::RectF(left, top, left + extent * 0.375F, top + extent * 0.21875F);

@@ -19,11 +19,10 @@
 namespace launcher {
 
 struct AdjustmentCallbacks {
-    const AppearanceOptions& base_appearance;
+    const Configuration& base;
     std::function<bool(const RuntimeAdjustments&, std::wstring&)> preview;
     std::function<bool(const RuntimeAdjustments&, std::wstring&)> commit;
     std::function<std::wstring()> describe;
-    std::function<std::uint32_t()> default_icon_spacing_px;
     std::function<void(HWND)> dialog_window;
     std::function<std::vector<AdjustmentPreset>()> load_presets;
     std::function<bool(std::u8string_view, const RuntimeAdjustments&, std::wstring&)> store_preset;

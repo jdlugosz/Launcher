@@ -183,10 +183,7 @@ std::optional<std::size_t> Window::Impl::tab_at(POINT client) const noexcept
                 const float dy = last.y - first.y;
                 if ((area > 0.0F ? 1.0F : -1.0F) * (dy * direction.x - dx * direction.y) <=
                         0.001F * std::hypot(dx, dy)) { continue; }
-                const std::array<D2D1_POINT_2F, 4> wall{{a, b,
-                    D2D1::Point2F(b.x + extrusion.x, b.y + extrusion.y),
-                    D2D1::Point2F(a.x + extrusion.x, a.y + extrusion.y)}};
-                if (inside(wall)) { return true; }
+                if (inside(prism_wall(a, b, extrusion))) { return true; }
             }
             return false;
         }
@@ -384,11 +381,12 @@ bool Window::Impl::rebuild_view(const launcher::RuntimeAdjustments& candidate,
 
 std::wstring Window::Impl::adjustment_description() const
 {
+    const bool follows_desktop = !configuration_.grid.icon_size_dip;
     std::wostringstream text;
     text << std::fixed << std::setprecision(1)
         << L"Text: " << effective_.text_size_dip * 0.75F << L" pt, " << resolved_font_family_
-        << L"\r\nIcons: " << effective_.icon_size_dip << L" DIP"
-        << L" (desktop: " << desktop_icons_.size_dip << L" DIP)";
+        << L"\r\nIcons: " << (follows_desktop ? L"" : L"set at ") << effective_.icon_size_dip << L" DIP"
+        << (follows_desktop ? L" (follows desktop: " : L" (desktop: ") << desktop_icons_.size_dip << L" DIP)";
     const float drawn_icon_dip = drawn_icon_size_dip_ * fit_scale_;
     if (pixels(drawn_icon_dip, dpi_) < pixels(effective_.icon_size_dip, dpi_)) {
         const double fitted_percent = 100.0 * runtime_.icon_scale * drawn_icon_dip / effective_.icon_size_dip;
@@ -426,7 +424,7 @@ void Window::Impl::adjust_sizes()
         return;
     }
     set_interaction_hold(true);
-    launcher::AdjustmentCallbacks callbacks;
+    launcher::AdjustmentCallbacks callbacks{configuration_.appearance};
     callbacks.preview = [this](const launcher::RuntimeAdjustments& candidate,
         std::wstring& error) { return rebuild_view(candidate, active_tab_, error); };
     callbacks.commit = [this](const launcher::RuntimeAdjustments& candidate,
@@ -436,12 +434,11 @@ void Window::Impl::adjust_sizes()
         return launcher::resolve_effective_settings(configuration_, {}, desktop_icons_.size_dip,
             dpi_).icon_spacing_px;
     };
-    callbacks.default_thickness_dip = [this] { return configuration_.appearance.thickness_dip; };
     callbacks.load_presets = [this] { return launcher::load_adjustment_presets(runtime_path_, files_); };
     callbacks.store_preset = [this](std::u8string_view name, const launcher::RuntimeAdjustments& candidate, std::wstring& error) {
         try {
             auto snapshot = candidate;
-            snapshot.edge_position = effective_.edge_position;
+            if (!snapshot.edge_position) { snapshot.edge_position = effective_.edge_position; }
             launcher::store_adjustment_preset(runtime_path_, name, snapshot, files_);
             return true;
         } catch (const std::exception& failure) {

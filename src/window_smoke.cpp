@@ -156,7 +156,6 @@ HRESULT Window::Impl::smoke_test()
     if (SUCCEEDED(result)) { result = verify_window_icons(); }
     if (SUCCEEDED(result)) { result = verify_surface_cache(); }
     if (SUCCEEDED(result)) { result = verify_snapshot_copy(); }
-    if (SUCCEEDED(result)) { result = verify_thickness_dialog(); }
     if (SUCCEEDED(result)) {
         result = verify_tab_metrics();
     }
@@ -211,16 +210,25 @@ HRESULT Window::Impl::smoke_test()
     }
     if (SUCCEEDED(result)) { result = verify_dock_motion(); }
     if (SUCCEEDED(result)) { result = verify_drawing_recovery(); }
+    // EndDialog can activate its owner. Exercise all of the non-activating
+    // mouse and drawing paths before opening the modal adjustments dialog.
+    if (SUCCEEDED(result)) {
+        peek_.set_menu_open(true);
+        apply_state(true);
+        result = verify_thickness_dialog();
+        peek_.set_menu_open(false);
+        apply_state(true);
+    }
     if (SUCCEEDED(result)) { result = verify_taskbar_hide(); }
     if (SUCCEEDED(result)) { result = verify_display_refresh(); }
     peek_ = saved_controller;
     apply_state(true);
     if (GetForegroundWindow() != initial_foreground_) {
-        log_.write("Smoke test: foreground changed externally during testing.");
+        log_.write("Smoke test: foreground changed during testing.");
     }
     if (SUCCEEDED(result)) {
         log_.write("Smoke test passed: graphics/icons/font axes/tab metrics/pixel spacing/icon label tooltips/tab selection, native expanded/collapsed clips, "
-            "selected monitor/DPI, suppression/restoration, drawing recovery, taskbar Hide/restore, no launcher activation.");
+            "selected monitor/DPI, suppression/restoration, drawing recovery, taskbar Hide/restore, no activation on tab or icon clicks.");
     } else {
         log_.result("Smoke test draw failed", result);
     }
@@ -240,10 +248,12 @@ HRESULT Window::Impl::verify_dock_motion()
     applied_state_ = launcher::DockState::expanded;
     bool valid = true;
     const auto sample = [&](std::uint64_t now) {
-        const auto expected_canvas = launcher::dock_canvas(placement_, motion_.value(now));
+        const auto progress = motion_.value(now);
+        const auto expected_canvas = launcher::dock_canvas(placement_, progress);
         const auto expected = launcher::dock_viewport(expected_canvas,
             pixel_rect(monitor_.information.rcWork), prism_frame_padding_px());
         advance_motion(now);
+        if (expansion_ != progress) { return false; }
         RECT actual{};
         if (!GetWindowRect(window_, &actual) || pixel_rect(actual) != expected) { return false; }
         if (!motion_frame_) { return true; }
@@ -328,8 +338,12 @@ HRESULT Window::Impl::verify_prism_frame()
         std::array<BYTE, 4> pixel{};
         result = window_bitmap_->CopyPixels(&sample, 4, 4, pixel.data());
         const bool wall = offset < thickness;
-        if (FAILED(result) || pixel[3] != (wall ? 255 : 0) ||
-                (PtInRegion(region, x, y) != FALSE) != wall ||
+        // The ambient layer stays out of the foreground's hit region.
+        const auto alpha = pixel[3];
+        const bool expect_shadow = expansion_ > 0 && effective_.outer_shadow_scale >= 0.25;
+        if (FAILED(result) || alpha != (wall ? 255 : 0) ||
+                (!wall && expect_shadow && !ambient_.alpha_at(x, y)) ||
+                (PtInRegion(region, x, y) != FALSE) != (alpha != 0) ||
                 (wall && tab_at(POINT{x, y}) != active_tab_)) {
             log_.write("Smoke prism frame failed: offset=", std::to_string(offset),
                 "; thickness-px=", std::to_string(thickness), "; alpha=", std::to_string(pixel[3]),
@@ -343,6 +357,60 @@ HRESULT Window::Impl::verify_prism_frame()
     return S_OK;
 }
 
+bool Window::Impl::verify_adjustment_fields(HWND dialog)
+{
+    constexpr std::array<std::pair<int, int>, 6> controls{{
+        {IDC_TEXT_SCALE, IDC_TEXT_SPIN}, {IDC_ICON_SCALE, IDC_ICON_SPIN},
+        {IDC_ICON_SPACING, IDC_SPACING_SPIN}, {IDC_THICKNESS, IDC_THICKNESS_SPIN},
+        {IDC_TAB_SHADOW, IDC_TAB_SHADOW_SPIN}, {IDC_OUTER_SHADOW, IDC_OUTER_SHADOW_SPIN}}};
+    POINT origin{};
+    ClientToScreen(dialog, &origin);
+    LONG previous_bottom = origin.y;
+    for (const auto [edit_id, spin_id] : controls) {
+        const HWND field = GetDlgItem(dialog, edit_id);
+        RECT edit{}, spinner{}, client{};
+        GetWindowRect(field, &edit);
+        GetWindowRect(GetDlgItem(dialog, spin_id), &spinner);
+        GetClientRect(field, &client);
+        const HDC field_dc = GetDC(field);
+        if (!field_dc)  return false;
+        const auto old = SelectObject(field_dc, reinterpret_cast<HFONT>(SendMessageW(field, WM_GETFONT, 0, 0)));
+        SIZE text{};
+        GetTextExtentPoint32W(field_dc, L"399.9", 5, &text);
+        SelectObject(field_dc, old);
+        ReleaseDC(field, field_dc);
+        const auto dpi = GetDpiForWindow(field);
+        if (spinner.left > edit.right || edit.right - spinner.left > MulDiv(3, dpi, 96) ||
+            spinner.top != edit.top || spinner.bottom != edit.bottom || spinner.right <= spinner.left ||
+            client.bottom < text.cy || client.right < text.cx || text.cy == 0 ||
+            edit.bottom - edit.top > text.cy + MulDiv(6, dpi, 96) ||
+            edit.top <= previous_bottom || (edit_id == IDC_TEXT_SCALE && edit.top - origin.y > text.cy)) {
+            log_.write("Smoke spinner layout failed: dpi=", std::to_string(dpi),
+                "; edit=", std::to_string(edit_id), "; height=", std::to_string(edit.bottom - edit.top),
+                "; client=", std::to_string(client.right), "x", std::to_string(client.bottom),
+                "; text=", std::to_string(text.cx), "x", std::to_string(text.cy),
+                "; gap=", std::to_string(spinner.left - edit.right),
+                "; top/bottom differences=", std::to_string(spinner.top - edit.top), "/",
+                std::to_string(spinner.bottom - edit.bottom), ".");
+            return false;
+        }
+        previous_bottom = edit.bottom;
+    }
+    RECT sizes{}, presets{}, preview{}, status{}, buttons{};
+    GetWindowRect(GetDlgItem(dialog, IDC_EFFECTIVE_SIZES), &sizes);
+    GetWindowRect(GetDlgItem(dialog, IDC_PRESET_LIST), &presets);
+    GetWindowRect(GetDlgItem(dialog, IDC_PREVIEW_CHANGES), &preview);
+    GetWindowRect(GetDlgItem(dialog, IDC_ADJUSTMENT_STATUS), &status);
+    GetWindowRect(GetDlgItem(dialog, IDOK), &buttons);
+    // Adjacent dialog units may round independently by one pixel.
+    if (previous_bottom > sizes.top || sizes.bottom > preview.top || presets.bottom > preview.top ||
+        preview.bottom > status.top + 1 || status.bottom > buttons.top) {
+        log_.write("Smoke failed: adjustment fields, preview checkbox or status overlap.");
+        return false;
+    }
+    return true;
+}
+
 HRESULT Window::Impl::verify_thickness_dialog()
 {
     const auto original = runtime_;
@@ -351,6 +419,10 @@ HRESULT Window::Impl::verify_thickness_dialog()
     bool saw_tenth_step = false;
     bool saw_zero = false;
     bool saw_reset = false;
+    bool saw_shadow_step = false;
+    bool saw_saved = false;
+    bool saw_edits = false;
+    bool saw_legacy_shadows = false;
     bool saw_preset_position = false;
     bool stored_preset = false;
     bool saw_status_error = false;
@@ -381,8 +453,15 @@ HRESULT Window::Impl::verify_thickness_dialog()
         if (paint) { DeleteDC(paint); }
         return color;
     };
-    launcher::AdjustmentCallbacks callbacks;
+    launcher::AdjustmentCallbacks callbacks{configuration_.appearance};
     callbacks.preview = [&](const launcher::RuntimeAdjustments& candidate, std::wstring& error) {
+        if (test_dialog && commits == 1) {
+            const bool enabled = IsDlgButtonChecked(test_dialog, IDC_PREVIEW_CHANGES) == BST_CHECKED;
+            const auto edit = GetDlgItemInt(test_dialog, IDC_OUTER_SHADOW, nullptr, FALSE);
+            if (!enabled && edit == 85 && candidate.outer_shadow_scale == 0.6) { saw_saved = true; }
+            if (!enabled && edit == 75 && candidate.outer_shadow_scale == 0.75) { failed = true; }
+            if (enabled && edit == 75 && candidate.outer_shadow_scale == 0.75) { saw_edits = true; }
+        }
         if (test_dialog && candidate.icon_scale == 1.25 && !saw_status_recovery) {
             const HWND label = GetDlgItem(test_dialog, IDC_ADJUSTMENT_STATUS);
             std::array<wchar_t, 100> text{};
@@ -409,23 +488,40 @@ HRESULT Window::Impl::verify_thickness_dialog()
         saw_fraction |= value == 1.6 && candidate.icon_scale == 1.25;
         saw_tenth_step |= value == 1.7;
         saw_zero |= value == 0;
-        saw_reset |= value == configuration_.appearance.thickness_dip && candidate.icon_scale == 1;
+        const auto& base = configuration_.appearance;
+        saw_reset |= commits == 2 && value == base.thickness_dip && candidate.icon_scale == 1 &&
+            candidate.tab_shadow_scale == base.tab_shadow_scale && candidate.outer_shadow_scale == base.outer_shadow_scale;
+        saw_shadow_step |= effective_.tab_shadow_scale == 1.5 && effective_.outer_shadow_scale == 0.61;
+        saw_legacy_shadows |= candidate.edge_position == 0.15 && !candidate.outer_shadow_scale &&
+            effective_.tab_shadow_scale == base.tab_shadow_scale && effective_.outer_shadow_scale == base.outer_shadow_scale;
         saw_preset_position |= candidate.edge_position == 0.15;
         return true;
     };
     callbacks.commit = [&](const launcher::RuntimeAdjustments& candidate, std::wstring&) {
-        if (candidate.thickness_dip != 1.6 || candidate.icon_scale != 1.25) { failed = true; }
+        if (candidate.thickness_dip != 1.6 || candidate.icon_scale != 1.25 ||
+                candidate.tab_shadow_scale != 1.5 || candidate.outer_shadow_scale != (commits ? 0.65 : 0.6) ||
+                effective_.outer_shadow_scale != candidate.outer_shadow_scale) { failed = true; }
         ++commits;
         return true; // Exercise Apply without writing any fixture or personal settings.
     };
-    callbacks.describe = [this, &failed, &test_dialog] {
+    callbacks.describe = [this, &failed, &test_dialog, checked_dpi = 0U]() mutable {
         const auto description = adjustment_description();
         const auto expected = L"drawn: " + std::to_wstring(sheet_thickness_pixels()) + L" px at " +
             std::to_wstring(std::lround(static_cast<double>(dpi_) * 100.0 / 96.0)) + L"%";
         if (description.find(expected) == std::wstring::npos) { failed = true; }
+        const bool fixed = configuration_.grid.icon_size_dip.has_value();
+        if (description.contains(L"\r\nIcons: set at ") != fixed ||
+            !description.contains(fixed ? L" (desktop: " : L" (follows desktop: ")) {
+            log_.write("Smoke failed: icon size tracking label disagrees with the profile.");
+            failed = true;
+        }
         const bool icon_clamped = pixels(drawn_icon_size_dip_ * fit_scale_, dpi_) < pixels(effective_.icon_size_dip, dpi_);
         if (description.contains(L"% to fit on this monitor.") != icon_clamped) { failed = true; }
         if (test_dialog) {
+            if (checked_dpi != GetDpiForWindow(test_dialog)) {
+                checked_dpi = GetDpiForWindow(test_dialog);
+                if (!verify_adjustment_fields(test_dialog))  failed = true;
+            }
             const HWND label = GetDlgItem(test_dialog, IDC_EFFECTIVE_SIZES);
             RECT available{};
             GetClientRect(label, &available);
@@ -438,7 +534,11 @@ HRESULT Window::Impl::verify_thickness_dialog()
                 DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
             SelectObject(dc, previous);
             ReleaseDC(label, dc);
-            if (measured.bottom > available.bottom) { failed = true; }
+            if (measured.bottom > available.bottom) {
+                log_.write("Smoke failed: size summary needs ", std::to_string(measured.bottom),
+                    " pixels, available height is ", std::to_string(available.bottom), ".");
+                failed = true;
+            }
             int minimum = -1;
             int maximum = -1;
             SendDlgItemMessageW(test_dialog, IDC_THICKNESS_SPIN, UDM_GETRANGE32,
@@ -448,11 +548,12 @@ HRESULT Window::Impl::verify_thickness_dialog()
         return description;
     };
     callbacks.default_icon_spacing_px = [this] { return configuration_.grid.icon_spacing_px.value_or(8); };
-    callbacks.default_thickness_dip = [this] { return configuration_.appearance.thickness_dip; };
     callbacks.load_presets = [&] { ++preset_loads; return presets; };
     callbacks.store_preset = [&](std::u8string_view name, const launcher::RuntimeAdjustments& candidate, std::wstring&) {
         if (name != u8"Empty" || candidate.text_scale != 1.5 || candidate.icon_scale != 1.25 ||
-            candidate.icon_spacing_px != 7U || candidate.thickness_dip != 0.6 || candidate.edge_position != 0.15) {
+            candidate.icon_spacing_px != 7U || candidate.thickness_dip != 0.6 || candidate.edge_position != 0.15 ||
+            candidate.tab_shadow_scale != configuration_.appearance.tab_shadow_scale ||
+            candidate.outer_shadow_scale != configuration_.appearance.outer_shadow_scale) {
             failed = true;
         }
         presets[0].values = candidate;
@@ -473,9 +574,26 @@ HRESULT Window::Impl::verify_thickness_dialog()
                 SendMessageW(window, WM_NOTIFY, IDC_THICKNESS_SPIN, reinterpret_cast<LPARAM>(&step));
                 step.iDelta = -1;
                 SendMessageW(window, WM_NOTIFY, IDC_THICKNESS_SPIN, reinterpret_cast<LPARAM>(&step));
+                SetDlgItemTextW(window, IDC_TAB_SHADOW, L"150");
+                SetDlgItemTextW(window, IDC_OUTER_SHADOW, L"60");
+                step.hdr.hwndFrom = GetDlgItem(window, IDC_OUTER_SHADOW_SPIN);
+                step.hdr.idFrom = IDC_OUTER_SHADOW_SPIN;
+                step.iDelta = 1;
+                SendMessageW(window, WM_NOTIFY, IDC_OUTER_SHADOW_SPIN, reinterpret_cast<LPARAM>(&step));
+                step.iDelta = -1;
+                SendMessageW(window, WM_NOTIFY, IDC_OUTER_SHADOW_SPIN, reinterpret_cast<LPARAM>(&step));
                 SetDlgItemTextW(window, IDC_ICON_SCALE, L"600");
                 SetDlgItemTextW(window, IDC_ICON_SCALE, L"125");
                 SendMessageW(window, WM_COMMAND, IDC_APPLY_ADJUSTMENTS, 0);
+                SetDlgItemTextW(window, IDC_OUTER_SHADOW, L"85");
+                SendDlgItemMessageW(window, IDC_PREVIEW_CHANGES, BM_CLICK, 0, 0);
+                SetDlgItemTextW(window, IDC_OUTER_SHADOW, L"75");
+                SendDlgItemMessageW(window, IDC_PREVIEW_CHANGES, BM_CLICK, 0, 0);
+                // Applying with preview off still saves the edited values.
+                SendDlgItemMessageW(window, IDC_PREVIEW_CHANGES, BM_CLICK, 0, 0);
+                SetDlgItemTextW(window, IDC_OUTER_SHADOW, L"65");
+                SendMessageW(window, WM_COMMAND, IDC_APPLY_ADJUSTMENTS, 0);
+                SendDlgItemMessageW(window, IDC_PREVIEW_CHANGES, BM_CLICK, 0, 0);
                 SetDlgItemTextW(window, IDC_THICKNESS, L"0");
                 SendMessageW(window, WM_COMMAND, IDC_RESET_SIZES, 0);
                 SetDlgItemTextW(window, IDC_THICKNESS, L"0.4");
@@ -501,7 +619,10 @@ HRESULT Window::Impl::verify_thickness_dialog()
         }
     };
     const auto result = launcher::show_adjustments_dialog(instance_, window_, original, callbacks);
+    // Give up any activation returned by the modal dialog.
+    if (GetActiveWindow() == window_) { SetActiveWindow(nullptr); }
     const bool restored_apply = runtime_.thickness_dip == 1.6 && runtime_.icon_scale == 1.25 &&
+        runtime_.tab_shadow_scale == 1.5 && runtime_.outer_shadow_scale == 0.65 &&
         runtime_.edge_position == original.edge_position && runtime_.text_scale == original.text_scale;
     std::wstring error;
     const bool restored_original = rebuild_view(original, active_tab_, error);
@@ -509,21 +630,23 @@ HRESULT Window::Impl::verify_thickness_dialog()
         log_.write("Smoke adjustments dialog failed: the validation border did not draw and clear on recovery.");
         return E_FAIL;
     }
-    if (result != IDCANCEL || failed || commits != 1 || !saw_fraction || !saw_tenth_step || !saw_zero || !saw_reset ||
-            !restored_apply || !restored_original || !saw_preset_position || !stored_preset || preset_loads != 4) {
-        log_.write("Smoke thickness/presets dialog failed: preview, Reset, Apply, Cancel, Store, Recall, or position rollback.");
+    if (result != IDCANCEL || failed || commits != 2 || !saw_fraction || !saw_tenth_step || !saw_zero || !saw_reset ||
+            !saw_saved || !saw_edits || !saw_shadow_step || !saw_legacy_shadows || !restored_apply || !restored_original ||
+            !saw_preset_position || !stored_preset || preset_loads != 4) {
+        log_.write("Smoke thickness/presets dialog failed: preview, shadows, Reset, Apply, Cancel, Store, Recall, or position rollback.");
         return E_FAIL;
     }
-    log_.write("Smoke thickness/presets dialog passed: fractional arrows/preview, pixel snapping, Reset/Apply/Cancel, empty slots, picker Escape/Enter, Store without Apply, Recall with position, and Cancel rollback.");
+    log_.write("Smoke thickness/presets dialog passed: compact arrows, preview comparison, Apply with preview on/off, pixel snapping, Reset, empty slots, picker Escape/Enter, Store without Apply, Recall with position, and Cancel rollback.");
     return S_OK;
 }
 
 HRESULT Window::Impl::verify_surface_cache()
 {
     const auto builds = surface_builds_;
+    const auto shadows = ambient_.builds();
     const HRESULT result = render();
     if (FAILED(result)) { return result; }
-    if (surface_builds_ != builds) {
+    if (surface_builds_ != builds || shadows != ambient_.builds()) {
         log_.write("Smoke surface cache failed: an unchanged repaint regenerated a surface.");
         return E_FAIL;
     }
@@ -1024,7 +1147,11 @@ HRESULT Window::Impl::verify_taskbar_hide()
             (extended & (WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE)) == 0 &&
             timer_id_ == 0 && !gap_tracking_ && !mouse_tracked_ && !tooltip_active_;
     };
-    if (!dock_style()) { return E_FAIL; }
+    if (!dock_style()) {
+        log_.write("Smoke taskbar initial dock style mismatch, extended style=",
+            std::to_string(GetWindowLongPtrW(window_, GWL_EXSTYLE)), ", iconic=", std::to_string(IsIconic(window_)), ".");
+        return E_FAIL;
+    }
     hide_to_taskbar();
     // Late pointer/timer and fullscreen/display events cannot resurrect it.
     pointer_changed(true);
@@ -1052,6 +1179,37 @@ HRESULT Window::Impl::verify_taskbar_hide()
         log_.write("Smoke direct taskbar restore failed.");
         return E_FAIL;
     }
+    if (effective_.outer_shadow_scale > 0) {
+        // Display refresh normally hides the smoke fixture. Show it to test
+        // the real shadow window and the Z-order changes of a modal dialog.
+        ShowWindow(window_, SW_SHOWNOACTIVATE);
+        peek_.set_menu_open(true);
+        apply_state(true);
+        const auto shadow = ambient_.window();
+        const auto follows = [&] {
+            const auto style = GetWindowLongPtrW(shadow, GWL_EXSTYLE);
+            constexpr auto required = WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOACTIVATE;
+            const auto dock = GetWindowLongPtrW(window_, GWL_EXSTYLE);
+            const bool match = IsWindowVisible(shadow) && (style & required) == required &&
+                !((style ^ dock) & WS_EX_TOPMOST);
+            if (!match) {
+                log_.write("Smoke ambient styles, dock=", std::to_string(dock), ", shadow=",
+                    std::to_string(style), ", visible=", std::to_string(IsWindowVisible(shadow)), ".");
+            }
+            return match;
+        };
+        bool valid = follows();
+        for (const auto order : {HWND_NOTOPMOST, HWND_TOPMOST}) {
+            SetWindowPos(window_, order, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
+            valid &= follows();
+        }
+        peek_.set_suppressed(true);
+        apply_state(true);
+        if (!valid || IsWindowVisible(shadow)) {
+            log_.write("Smoke ambient shadow failed: visibility, input transparency or Z order.");
+            return E_FAIL;
+        }
+    }
     log_.write("Smoke taskbar Hide/restore passed: manual hiding, background events, both restore paths, preserved selection.");
     return S_OK;
 }
@@ -1076,6 +1234,17 @@ HRESULT Window::Impl::verify_snapshot_copy()
         result = motion_active_ && motion_frame_
             ? motion_frame_->CopyPixels(&motion_crop_, width * 4, size, expected.data())
             : window_bitmap_->CopyPixels(nullptr, width * 4, size, expected.data());
+    }
+    if (effective_.outer_shadow_scale > 0 && expansion_ > 0) {
+        const int intensity = static_cast<int>(std::lround(expansion_ * 255));
+        for (UINT y = 0; y < height; ++y) {
+            for (UINT x = 0; x < width; ++x) {
+                auto& a = expected[(y * width + x) * 4 + 3];
+                const int shadow = ambient_.alpha_at(x + (motion_active_ ? motion_crop_.X : 0),
+                    y + (motion_active_ ? motion_crop_.Y : 0));
+                a = static_cast<BYTE>(a + std::lround((255 - a) * shadow * intensity / 65025.0));
+            }
+        }
     }
     if (SUCCEEDED(result) && copied != expected) { result = E_FAIL; }
     log_.result("Smoke window snapshot pixels and dimensions", result);

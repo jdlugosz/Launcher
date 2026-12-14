@@ -244,8 +244,11 @@ for journal retention and notification behavior.
   for a read-only UTF-8 report of foreground, taskbar, and visible ruler-overlay
   window metadata without window titles.
 - `LauncherFullscreenEventsProbe.exe <Launcher.exe> <evidence-directory>`
-  runs event-routing checks with temporary configurations and windows, including
-  cross-display checks when another display is connected. This tool and the
+  checks dock hit testing under ordinary and topmost windows, fullscreen
+  transitions, and event routing with temporary configurations. It exercises
+  cross-display behavior when another display is connected. Append
+  `--no-suppression` to run just the ordering checks with fullscreen
+  suppression disabled. This tool and the
   fullscreen probe are separate from the CTest suite.
 
 ## C++ modules and rendering dependencies

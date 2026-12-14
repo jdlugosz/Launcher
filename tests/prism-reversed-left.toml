@@ -19,6 +19,9 @@ icon_size_dip = 38.4
 text_size_pt = 9
 thickness = 2.4
 reverse_thickness = true
+reverse_stacking_order = true
+tab_shadow_scale = 1.25
+outer_shadow_scale = 0.6
 tab_text_direction = "top-to-bottom"
 
 [[tabs]]

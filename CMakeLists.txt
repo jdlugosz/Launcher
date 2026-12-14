@@ -523,7 +523,8 @@ set_source_files_properties(src/launcher.icons.ixx src/icon_images.cpp src/svg_i
 target_sources(LauncherIconRendering PUBLIC
     FILE_SET icon_modules TYPE CXX_MODULES FILES src/launcher.icons.ixx)
 
-add_library(LauncherImages STATIC src/png.cpp src/item_presentation.cpp src/pending_overlay.cpp src/menu_icons.cpp)
+add_library(LauncherImages STATIC src/png.cpp src/item_presentation.cpp src/pending_overlay.cpp src/menu_icons.cpp
+    src/shadow_masks.cpp)
 target_include_directories(LauncherImages PUBLIC include)
 target_link_libraries(LauncherImages PUBLIC LauncherIconRendering
     PRIVATE LauncherCore LauncherResources LauncherLaunch windowscodecs shlwapi ole32 user32)
@@ -548,6 +549,7 @@ launcher_use_std_module(LauncherMenus)
 add_executable(Launcher WIN32
     src/main.cpp src/arguments.cpp src/application_reports.cpp src/default_drawer.cpp
     src/window.cpp src/window_layout.cpp src/window_display.cpp src/window_drawing.cpp src/layered_frame.cpp
+    src/ambient_shadow.cpp
     src/window_input.cpp src/window_items.cpp src/window_versions.cpp src/window_launch.cpp src/window_menus.cpp
     src/window_smoke.cpp src/window_smoke_input.cpp src/window_smoke_versions.cpp
     src/desktop_icons.cpp src/adjustments_dialog.cpp src/about_review_status.cpp src/updater_integration.cpp)
@@ -696,8 +698,10 @@ set(ENV{TMPDIR} "$ENV{TEMP}")
     set_target_properties(LauncherResourceFixture PROPERTIES LINKER_LANGUAGE CXX)
     target_include_directories(LauncherResourceFixture PRIVATE tests/resources)
     target_link_options(LauncherResourceFixture PRIVATE /NOENTRY /MANIFEST:NO)
-    add_executable(LauncherImageTests tests/icon_images_tests.cpp tests/png_tests.cpp tests/resource_images_tests.cpp tests/item_presentation_tests.cpp tests/pending_overlay_tests.cpp tests/menu_icons_tests.cpp resources/pending_overlay.rc)
-    target_include_directories(LauncherImageTests PRIVATE resources)
+    add_executable(LauncherImageTests tests/icon_images_tests.cpp tests/png_tests.cpp tests/resource_images_tests.cpp
+        tests/item_presentation_tests.cpp tests/pending_overlay_tests.cpp tests/menu_icons_tests.cpp
+        tests/shadow_masks_tests.cpp resources/pending_overlay.rc)
+    target_include_directories(LauncherImageTests PRIVATE resources src)
     target_link_libraries(LauncherImageTests PRIVATE LauncherImages LauncherFileAccess Catch2::Catch2WithMain)
     add_dependencies(LauncherImageTests LauncherResourceFixture)
     target_compile_definitions(LauncherImageTests PRIVATE

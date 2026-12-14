@@ -30,7 +30,7 @@ struct Region final {
 
 } // namespace
 
-LayeredFrame::~LayeredFrame()
+LayeredBitmap::~LayeredBitmap()
 {
     reset();
 }
@@ -54,30 +54,10 @@ HRESULT LayeredFrame::present(HWND window, IWICBitmap* image, const WICRect* cro
         width = static_cast<int>(image_width);
         height = static_cast<int>(image_height);
     }
-    if (static_cast<std::uint64_t>(width) * height > UINT_MAX / 4u) { return E_OUTOFMEMORY; }
-
-    if (!dc_ || width != width_ || height != height_) {
-        reset();
-        dc_ = CreateCompatibleDC(nullptr);
-        if (!dc_) { return HRESULT_FROM_WIN32(GetLastError()); }
-        BITMAPINFO information{};
-        information.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-        information.bmiHeader.biWidth = width;
-        information.bmiHeader.biHeight = -height;
-        information.bmiHeader.biPlanes = 1;
-        information.bmiHeader.biBitCount = 32;
-        information.bmiHeader.biCompression = BI_RGB;
-        void* storage = nullptr;
-        bitmap_ = CreateDIBSection(dc_, &information, DIB_RGB_COLORS, &storage, nullptr, 0);
-        if (!bitmap_) { reset(); return E_OUTOFMEMORY; }
-        original_ = SelectObject(dc_, bitmap_);
-        if (!original_ || original_ == HGDI_ERROR) { reset(); return E_FAIL; }
-        bits_ = static_cast<BYTE*>(storage);
-        width_ = width;
-        height_ = height;
-    }
+    HRESULT result = resize(width, height);
+    if (FAILED(result)) { return result; }
     const UINT stride = 4u * width;
-    HRESULT result = image->CopyPixels(crop, stride, stride * height, bits_);
+    result = image->CopyPixels(crop, stride, stride * height, bits_);
     if (FAILED(result)) { return result; }
 
     Region region, current;
@@ -137,7 +117,32 @@ HRESULT LayeredFrame::build_alpha_region(HRGN region) const
     return S_OK;
 }
 
-void LayeredFrame::reset() noexcept
+HRESULT LayeredBitmap::resize(int width, int height)
+{
+    if (dc_ && width == width_ && height == height_) { return S_OK; }
+    if (static_cast<std::uint64_t>(width) * height > UINT_MAX / 4u) { return E_OUTOFMEMORY; }
+    reset();
+    dc_ = CreateCompatibleDC(nullptr);
+    if (!dc_) { return E_OUTOFMEMORY; }
+    BITMAPINFO information{};
+    information.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    information.bmiHeader.biWidth = width;
+    information.bmiHeader.biHeight = -height;
+    information.bmiHeader.biPlanes = 1;
+    information.bmiHeader.biBitCount = 32;
+    information.bmiHeader.biCompression = BI_RGB;
+    void* storage = nullptr;
+    bitmap_ = CreateDIBSection(dc_, &information, DIB_RGB_COLORS, &storage, nullptr, 0);
+    if (!bitmap_) { reset(); return E_OUTOFMEMORY; }
+    original_ = SelectObject(dc_, bitmap_);
+    if (!original_ || original_ == HGDI_ERROR) { reset(); return E_FAIL; }
+    bits_ = static_cast<BYTE*>(storage);
+    width_ = width;
+    height_ = height;
+    return S_OK;
+}
+
+void LayeredBitmap::reset() noexcept
 {
     if (dc_ && original_ && original_ != HGDI_ERROR) { SelectObject(dc_, original_); }
     if (bitmap_) { DeleteObject(bitmap_); }

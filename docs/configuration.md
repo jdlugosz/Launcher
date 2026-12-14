@@ -175,3 +175,7 @@ With `suppress_fullscreen` enabled, Launcher hides while the top main window on
 its display is full-screen. A normal maximized window with a caption leaves it
 available. Transparent overlays may be skipped so their underlying main window
 determines whether the dock appears.
+
+If an ordinary window covers the dock, Launcher restores the dock above it
+without taking keyboard focus. Other always-on-top windows can still cover
+the dock. This behavior applies with either value of `suppress_fullscreen`.

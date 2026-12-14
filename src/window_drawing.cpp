@@ -12,6 +12,7 @@ import std;
 #include "window_impl.hpp"
 #include "application_text.hpp"
 #include "window_geometry.hpp"
+#include "shadow_masks.hpp"
 #include "launcher/hover.hpp"
 #include "launcher/png.hpp"
 #include "launcher/jmd_files.hpp"
@@ -47,13 +48,18 @@ HRESULT Window::Impl::render_preview(const std::filesystem::path& path, std::siz
     if (!settle_version_discovery()) { return E_FAIL; }
     discard_device_resources();
     // Export the full silhouette, including walls and exterior shadows.
-    const int padding = prism_frame_padding_px();
+    const int padding = prism_frame_padding_px() +
+        (effective_.outer_shadow_scale > 0 ? AmbientShadow::padding(dpi_) : 0);
     render_offset_px_ = {-padding, -padding};
     const UINT width = static_cast<UINT>(std::max(1, pixels(width_dip_ * fit_scale_, dpi_)) + 2 * padding);
     const UINT height = static_cast<UINT>(std::max(1, pixels(height_dip_ * fit_scale_, dpi_)) + 2 * padding);
     HRESULT result = wic_factory_->CreateBitmap(width, height, GUID_WICPixelFormat32bppPBGRA,
         WICBitmapCacheOnLoad, preview_bitmap_.GetAddressOf());
     if (SUCCEEDED(result)) { result = render(); }
+    if (SUCCEEDED(result) && effective_.outer_shadow_scale > 0) {
+        result = ambient_.prepare(preview_bitmap_.Get(), dpi_, effective_.outer_shadow_scale);
+        if (SUCCEEDED(result)) { result = ambient_.composite(preview_bitmap_.Get(), nullptr, 1.0); }
+    }
     if (SUCCEEDED(result)) { result = launcher::write_png(wic_factory_.Get(), preview_bitmap_.Get(), path, dpi_, files_); }
     log_.result("Drawing preview export", result);
     return result;
@@ -121,6 +127,7 @@ void Window::Impl::discard_device_resources()
     pending_overlay_bitmap_.Reset();
     outline_.Reset();
     text_brush_.Reset();
+    ambient_.invalidate();
     surfaces_.clear();
     drawing_target_.Reset();
     window_bitmap_.Reset();
@@ -162,7 +169,7 @@ HRESULT Window::Impl::polygon_geometry(std::span<const D2D1_POINT_2F> points, Co
     return result;
 }
 
-HRESULT Window::Impl::surface_brush(std::size_t index, ComPtr<ID2D1LinearGradientBrush>& brush)
+HRESULT Window::Impl::prepare_surface(std::size_t index)
 {
     const auto& tab = tabs_[index];
     const bool active = index == active_tab_;
@@ -204,22 +211,36 @@ HRESULT Window::Impl::surface_brush(std::size_t index, ComPtr<ID2D1LinearGradien
                 layout_to_canvas_dip_point(0.0F, tab.logical_bounds.bottom), candidate);
         }
         if (FAILED(result)) { return result; }
-        cached.brush = std::move(candidate);
-        cached.outline = std::move(outline);
-        cached.stops = ramp;
+        SurfaceCache prepared;
+        prepared.brush = std::move(candidate);
+        prepared.outline = std::move(outline);
+        prepared.stops = ramp;
+        result = prepare_prism(prepared);
+        if (FAILED(result))  return result;
+        ambient_.invalidate();
+        cached = std::move(prepared);
         ++surface_builds_;
         surface_build_elapsed_ms_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     }
-    brush = cached.brush;
     return S_OK;
 }
 
-HRESULT Window::Impl::draw_prism(std::size_t index)
+HRESULT Window::Impl::present_frame(IWICBitmap* image, const WICRect* crop)
 {
-    ComPtr<ID2D1LinearGradientBrush> face_brush;
-    HRESULT result = surface_brush(index, face_brush);
-    if (FAILED(result)) { return result; }
-    const auto& surface = surfaces_[index];
+    const HRESULT result = layered_frame_.present(window_, image, crop);
+    if (FAILED(result) || expansion_ == 0 || effective_.outer_shadow_scale == 0) {
+        ambient_.hide();
+        return result;
+    }
+    const HRESULT prepared = ambient_.prepare(image, dpi_, effective_.outer_shadow_scale);
+    if (FAILED(prepared)) { return prepared; }
+    return ambient_.present(window_, monitor_.information.rcWork, crop, expansion_);
+}
+
+HRESULT Window::Impl::prepare_prism(SurfaceCache& surface)
+{
+    const int thickness_px = sheet_thickness_pixels();
+    if (!thickness_px)  return S_OK;
     const auto& points = surface.outline;
     const auto orientation = canvas_to_view_transform();
     std::vector<D2D1_POINT_2F> view_points;
@@ -235,9 +256,12 @@ HRESULT Window::Impl::draw_prism(std::size_t index)
     const auto direction = prism_view_direction();
     const auto extrusion = view_to_canvas_vector(direction.x * thickness, direction.y * thickness);
     const auto clean = color_rgb(surface.stops.front().rgb);
+    const float scale = fit_scale_ * static_cast<float>(dpi_) / 96.0F;
+    const auto pixel_point = [scale](D2D1_POINT_2F p) { return D2D1::Point2F(p.x * scale, p.y * scale); };
+    std::vector<ShadowEdge> casters;
     // Classify in view coordinates so the same two adjacent walls are
     // visible on top, bottom, left, and right dock orientations.
-    for (std::size_t edge = 0; thickness > 0.0F && edge < points.size(); ++edge) {
+    for (std::size_t edge = 0; edge < points.size(); ++edge) {
         const std::size_t next = (edge + 1) % points.size();
         const float dx = view_points[next].x - view_points[edge].x;
         const float dy = view_points[next].y - view_points[edge].y;
@@ -247,33 +271,49 @@ HRESULT Window::Impl::draw_prism(std::size_t index)
         const float nx = winding * dy / length;
         const float ny = -winding * dx / length;
         if (nx * direction.x + ny * direction.y <= 0.001F) {
-            // These sides recede from the viewer: show their shadow outside
-            // the face, rather than pretending their wall is also visible.
-            for (const auto& [width, opacity] : std::array<std::pair<float, float>, 3>{{
-                    {6.0F, 0.035F}, {3.5F, 0.065F}, {1.5F, 0.12F}}}) {
-                const auto offset = view_to_canvas_vector(nx * thickness * 0.45F, ny * thickness * 0.45F);
-                outline_->SetColor(D2D1::ColorF(D2D1::ColorF::Black, opacity));
-                drawing_target_->DrawLine(D2D1::Point2F(points[edge].x + offset.x, points[edge].y + offset.y),
-                    D2D1::Point2F(points[next].x + offset.x, points[next].y + offset.y), outline_.Get(), width * thickness * 0.5F);
-            }
+            casters.push_back({pixel_point(points[edge]), pixel_point(points[next])});
         } else {
-            // Extrusion joins corresponding vertices of two congruent
-            // outlines. The wall has constant thickness and a flat color.
-            const std::array<D2D1_POINT_2F, 4> wall{{points[edge], points[next],
-                D2D1::Point2F(points[next].x + extrusion.x, points[next].y + extrusion.y),
-                D2D1::Point2F(points[edge].x + extrusion.x, points[edge].y + extrusion.y)}};
+            const auto wall = prism_wall(points[edge], points[next], extrusion);
             ComPtr<ID2D1PathGeometry> wall_geometry;
-            result = polygon_geometry(wall, wall_geometry);
+            const HRESULT result = polygon_geometry(wall, wall_geometry);
             if (FAILED(result)) { return result; }
             const float shade = 0.80F - 0.18F * std::max(0.0F, ny);
-            outline_->SetColor(D2D1::ColorF(clean.r * shade, clean.g * shade, clean.b * shade));
-            drawing_target_->FillGeometry(wall_geometry.Get(), outline_.Get());
+            surface.walls.push_back({std::move(wall_geometry), D2D1::ColorF(clean.r * shade, clean.g * shade, clean.b * shade)});
         }
     }
+    const auto mask = key_shadow_mask(casters, thickness_px, effective_.tab_shadow_scale);
+    if (mask.alpha.empty())  return S_OK;
+    surface.shadow_bounds = D2D1::RectF(mask.left / scale, mask.top / scale,
+        (mask.left + mask.width) / scale, (mask.top + mask.height) / scale);
+    const auto properties = D2D1::BitmapProperties(
+        D2D1::PixelFormat(DXGI_FORMAT_A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+    return drawing_target_->CreateBitmap(D2D1::SizeU(mask.width, mask.height), mask.alpha.data(),
+        mask.width, properties, surface.key_shadow.GetAddressOf());
+}
+
+HRESULT Window::Impl::draw_prism(std::size_t index)
+{
+    const auto& surface = surfaces_[index];
+    const auto& points = surface.outline;
+    if (surface.key_shadow) {
+        // Shade the sheets below exactly once before covering the inside
+        // of the mask with this sheet's walls and face. The mask supplies
+        // all the coverage, so Direct2D requires aliased mode for this call.
+        const auto previous = drawing_target_->GetAntialiasMode();
+        drawing_target_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+        outline_->SetColor(D2D1::ColorF(D2D1::ColorF::Black));
+        drawing_target_->FillOpacityMask(surface.key_shadow.Get(), outline_.Get(),
+            D2D1_OPACITY_MASK_CONTENT_GRAPHICS, &surface.shadow_bounds, nullptr);
+        drawing_target_->SetAntialiasMode(previous);
+    }
+    for (const auto& wall : surface.walls) {
+        outline_->SetColor(wall.color);
+        drawing_target_->FillGeometry(wall.geometry.Get(), outline_.Get());
+    }
     ComPtr<ID2D1PathGeometry> face_geometry;
-    result = polygon_geometry(points, face_geometry);
+    HRESULT result = polygon_geometry(points, face_geometry);
     if (FAILED(result)) { return result; }
-    drawing_target_->FillGeometry(face_geometry.Get(), face_brush.Get());
+    drawing_target_->FillGeometry(face_geometry.Get(), surface.brush.Get());
     if (hovered_tab_ == index) {
         // The selected face includes the entire page. Tint only its tab;
         // inactive tabs keep their full visible stem and normal overlap.
@@ -285,7 +325,7 @@ HRESULT Window::Impl::draw_prism(std::size_t index)
         drawing_target_->FillGeometry(tab_geometry.Get(), outline_.Get());
     }
     outline_->SetColor(color_rgb(tabs_[index].colors->outline));
-    if (thickness > 0.0F) {
+    if (sheet_thickness_pixels() > 0) {
         drawing_target_->DrawGeometry(face_geometry.Get(), outline_.Get(), 96.0F / (static_cast<float>(dpi_) * fit_scale_));
     }
     draw_tab_label(tabs_[index]);
@@ -308,7 +348,7 @@ void Window::Impl::draw_tab_label(const TabVisual& tab)
 HRESULT Window::Impl::render()
 {
     if (motion_active_ && motion_frame_) {
-        return layered_frame_.present(window_, motion_frame_.Get(), &motion_crop_);
+        return present_frame(motion_frame_.Get(), &motion_crop_);
     }
     const HRESULT result = render_frame();
     // Resource creation can fail before EndDraw. Every such recreation
@@ -327,10 +367,10 @@ D2D1::Matrix3x2F Window::Impl::frame_viewport_transform() const noexcept
 
 HRESULT Window::Impl::draw_page_surfaces(const D2D1::Matrix3x2F& viewport)
 {
+    drawing_target_->Clear(D2D1::ColorF(0.0F, 0.0F, 0.0F, 0.0F));
     // Rotate the whole drawing coordinate system; icon artwork is a separate
     // upright pass at the rotated grid-cell destinations below.
     drawing_target_->SetTransform(canvas_to_view_transform() * viewport);
-    drawing_target_->Clear(D2D1::ColorF(0.0F, 0.0F, 0.0F, 0.0F));
     for (const auto index : tab_draw_order_) {
         const HRESULT result = draw_prism(index);
         if (FAILED(result)) { return result; }
@@ -403,8 +443,12 @@ HRESULT Window::Impl::render_frame()
     const HRESULT resources = create_device_resources();
     if (FAILED(resources)) { return resources; }
 
-    drawing_target_->BeginDraw();
     const auto viewport = frame_viewport_transform();
+    for (const auto index : tab_draw_order_) {
+        const HRESULT result = prepare_surface(index);
+        if (FAILED(result)) { return result; }
+    }
+    drawing_target_->BeginDraw();
     const HRESULT surfaces = draw_page_surfaces(viewport);
     drawing_target_->SetTransform(viewport);
     draw_icon_hover();
@@ -412,7 +456,7 @@ HRESULT Window::Impl::render_frame()
     const HRESULT draw_result = drawing_target_->EndDraw();
     if (FAILED(draw_result)) { return draw_result; }
     if (FAILED(surfaces)) { return surfaces; }
-    return window_bitmap_ ? layered_frame_.present(window_, window_bitmap_.Get()) : S_OK;
+    return window_bitmap_ ? present_frame(window_bitmap_.Get()) : S_OK;
 }
 
 void Window::Impl::recover_drawing()
@@ -437,12 +481,14 @@ void Window::Impl::recover_drawing()
 HRESULT Window::Impl::copy_window_image(ComPtr<IWICBitmap>& image)
 {
     // Copy before the menu opens: it can expand the dock and dispatch timers.
-    if (motion_active_ && motion_frame_) {
-        return wic_factory_->CreateBitmapFromSourceRect(motion_frame_.Get(), motion_crop_.X, motion_crop_.Y,
-            motion_crop_.Width, motion_crop_.Height, image.ReleaseAndGetAddressOf());
-    }
-    if (!window_bitmap_) { return E_UNEXPECTED; }
-    return wic_factory_->CreateBitmapFromSource(window_bitmap_.Get(), WICBitmapCacheOnLoad, image.ReleaseAndGetAddressOf());
+    const auto crop = motion_active_ && motion_frame_ ? &motion_crop_ : nullptr;
+    if (!crop && !window_bitmap_) { return E_UNEXPECTED; }
+    const HRESULT result = crop
+        ? wic_factory_->CreateBitmapFromSourceRect(motion_frame_.Get(), crop->X, crop->Y,
+            crop->Width, crop->Height, image.ReleaseAndGetAddressOf())
+        : wic_factory_->CreateBitmapFromSource(window_bitmap_.Get(), WICBitmapCacheOnLoad, image.ReleaseAndGetAddressOf());
+    if (FAILED(result) || effective_.outer_shadow_scale == 0) { return result; }
+    return ambient_.composite(image.Get(), crop, expansion_);
 }
 
 void Window::Impl::save_window_snapshot(IWICBitmapSource* image, UINT dpi)

@@ -58,6 +58,12 @@ void validate_runtime(const RuntimeAdjustments& values) {
     if (values.thickness_dip) {
         require_range(*values.thickness_dip, 0, max_thickness_dip, "runtime appearance.thickness");
     }
+    if (values.tab_shadow_scale) {
+        require_range(*values.tab_shadow_scale, 0, max_adjustment_scale, "runtime appearance.tab_shadow_scale");
+    }
+    if (values.outer_shadow_scale) {
+        require_range(*values.outer_shadow_scale, 0, max_adjustment_scale, "runtime appearance.outer_shadow_scale");
+    }
 }
 
 void known_keys(const toml::table& table,
@@ -376,9 +382,15 @@ RuntimeAdjustments read_runtime_values(const toml::table& document) {
     if (const auto* node = document.get("appearance")) {
         const auto* appearance = node->as_table();
         if (!appearance) { throw ConfigError("runtime 'appearance' must be a table"); }
-        known_keys(*appearance, {"thickness"}, "runtime appearance");
+        known_keys(*appearance, {"thickness", "tab_shadow_scale", "outer_shadow_scale"}, "runtime appearance");
         if (appearance->contains("thickness")) {
             values.thickness_dip = number(*appearance, "thickness", 2);
+        }
+        if (appearance->contains("tab_shadow_scale")) {
+            values.tab_shadow_scale = number(*appearance, "tab_shadow_scale", 1);
+        }
+        if (appearance->contains("outer_shadow_scale")) {
+            values.outer_shadow_scale = number(*appearance, "outer_shadow_scale", 0);
         }
     }
     validate_runtime(values);
@@ -387,8 +399,9 @@ RuntimeAdjustments read_runtime_values(const toml::table& document) {
 
 void require_snapshot(const RuntimeAdjustments& values) {
     validate_runtime(values);
+    // Older presets inherit any missing shadow settings from the base profile.
     if (!values.icon_spacing_px || !values.edge_position || !values.thickness_dip || values.spacing_scale != 1) {
-        throw ConfigError("A preset must contain all five current adjustments, using pixel spacing");
+        throw ConfigError("A preset must include pixel spacing, dock position and page thickness");
     }
 }
 
@@ -429,8 +442,12 @@ void set_runtime_values(toml::table& document, const RuntimeAdjustments& values)
     document.insert_or_assign("grid", toml::table{{"icon_spacing_px", *values.icon_spacing_px}});
     if (values.edge_position) { document.insert_or_assign("dock", toml::table{{"position", *values.edge_position}}); }
     else { document.erase("dock"); }
-    if (values.thickness_dip) { document.insert_or_assign("appearance", toml::table{{"thickness", *values.thickness_dip}}); }
-    else { document.erase("appearance"); }
+    toml::table appearance;
+    if (values.thickness_dip) { appearance.insert("thickness", *values.thickness_dip); }
+    if (values.tab_shadow_scale) { appearance.insert("tab_shadow_scale", *values.tab_shadow_scale); }
+    if (values.outer_shadow_scale) { appearance.insert("outer_shadow_scale", *values.outer_shadow_scale); }
+    if (appearance.empty()) { document.erase("appearance"); }
+    else { document.insert_or_assign("appearance", std::move(appearance)); }
 }
 
 std::string_view launch_show_name(LaunchShow show) {
@@ -539,7 +556,7 @@ void write_runtime_document(const fs::path& destination, const toml::table& docu
             << "# It is an absolute physical-pixel gap; remove legacy base icon_padding_dip and\n"
             << "# spacing_scale when migrating. The outer grid margin uses this same gap.\n"
             << "# Copy runtime dock.position into base [dock] and remove the runtime position.\n"
-            << "# Copy runtime appearance.thickness into base [appearance] and remove the runtime key.\n"
+            << "# Copy thickness and shadow scales into base [appearance] and remove their runtime keys.\n"
             << "# Add [[preset]] entries with name = 'Normal' to define empty preset slots.\n"
             << "# Store fills a named slot; Recall previews it until Apply/OK. Comments are regenerated.\n\n"
             << "# [[active_version]] entries retain exact installation choices; omit an item to use the latest.\n\n"
@@ -699,6 +716,8 @@ EffectiveSettings resolve_effective_settings(const Configuration& base,
     require_range(base.adjustments.spacing_scale, 0, max_adjustment_scale, "base spacing_scale");
     require_range(base.dock.position, 0, 1, "base dock.position");
     require_range(base.appearance.thickness_dip, 0, max_thickness_dip, "base appearance.thickness");
+    require_range(base.appearance.tab_shadow_scale, 0, max_adjustment_scale, "base appearance.tab_shadow_scale");
+    require_range(base.appearance.outer_shadow_scale, 0, max_adjustment_scale, "base appearance.outer_shadow_scale");
     if (base.appearance.font_family.empty() || base.appearance.font_weight < 1 ||
         base.appearance.font_weight > 999) {
         throw ConfigError("Base font family must be nonempty and its weight from 1 through 999");
@@ -731,7 +750,9 @@ EffectiveSettings resolve_effective_settings(const Configuration& base,
         effective_value(nominal_text_dip * text_scale, max_text_size_dip, "effective text size", true),
         effective_value(checked_icon * icon_scale, max_icon_size_dip, "effective icon size", true),
         runtime.edge_position.value_or(base.dock.position), gap,
-        runtime.thickness_dip.value_or(base.appearance.thickness_dip)};
+        runtime.thickness_dip.value_or(base.appearance.thickness_dip),
+        runtime.tab_shadow_scale.value_or(base.appearance.tab_shadow_scale),
+        runtime.outer_shadow_scale.value_or(base.appearance.outer_shadow_scale)};
 }
 
 } // namespace launcher

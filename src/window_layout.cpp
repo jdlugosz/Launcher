@@ -446,10 +446,11 @@ void Window::Impl::calculate_layout(bool strict_fit)
             tab.logical_bounds.left += offset;
             tab.logical_bounds.right += offset;
         }
-        // Outer long tabs go down first; inner rows cover their stems.
-        // Keep left-to-right overlap within a row, with the active tab last.
+        // Inner rows cover the outer stems. Reverse only the overlap within
+        // each row, keeping the selected page in front and the labels in place.
+        const bool reverse = configuration_.appearance.reverse_stacking_order;
         for (std::size_t index = 0; index < tabs_.size(); ++index) {
-            tab_draw_order_.push_back(index);
+            tab_draw_order_.push_back(reverse ? tabs_.size() - 1 - index : index);
         }
         std::stable_sort(tab_draw_order_.begin(), tab_draw_order_.end(),
             [this](std::size_t first, std::size_t second) {

@@ -11,7 +11,7 @@ tabs occupy several rows, the active row moves next to the panel and the other
 rows keep their order.
 
 Set `[appearance]` before the first `[[tabs]]` block to change the default text,
-tooltip delay, and page thickness. This example shows the defaults.
+tooltip delay, page thickness, and shadows. This example shows the defaults.
 
 ```toml
 [appearance]
@@ -21,6 +21,9 @@ text_size_pt = 9
 tooltip_delay_ms = 700
 thickness = 2.0
 reverse_thickness = false
+reverse_stacking_order = false
+tab_shadow_scale = 1.0
+outer_shadow_scale = 0.0
 tab_text_direction = "auto"
 ```
 
@@ -40,8 +43,34 @@ dock transition. Use `label = ""` to turn off an item's tooltip.
 `thickness` accepts 0 through 16 DIPs and determines the depth of the page
 walls. The depth snaps to physical pixels at the dock's display scaling. For
 example, 2.4 DIPs gives 3 pixels at 125% scaling and 2 pixels at 100%. Zero
-removes the walls, shadows, and outline. Icon and text scales leave thickness
+removes the walls, directional shadows, and outline. Icon and text scales leave thickness
 unchanged. `reverse_thickness = true` shows the opposite side wall.
+
+Set `reverse_stacking_order = true` to reverse which inactive tab covers its
+neighbor within each row. The label positions and row order stay the same.
+The selected tab remains on top. A click on an overlap selects the visible
+tab. This setting is independent of the wall direction and the dock edge.
+
+### Shadow strength
+
+**Tab shadow strength** controls the short directional shadow (key shadow)
+that each page casts on the pages below it. It follows the exposed edges
+opposite the visible walls and fades around their ends. Its reach depends
+on page thickness. It stays visible even when the drawer is retracted.
+
+**Ambient shadow strength** sets the soft, broad shading around the expanded
+dock. It fades in as the drawer opens and out as it closes. The shading
+follows the outline, with the same darkness at a given distance from a
+corner or a straight edge. Its spread scales with the display DPI and is
+independent of page thickness. The ambient shadow
+lets clicks through to the windows behind it. Both effects stop at the edge
+of the monitor work area.
+
+Each control accepts 0–400%. Zero turns that effect off. Start with 100% for
+the tabs and 60% for the ambient shadow on a light desktop. The corresponding
+TOML settings are `tab_shadow_scale = 1.0` and `outer_shadow_scale = 0.6`.
+
+### Tab text direction
 
 `tab_text_direction` accepts `"auto"`, `"top-to-bottom"`, and
 `"bottom-to-top"`. Auto reads downward on the right edge and upward on the
@@ -130,6 +159,12 @@ changes made with Ctrl+wheel on the desktop. Launcher updates the layout in
 place after scrolling or display changes settle, using the active icon
 multiplier and the dock's own display scaling. For example, 48 DIPs draws as
 60 physical pixels at 125%. A numeric value sets the nominal size directly.
+The nominal size and the size after applying both icon scale factors must
+each be positive and at most 256 DIPs.
+
+The **Icons** line in **Adjust sizes** says **follows desktop** when Launcher
+tracks Explorer and **set at** when the profile specifies a numeric size.
+It shows the scaled size alongside the desktop size for comparison.
 
 `grid.icon_spacing_px` sets both the gap between icons and the margin at the
 panel edge. It defaults to 8 and accepts integers from 0 through 1024. The gap
@@ -139,17 +174,23 @@ changes. Zero places the icon canvases flush with each other and the panel.
 ## Save live adjustments
 
 Choose **Adjust sizes...** to preview text scale, icon and panel scale, spacing
-in physical pixels, and page thickness. Text and icon scales accept 25–400%.
-**Apply** saves the preview and **OK** saves and closes. **Cancel** returns to
-the last applied settings. **Reset sizes** restores 100% scales and the base
-spacing and thickness. It leaves the base file and the dock position as they
+in physical pixels, page thickness, and both shadow strengths. Text and icon
+scales accept 25–400%.
+
+**Preview changes** below the size summary starts checked. Clear it to see
+the saved dock while keeping your edits in the dialog. Check it again to see
+the edited dock.
+**Apply** saves the edits even with preview off and sets the new comparison
+point. **OK** saves and closes. **Cancel** returns to the last applied
+settings. **Reset sizes** restores 100% scales and the base
+spacing, thickness, and shadows. It leaves the base file and the dock position as they
 were. If a preview cannot fit, Launcher keeps the previous valid values.
 
 Settings are saved beside the selected profile. `Studio.toml`, for example,
 uses `Studio.runtime.toml`. The runtime text and icon scales multiply the base
 `[adjustments]` scales. To absorb a saved scale into the base file, multiply
-the two factors and remove the corresponding runtime key. Spacing and thickness
-are absolute overrides, so copy the saved value into the base key and remove
+the two factors and remove the corresponding runtime key. Spacing, thickness,
+and shadow strengths are absolute overrides, so copy the saved value into the base key and remove
 the runtime key. See [runtime settings and file locations](file-locations.md#runtime-settings).
 
 For a legacy profile, convert to `grid.icon_spacing_px` by removing
@@ -176,7 +217,8 @@ Escape returns to the size notes. **Store...** immediately saves the current
 preview in that slot. **Recall...** shows a preview of that slot's settings
 and edge position. **Apply** or **OK** makes the preview active for future
 launches. **Cancel** returns to the last applied settings and leaves stored
-slots intact. Runtime files are rewritten as TOML with a standard header.
+slots intact. Older presets inherit missing shadow settings from the base
+profile. Runtime files are rewritten as TOML with a standard header.
 
 ### Position along the edge
 

@@ -55,7 +55,9 @@ The snapshot copies the actual window image (before the menu opens, if used), pr
 the selected page, current expanded/collapsed view, physical-pixel dimensions,
 transparent gaps and partial-opacity shadows. Other windows, the desktop,
 tooltips, and the menu are absent. A partly visible sliding frame is captured as
-shown, including the current screen-edge clipping.
+shown, including the current screen-edge clipping. The snapshot includes the
+ambient shadow inside the dock window bounds. Use the command-line preview
+for the full spread outside those bounds.
 
 ## Render illustrations from a command line
 

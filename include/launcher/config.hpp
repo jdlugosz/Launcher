@@ -77,6 +77,9 @@ struct AppearanceOptions {
     double thickness_dip = 2.0;
     bool reverse_thickness = false;
     TabTextDirection tab_text_direction = TabTextDirection::automatic;
+    double tab_shadow_scale = 1.0;
+    double outer_shadow_scale = 0.0;
+    bool reverse_stacking_order = false;
 };
 
 struct AdjustmentFactors {

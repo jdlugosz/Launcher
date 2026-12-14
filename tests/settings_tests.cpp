@@ -726,6 +726,52 @@ TEST_CASE("Fractional sheet thickness is absolute and round trips independently 
     }
 }
 
+TEST_CASE("Tab overlap order is independent of wall direction", "[settings][stacking]") {
+    REQUIRE_FALSE(launcher::AppearanceOptions{}.reverse_stacking_order);
+    const auto profile = launcher::parse_configuration(
+        "[appearance]\nreverse_stacking_order=true\n[[tabs]]\nname='General'\n");
+    REQUIRE(profile.appearance.reverse_stacking_order);
+    REQUIRE_FALSE(profile.appearance.reverse_thickness);
+    REQUIRE_THROWS_AS(launcher::parse_configuration(
+        "[appearance]\nreverse_stacking_order=1\n[[tabs]]\nname='General'\n"), launcher::ConfigError);
+}
+
+TEST_CASE("Tab and outer shadows resolve independently and round trip through runtime settings", "[settings][shadows]") {
+    Fixture fixture;
+    const auto path = fixture.path("shadows.runtime.toml");
+    const auto defaults = launcher::resolve_effective_settings(launcher::Configuration{}, {}, 32);
+    REQUIRE(defaults.tab_shadow_scale == 1);
+    REQUIRE(defaults.outer_shadow_scale == 0);
+    const auto base = launcher::parse_configuration(
+        "[appearance]\ntab_shadow_scale=1.5\nouter_shadow_scale=0.6\n[[tabs]]\nname='General'\n");
+    launcher::RuntimeAdjustments runtime;
+    runtime.icon_spacing_px = 8;
+    runtime.tab_shadow_scale = 0;
+    launcher::save_runtime_adjustments(path, runtime);
+    const auto stored = launcher::load_runtime_adjustments(path);
+    REQUIRE(stored.tab_shadow_scale == 0);
+    REQUIRE_FALSE(stored.thickness_dip);
+    REQUIRE_FALSE(stored.outer_shadow_scale);
+    const auto effective = launcher::resolve_effective_settings(base, stored, 32, 192);
+    REQUIRE(effective.tab_shadow_scale == 0);
+    REQUIRE(effective.outer_shadow_scale == 0.6);
+    runtime.tab_shadow_scale.reset();
+    runtime.outer_shadow_scale = 4;
+    launcher::save_runtime_adjustments(path, runtime);
+    const auto updated = launcher::resolve_effective_settings(base, launcher::load_runtime_adjustments(path), 32);
+    REQUIRE(updated.tab_shadow_scale == 1.5);
+    REQUIRE(updated.outer_shadow_scale == 4);
+
+    for (const auto key : {"tab_shadow_scale", "outer_shadow_scale"}) {
+        for (const auto value : {"-0.01", "4.01", "inf", "nan", "'0.5'", "true"}) {
+            const auto source = std::string("[appearance]\n") + key + "=" + value + "\n";
+            REQUIRE_THROWS_AS(launcher::parse_configuration(source + "[[tabs]]\nname='General'\n"), launcher::ConfigError);
+            write(path, source);
+            REQUIRE_THROWS_AS(launcher::load_runtime_adjustments(path), launcher::ConfigError);
+        }
+    }
+}
+
 TEST_CASE("Preset slots store full snapshots without applying them and survive active saves", "[settings][storage][presets]") {
     Fixture fixture;
     const auto path = fixture.path("presets.runtime.toml");
@@ -756,7 +802,7 @@ name = '图标测试'
     REQUIRE(read(path) == original);
     REQUIRE(fs::last_write_time(path) == timestamp);
 
-    const launcher::RuntimeAdjustments snapshot{1.1234567890123457, 0.75, 1, 0.1234567890123456, 11U, 2.5};
+    const launcher::RuntimeAdjustments snapshot{1.1234567890123457, 0.75, 1, 0.1234567890123456, 11U, 2.5, 1.75, 0.55};
     launcher::store_adjustment_preset(path, u8"图标测试", snapshot);
     auto active = launcher::load_runtime_adjustments(path);
     REQUIRE(active.text_scale == 1.1);
@@ -773,6 +819,8 @@ name = '图标测试'
     REQUIRE(restored.edge_position == snapshot.edge_position);
     REQUIRE(restored.icon_spacing_px == snapshot.icon_spacing_px);
     REQUIRE(restored.thickness_dip == snapshot.thickness_dip);
+    REQUIRE(restored.tab_shadow_scale == snapshot.tab_shadow_scale);
+    REQUIRE(restored.outer_shadow_scale == snapshot.outer_shadow_scale);
     REQUIRE(restored.spacing_scale == 1);
     REQUIRE(read(path).find("# A handwritten comment") == std::string::npos);
     REQUIRE(read(path).find("# Launcher runtime adjustments") == 0);

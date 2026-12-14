@@ -17,6 +17,8 @@ struct RuntimeAdjustments {
     std::optional<double> edge_position;
     std::optional<std::uint32_t> icon_spacing_px;
     std::optional<double> thickness_dip; // Absolute DIPs, independent of text/icon scale.
+    std::optional<double> tab_shadow_scale;
+    std::optional<double> outer_shadow_scale;
 };
 
 struct AdjustmentPreset {
@@ -52,6 +54,8 @@ struct EffectiveSettings {
     double edge_position = 0.5;
     std::uint32_t icon_spacing_px = 8U;
     double thickness_dip = 2.0;
+    double tab_shadow_scale = 1.0;
+    double outer_shadow_scale = 0.0;
 };
 
 std::filesystem::path runtime_settings_path(const std::filesystem::path& configuration_path);

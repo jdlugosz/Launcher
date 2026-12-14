@@ -596,7 +596,8 @@ void read_appearance(const toml::table& document, AppearanceOptions& options) {
     }
     check_keys(*appearance, {"font_family", "font_weight", "text_size_pt", "text_size_dip",
                             "panel_padding_dip", "tooltip_delay_ms", "thickness",
-                            "reverse_thickness", "tab_text_direction"}, "appearance");
+                            "reverse_thickness", "tab_text_direction", "tab_shadow_scale",
+                            "outer_shadow_scale", "reverse_stacking_order"}, "appearance");
     options.font_family = read_string(*appearance, "font_family", "appearance", options.font_family);
     if (options.font_family.empty()) {
         invalid("appearance", "'font_family' must not be empty");
@@ -622,7 +623,10 @@ void read_appearance(const toml::table& document, AppearanceOptions& options) {
     }
     options.panel_padding_dip = static_cast<float>(read_number(*appearance, "panel_padding_dip", "appearance", 8, 0, max_padding_dip));
     options.thickness_dip = read_number(*appearance, "thickness", "appearance", 2, 0, max_thickness_dip);
+    options.tab_shadow_scale = read_number(*appearance, "tab_shadow_scale", "appearance", 1, 0, max_adjustment_scale);
+    options.outer_shadow_scale = read_number(*appearance, "outer_shadow_scale", "appearance", 0, 0, max_adjustment_scale);
     options.reverse_thickness = read_boolean(*appearance, "reverse_thickness", "appearance", false);
+    options.reverse_stacking_order = read_boolean(*appearance, "reverse_stacking_order", "appearance", false);
     const auto direction = read_string(*appearance, "tab_text_direction", "appearance", u8"auto");
     if (direction == u8"auto") {
         options.tab_text_direction = TabTextDirection::automatic;

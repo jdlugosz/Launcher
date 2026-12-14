@@ -12,6 +12,7 @@ import launcher.icons;
 #include "launcher/icons.hpp"
 #endif
 
+#include "ambient_shadow.hpp"
 #include "layered_frame.hpp"
 #include "updater_integration.hpp"
 #include "launcher/desktop_icons.hpp"
@@ -78,6 +79,13 @@ struct SurfaceCache final {
     std::vector<D2D1_POINT_2F> outline;
     ComPtr<ID2D1LinearGradientBrush> brush;
     std::vector<launcher::ColorStop> stops;
+    ComPtr<ID2D1Bitmap> key_shadow;
+    D2D1_RECT_F shadow_bounds{};
+    struct Wall {
+        ComPtr<ID2D1PathGeometry> geometry;
+        D2D1_COLOR_F color;
+    };
+    std::vector<Wall> walls;
 };
 
 struct FilesystemDiagnostics final {
@@ -294,9 +302,17 @@ private:
         launcher::WindowTransparency transparency;
     };
 
-    struct FullscreenSearch final {
-        RECT monitor{};
+    struct DisplayState final {
         bool fullscreen = false;
+        bool dock_covered = false;
+    };
+
+    struct DisplaySearch final {
+        RECT monitor{};
+        DisplayState state;
+        HWND dock{};
+        RECT dock_bounds{};
+        bool seek_main_window = false;
         HWND candidate{};
         DWORD process{};
         RECT bounds{};
@@ -356,7 +372,7 @@ private:
     void update_placement(bool strict_fit, bool log_placement = true);
     void cancel_motion() noexcept;
     void cache_motion_frame();
-    void position_dock_frame(launcher::PixelRect canvas);
+    void position_dock_frame(double expansion);
     void advance_motion(std::uint64_t now);
     void apply_state(bool force = false);
     void cancel_timer() noexcept;
@@ -368,9 +384,9 @@ private:
     void track_pointer();
     void cancel_pointer_tracking() noexcept;
     void pointer_changed(bool inside);
-    static BOOL CALLBACK find_display_main_window(HWND window, LPARAM parameter);
+    static BOOL CALLBACK inspect_display_window(HWND window, LPARAM parameter);
     void log_overlay_change(const SkippedOverlay& overlay) const noexcept;
-    bool fullscreen_active() const noexcept;
+    DisplayState display_state() const noexcept;
     void check_fullscreen();
     bool fullscreen_event_relevant(DWORD event, HWND window, LONG object, LONG child) const noexcept;
     static void CALLBACK winevent(HWINEVENTHOOK, DWORD event, HWND window,
@@ -390,7 +406,9 @@ private:
         D2D1_POINT_2F first, D2D1_POINT_2F last,
         ComPtr<ID2D1LinearGradientBrush>& brush);
     HRESULT polygon_geometry(std::span<const D2D1_POINT_2F> points, ComPtr<ID2D1PathGeometry>& geometry);
-    HRESULT surface_brush(std::size_t index, ComPtr<ID2D1LinearGradientBrush>& brush);
+    HRESULT prepare_surface(std::size_t index);
+    HRESULT prepare_prism(SurfaceCache& surface);
+    HRESULT present_frame(IWICBitmap* image, const WICRect* crop = nullptr);
     HRESULT draw_prism(std::size_t index);
     void draw_tab_label(const TabVisual& tab);
     HRESULT render();
@@ -516,6 +534,7 @@ private:
     HRESULT verify_dock_motion();
     HRESULT verify_prism_frame();
     HRESULT verify_thickness_dialog();
+    bool verify_adjustment_fields(HWND dialog);
     HRESULT verify_surface_cache();
     HRESULT verify_window_icons();
     bool verify_native_state(launcher::DockState expected);
@@ -598,6 +617,7 @@ private:
     bool motion_active_ = false;
     ComPtr<IWICBitmap> motion_frame_;
     WICRect motion_crop_{};
+    double expansion_ = 0;
     std::optional<launcher::DockState> applied_state_;
     bool smoke_mode_ = false;
     bool snapshot_hotkey_registered_ = false;
@@ -694,6 +714,7 @@ private:
     ComPtr<IWICBitmap> window_bitmap_;
     LayeredFrame layered_frame_;
     std::vector<SurfaceCache> surfaces_;
+    AmbientShadow ambient_;
     std::uint64_t surface_builds_ = 0;
     double surface_build_elapsed_ms_ = 0.0;
     ComPtr<ID2D1SolidColorBrush> outline_;

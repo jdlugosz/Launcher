@@ -55,7 +55,8 @@ milestone sections below record decisions from earlier implementations.
 - Keep nominal text and icon sizes in the base configuration. Sample desktop
   icon size once at startup unless explicitly configured. Offer separate text
   and icon/panel factors and an integer physical-pixel spacing control in a
-  native adjustment dialog with live preview and Apply/OK/Cancel/Reset. Save
+  native adjustment dialog with live preview and Apply/OK/Cancel/Reset. The
+  preview checkbox switches between the edits and the last applied values. Save
   runtime settings in a sibling TOML file whose comments explain merging them
   into the base configuration.
 - Use one `grid.icon_spacing_px` integer from 0 through 1024, default 8, for
@@ -66,8 +67,8 @@ milestone sections below record decisions from earlier implementations.
   text and icon factors continue to multiply. Resolve legacy DIP padding and
   base/runtime spacing percentages once at the actual display DPI, then save
   the absolute pixel form. Legacy panel padding no longer determines margins.
-  Reset sizes restores the base gap and identity runtime text/icon factors,
-  preserving the position and base factors.
+  Reset sizes restores the base gap, thickness, shadow strengths and identity
+  runtime text/icon factors, preserving the position and base factors.
   Fitting oversized content must preserve the physical-pixel gap; reject a
   layout if the fixed gaps alone cannot fit. An invalid live preview restores
   the previous valid sizes. Use the same fitting policy in native smoke tests
@@ -373,8 +374,9 @@ head followed by straight sides reaching the panel, so partial rows and
 dog-eared corners expose the real tab bodies behind them without stretching
 the labels or head height.
 
-Draw from outermost row to innermost row, retaining left-to-right overlap and
-placing the active tab last. Hit testing follows the reverse paint order, and
+Draw from outermost row to innermost row. Within a row, paint in configuration
+order unless `appearance.reverse_stacking_order` reverses it. Always paint
+the active tab last. Hit testing follows the reverse paint order, and
 the native window region uses the same complete head/body outline. Preserve
 that order and geometry when an adjustment or page update rolls back. This
 logical behavior follows the existing edge rotations and DPI fitting.

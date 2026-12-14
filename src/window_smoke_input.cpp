@@ -224,7 +224,11 @@ HRESULT Window::Impl::verify_tab_selection()
         if (!settle_version_discovery()) { return E_FAIL; }
         if (layout_.columns != columns || layout_.rows != rows ||
                 effective_.edge_position != position || GetCapture() == window_ ||
-                GetForegroundWindow() == window_) { return E_FAIL; }
+                GetForegroundWindow() == window_) {
+            log_.write("Smoke page check failed, dock captured=", std::to_string(GetCapture() == window_),
+                ", foreground=", std::to_string(GetForegroundWindow() == window_), ".");
+            return E_FAIL;
+        }
         for (std::size_t index = 0; index < configuration_.tabs.size(); ++index) {
             const auto& tab = configuration_.tabs[index];
             const auto expected = utf16(index == active_tab_ || tab.short_name.empty()
@@ -465,6 +469,15 @@ HRESULT Window::Impl::verify_tab_stacking()
         log_.write("Smoke stacked tabs failed: selected row is not adjacent to the panel.");
         return E_FAIL;
     }
+    for (auto i = 1uz; i < tab_draw_order_.size(); ++i) {
+        const auto previous = tab_draw_order_[i - 1];
+        const auto current = tab_draw_order_[i];
+        if (tabs_[previous].row == tabs_[current].row && current != active_tab_ &&
+                (previous > current) != configuration_.appearance.reverse_stacking_order) {
+            log_.write("Smoke stacked tabs failed: wrong overlap within a row.");
+            return E_FAIL;
+        }
+    }
     HRGN region = CreateRectRgn(0, 0, 0, 0);
     if (!region || GetWindowRgn(window_, region) == ERROR) {
         if (region) { DeleteObject(region); }
@@ -472,7 +485,7 @@ HRESULT Window::Impl::verify_tab_stacking()
     }
     // Probe the native region and click ownership in the short heads and
     // down the long bodies. Reference ownership follows row depth, then
-    // selected-tab/left-to-right overlap, independently of the paint list.
+    // selected page, then the configured overlap within the row.
     std::size_t exposed_stems = 0;
     bool valid = true;
     for (std::size_t index = 0; index < tabs_.size() && valid; ++index) {
@@ -514,7 +527,9 @@ HRESULT Window::Impl::verify_tab_stacking()
                             logical.x < left || logical.x >= right) { continue; }
                     if (!expected || tabs_[candidate].row > tabs_[*expected].row ||
                             (tabs_[candidate].row == tabs_[*expected].row &&
-                             (candidate == active_tab_ || (*expected != active_tab_ && candidate > *expected)))) {
+                             (candidate == active_tab_ || (*expected != active_tab_ &&
+                                (configuration_.appearance.reverse_stacking_order
+                                    ? candidate < *expected : candidate > *expected))))) {
                         expected = candidate;
                     }
                 }
@@ -545,7 +560,7 @@ HRESULT Window::Impl::verify_tab_stacking()
 
 HRESULT Window::Impl::verify_hover(bool expanded)
 {
-    // Earlier adjustment previews may still have optional image work.
+    // Earlier page changes may still have optional image work.
     // A hover test starts after preparation, so pointer motion is the only
     // change whose drawing/cache effects are being measured here.
     if (!settle_version_discovery()) { return E_FAIL; }

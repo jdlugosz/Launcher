@@ -363,7 +363,7 @@ HRESULT Window::Impl::initialize(bool smoke_test, bool test_ui, bool restart_pen
     create_icon_tooltips();
     if (!smoke_mode_) {
         install_hooks();
-        peek_.set_suppressed(fullscreen_active());
+        peek_.set_suppressed(display_state().fullscreen);
     }
     apply_state(true);
     if (restart_pending_ || monitor_startup) {
@@ -990,6 +990,12 @@ LRESULT Window::Impl::message(UINT message, WPARAM word, LPARAM parameter)
         }
         return 0;
     }
+    case WM_WINDOWPOSCHANGED:
+        if (!(reinterpret_cast<const WINDOWPOS*>(parameter)->flags & SWP_NOZORDER)) { ambient_.follow(window_); }
+        return DefWindowProcW(window_, message, word, parameter);
+    case WM_SHOWWINDOW:
+        if (!word) { ambient_.hide(); }
+        return DefWindowProcW(window_, message, word, parameter);
     case WM_SIZE:
         if (diagnostics_enabled_) { ++diagnostics_.sizes; }
         if (taskbar_transition_ || word == SIZE_MINIMIZED) { return 0; }
@@ -1031,6 +1037,7 @@ LRESULT Window::Impl::message(UINT message, WPARAM word, LPARAM parameter)
         DestroyWindow(window_);
         return 0;
     case WM_DESTROY:
+        ambient_.hide();
         desktop_icon_events_.reset();
         filesystem_notification_.reset();
         if (snapshot_hotkey_registered_) {

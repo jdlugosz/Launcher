@@ -6,7 +6,17 @@
 #include "launcher/windows_pch.hpp"
 #include "launcher/dock.hpp"
 
+#include <array>
+
 namespace launcher::app {
+
+// The side wall connects a page edge to the same edge on its back face.
+inline std::array<D2D1_POINT_2F, 4> prism_wall(D2D1_POINT_2F a, D2D1_POINT_2F b,
+    D2D1_POINT_2F extrusion) noexcept
+{
+    return {a, b, D2D1::Point2F(b.x + extrusion.x, b.y + extrusion.y),
+        D2D1::Point2F(a.x + extrusion.x, a.y + extrusion.y)};
+}
 
 inline bool contains(D2D1_RECT_F rectangle, D2D1_POINT_2F point) noexcept
 {

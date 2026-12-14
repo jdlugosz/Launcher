@@ -203,7 +203,49 @@ bool focus(HWND window) {
     return GetForegroundWindow() == window;
 }
 
-int run(const std::filesystem::path& executable, const std::filesystem::path& output) {
+void verify_dock_order(Fixture& fixture) {
+    const auto dock = fixture.launcher;
+    RECT bounds{};
+    require(GetWindowRect(dock, &bounds), "Cannot locate the fixture dock");
+    // Find an actual tab pixel, excluding transparent corners and gaps.
+    POINT tab{};
+    bool found = false;
+    for (LONG y = bounds.top + 3; !found && y < bounds.bottom; y += 4) {
+        for (LONG x = bounds.left + 3; x < bounds.right; x += 4) {
+            if (WindowFromPoint({x, y}) == dock) {
+                tab = {x, y};
+                found = true;
+                break;
+            }
+        }
+    }
+    require(found, "No accessible pixel on the fixture dock");
+    const auto cover = fixture.make_window(bounds, WS_EX_NOACTIVATE | WS_EX_TOPMOST);
+    const auto foreground = GetForegroundWindow();
+    set_bounds(cover, bounds);
+    pump_for(200);
+    require(WindowFromPoint(tab) == cover, "Dock overtook an intentionally topmost window");
+    fixture.pass("an overlapping topmost window retains precedence");
+
+    // Recreate the observed ordering using just the fixture windows. Windows
+    // normally clears the topmost bit when lowering the dock this way.
+    constexpr UINT flags = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER;
+    require(SetWindowPos(dock, HWND_NOTOPMOST, 0, 0, 0, 0, flags), "Cannot lower the fixture dock");
+    // A resize supplies a real location event even on systems where a pure
+    // Z-order change does not produce a desktop reorder notification.
+    require(SetWindowPos(cover, HWND_NOTOPMOST, 0, 0, bounds.right - bounds.left + 4,
+        bounds.bottom - bounds.top, flags & ~SWP_NOSIZE), "Cannot make the cover ordinary");
+    await([&] {
+        return WindowFromPoint(tab) == dock && (GetWindowLongPtrW(dock, GWL_EXSTYLE) & WS_EX_TOPMOST);
+    }, "An ordinary window still blocks the collapsed dock");
+    RECT after{};
+    require(GetWindowRect(dock, &after) && EqualRect(&bounds, &after) && GetForegroundWindow() == foreground,
+        "Restoring the dock changed its geometry or keyboard focus");
+    ShowWindow(cover, SW_HIDE);
+    fixture.pass("an ordinary cover releases the same tab pixel without moving or activating the dock");
+}
+
+int run(const std::filesystem::path& executable, const std::filesystem::path& output, bool suppress) {
     Fixture fixture;
     fixture.directory = std::filesystem::absolute(output) /
         (L"fullscreen-events-" + std::to_wstring(GetCurrentProcessId()) + L'-' + std::to_wstring(GetTickCount64()));
@@ -215,7 +257,8 @@ int run(const std::filesystem::path& executable, const std::filesystem::path& ou
     {
         std::ofstream configuration(config, std::ios::binary);
         configuration << "schema_version = 1\n[dock]\nedge = 'top'\ndisplay = 'primary'\n"
-            "auto_hide = true\nsuppress_fullscreen = true\n[logging]\nfile = 'launcher.log'\n"
+            "auto_hide = true\nsuppress_fullscreen = " << (suppress ? "true" : "false") <<
+            "\n[logging]\nfile = 'launcher.log'\n"
             "[[tabs]]\nname = 'Fullscreen event verification'\n"
             "items = [{label = 'Fixture', icon = {stock = 'folder'}}]\n";
         require(static_cast<bool>(configuration), "Cannot write isolated fixture configuration");
@@ -251,10 +294,13 @@ int run(const std::filesystem::path& executable, const std::filesystem::path& ou
         WindowLookup lookup{fixture.child.dwProcessId};
         EnumWindows(find_launcher, reinterpret_cast<LPARAM>(&lookup));
         fixture.launcher = lookup.window;
-        return fixture.launcher != nullptr && read_text(fixture.log).find("classification=ordinary;") != std::string::npos;
+        return fixture.launcher && IsWindowVisible(fixture.launcher) &&
+            read_text(fixture.log).find("Drawing initialized") != std::string::npos;
     }, "Isolated Launcher did not finish startup");
-    fixture.await_candidate(0, "ordinary", true);
+    if (suppress) { fixture.await_candidate(0, "ordinary", true); }
     pump_for(100);
+    verify_dock_order(fixture);
+    if (!suppress) { return 0; }
     // Request the existing --test-ui one-shot report now; normal mode ignores
     // this diagnostic timer ID. There is no new production test message/API.
     DWORD_PTR ignored = 0;
@@ -388,12 +434,13 @@ int run(const std::filesystem::path& executable, const std::filesystem::path& ou
 } // namespace
 
 int wmain(int count, wchar_t** arguments) {
-    if (count != 3) {
-        std::cerr << "Usage: LauncherFullscreenEventsProbe.exe <Launcher.exe> <evidence-directory>\n";
+    const bool order_only = count == 4 && std::wstring_view(arguments[3]) == L"--no-suppression";
+    if (count != 3 && !order_only) {
+        std::cerr << "Usage: LauncherFullscreenEventsProbe.exe <Launcher.exe> <evidence-directory> [--no-suppression]\n";
         return 2;
     }
     try {
-        return run(std::filesystem::absolute(arguments[1]), arguments[2]);
+        return run(std::filesystem::absolute(arguments[1]), arguments[2], !order_only);
     } catch (const std::exception& error) {
         std::cerr << "Fullscreen event verification failed: " << error.what() << '\n';
         return 1;

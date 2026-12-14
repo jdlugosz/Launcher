@@ -42,12 +42,14 @@ struct Field {
     double step = 1.0;
 };
 
-constexpr std::array<Field, 4> fields{{
+constexpr std::array<Field, 6> fields{{
     {IDC_TEXT_SCALE, IDC_TEXT_SPIN, 25.0, 400.0, L"Text scale", true},
     {IDC_ICON_SCALE, IDC_ICON_SPIN, 25.0, 400.0, L"Icon/panel scale", true},
     {IDC_ICON_SPACING, IDC_SPACING_SPIN, 0.0,
         static_cast<double>(max_icon_spacing_px), L"Icon spacing", false},
-    {IDC_THICKNESS, IDC_THICKNESS_SPIN, 0.0, max_thickness_dip, L"Thickness", false, 0.1}
+    {IDC_THICKNESS, IDC_THICKNESS_SPIN, 0.0, max_thickness_dip, L"Thickness", false, 0.1},
+    {IDC_TAB_SHADOW, IDC_TAB_SHADOW_SPIN, 0.0, max_adjustment_scale * 100, L"Tab shadow", true},
+    {IDC_OUTER_SHADOW, IDC_OUTER_SHADOW_SPIN, 0.0, max_adjustment_scale * 100, L"Ambient shadow", true}
 }};
 
 enum class PresetAction { none, store, recall };
@@ -55,7 +57,7 @@ enum class StatusKind { information, error };
 
 struct DialogContext {
     RuntimeAdjustments committed;
-    RuntimeAdjustments preview;
+    RuntimeAdjustments draft;
     const AdjustmentCallbacks& callbacks;
     HWND owner{};
     HWND active_dialog{};
@@ -140,10 +142,14 @@ void report_error(HWND dialog, const std::wstring& message)
     }
 }
 
-std::array<double, 4> displayed_values(const RuntimeAdjustments& values)
+using FieldValues = std::array<double, fields.size()>;
+
+FieldValues displayed_values(const RuntimeAdjustments& values, const AppearanceOptions& base)
 {
     return {values.text_scale * 100.0, values.icon_scale * 100.0,
-        static_cast<double>(values.icon_spacing_px.value_or(8)), values.thickness_dip.value_or(2)};
+        static_cast<double>(values.icon_spacing_px.value_or(8)), values.thickness_dip.value_or(base.thickness_dip),
+        values.tab_shadow_scale.value_or(base.tab_shadow_scale) * 100.0,
+        values.outer_shadow_scale.value_or(base.outer_shadow_scale) * 100.0};
 }
 
 bool read_number(HWND dialog, const Field& field, double& value)
@@ -169,8 +175,8 @@ bool read_number(HWND dialog, const Field& field, double& value)
 
 bool read_values(HWND dialog, DialogContext& context, RuntimeAdjustments& values)
 {
-    values = context.preview;
-    std::array<double, 4> numbers{};
+    values = context.draft;
+    FieldValues numbers{};
     for (std::size_t index = 0; index < fields.size(); ++index) {
         if (!read_number(dialog, fields[index], numbers[index])) {
             status(dialog, std::wstring(fields[index].label) + L" must be " +
@@ -186,6 +192,8 @@ bool read_values(HWND dialog, DialogContext& context, RuntimeAdjustments& values
     values.spacing_scale = 1.0;
     values.icon_spacing_px = static_cast<std::uint32_t>(numbers[2]);
     values.thickness_dip = numbers[3];
+    values.tab_shadow_scale = numbers[4] / 100.0;
+    values.outer_shadow_scale = numbers[5] / 100.0;
     return true;
 }
 
@@ -200,7 +208,7 @@ void update_description(HWND dialog, DialogContext& context)
 void show_values(HWND dialog, DialogContext& context, const RuntimeAdjustments& values)
 {
     context.initializing = true;
-    const auto numbers = displayed_values(values);
+    const auto numbers = displayed_values(values, context.callbacks.base_appearance);
     for (std::size_t index = 0; index < fields.size(); ++index) {
         const auto text = number_text(numbers[index]);
         SetDlgItemTextW(dialog, fields[index].edit, text.c_str());
@@ -210,21 +218,32 @@ void show_values(HWND dialog, DialogContext& context, const RuntimeAdjustments& 
     context.initializing = false;
 }
 
-bool preview(HWND dialog, DialogContext& context)
+bool preview_enabled(HWND dialog)
 {
-    RuntimeAdjustments values;
-    if (!read_values(dialog, context, values)) {
-        return false;
-    }
+    return IsDlgButtonChecked(dialog, IDC_PREVIEW_CHANGES) == BST_CHECKED;
+}
+
+bool display_values(HWND dialog, DialogContext& context, const RuntimeAdjustments& values)
+{
     std::wstring error;
     if (!context.callbacks.preview(values, error)) {
         status(dialog, error.empty() ? L"These sizes cannot be previewed." : error, StatusKind::error);
         return false;
     }
-    context.preview = values;
     update_description(dialog, context);
     position_dialog(dialog, context.owner, true);
-    status(dialog, L"Previewing. Apply or OK saves these adjustments.");
+    return true;
+}
+
+bool preview(HWND dialog, DialogContext& context, bool applying = false)
+{
+    RuntimeAdjustments values;
+    if (!read_values(dialog, context, values)) { return false; }
+    const bool enabled = preview_enabled(dialog);
+    if ((enabled || applying) && !display_values(dialog, context, values)) { return false; }
+    context.draft = values;
+    status(dialog, enabled ? L"Previewing. Apply or OK saves these adjustments."
+                           : L"Showing saved settings. Apply or OK saves your edits.");
     return true;
 }
 
@@ -249,7 +268,7 @@ void choose_preset(HWND dialog, DialogContext& context)
     std::wstring error;
     if (context.preset_action == PresetAction::store) {
         if (!preview(dialog, context)) { return; }
-        if (!context.callbacks.store_preset(preset.name, context.preview, error)) {
+        if (!context.callbacks.store_preset(preset.name, context.draft, error)) {
             report_error(dialog, error.empty() ? L"The preset has not been stored." : error);
             return;
         }
@@ -260,14 +279,9 @@ void choose_preset(HWND dialog, DialogContext& context)
             status(dialog, L"This slot is empty. Store adjustments in it before recalling.");
             return;
         }
-        if (!context.callbacks.preview(*preset.values, error)) {
-            status(dialog, error.empty() ? L"This preset cannot be previewed." : error, StatusKind::error);
-            return;
-        }
-        context.preview = *preset.values;
-        show_values(dialog, context, context.preview);
-        update_description(dialog, context);
-        position_dialog(dialog, context.owner, true);
+        if (preview_enabled(dialog) && !display_values(dialog, context, *preset.values)) { return; }
+        context.draft = *preset.values;
+        show_values(dialog, context, context.draft);
         dismiss_presets(dialog, context);
         status(dialog, L"Recalled '" + name + L"'. Apply or OK saves these adjustments.");
     }
@@ -300,11 +314,12 @@ void show_presets(HWND dialog, DialogContext& context, PresetAction action)
 
 bool commit(HWND dialog, DialogContext& context)
 {
-    if (!preview(dialog, context)) {
+    if (!preview(dialog, context, true)) {
         return false;
     }
     std::wstring error;
-    if (!context.callbacks.commit(context.preview, error)) {
+    if (!context.callbacks.commit(context.draft, error)) {
+        if (!preview_enabled(dialog)) { display_values(dialog, context, context.committed); }
         status(dialog, L"The adjustments have not been saved.", StatusKind::error);
         if (IsWindow(dialog) && IsWindow(context.owner)) {
             MessageBoxW(dialog, error.empty() ? L"Could not save the adjustments." : error.c_str(),
@@ -312,7 +327,7 @@ bool commit(HWND dialog, DialogContext& context)
         }
         return false;
     }
-    context.committed = context.preview;
+    context.committed = context.draft;
     status(dialog, L"Saved.");
     return true;
 }
@@ -324,7 +339,7 @@ bool restore(HWND dialog, DialogContext& context)
         status(dialog, error.empty() ? L"Could not restore the saved sizes. Try Cancel again." : error, StatusKind::error);
         return false;
     }
-    context.preview = context.committed;
+    context.draft = context.committed;
     context.restored = true;
     return true;
 }
@@ -375,6 +390,7 @@ INT_PTR CALLBACK dialog_proc(HWND dialog, UINT message, WPARAM word, LPARAM para
             context = reinterpret_cast<DialogContext*>(parameter);
             SetWindowLongPtrW(dialog, DWLP_USER, reinterpret_cast<LONG_PTR>(context));
             context->active_dialog = dialog;
+            CheckDlgButton(dialog, IDC_PREVIEW_CHANGES, BST_CHECKED);
             if (context->callbacks.dialog_window) {
                 context->callbacks.dialog_window(dialog);
             }
@@ -388,12 +404,12 @@ INT_PTR CALLBACK dialog_proc(HWND dialog, UINT message, WPARAM word, LPARAM para
                 SendDlgItemMessageW(dialog, field.spin, UDM_SETACCEL, acceleration.size(),
                     reinterpret_cast<LPARAM>(acceleration.data()));
             }
-            show_values(dialog, *context, context->preview);
+            show_values(dialog, *context, context->draft);
             ShowWindow(GetDlgItem(dialog, IDC_PRESET_LIST), SW_HIDE);
             EnableWindow(GetDlgItem(dialog, IDC_STORE_PRESET), context->callbacks.load_presets && context->callbacks.store_preset);
             EnableWindow(GetDlgItem(dialog, IDC_RECALL_PRESET), static_cast<bool>(context->callbacks.load_presets));
             update_description(dialog, *context);
-            status(dialog, L"Adjust the numbers to preview changes.");
+            status(dialog, L"Clear Preview changes to compare with saved settings.");
             position_dialog(dialog, context->owner);
             SendDlgItemMessageW(dialog, IDC_TEXT_SCALE, EM_SETSEL, 0, -1);
             return TRUE;
@@ -410,6 +426,17 @@ INT_PTR CALLBACK dialog_proc(HWND dialog, UINT message, WPARAM word, LPARAM para
             break;
         case WM_COMMAND: {
             const int command = LOWORD(word);
+            if (command == IDC_PREVIEW_CHANGES && HIWORD(word) == BN_CLICKED) {
+                // Switch the dock without replacing the edits, even mid-entry.
+                if (preview_enabled(dialog)) {
+                    if (!preview(dialog, *context)) { CheckDlgButton(dialog, command, BST_UNCHECKED); }
+                } else if (display_values(dialog, *context, context->committed)) {
+                    status(dialog, L"Showing saved settings. Your edits are still here.");
+                } else {
+                    CheckDlgButton(dialog, command, BST_CHECKED);
+                }
+                return TRUE;
+            }
             if (command == IDC_STORE_PRESET || command == IDC_RECALL_PRESET) {
                 const auto action = command == IDC_STORE_PRESET ? PresetAction::store : PresetAction::recall;
                 if (context->preset_action == action) { choose_preset(dialog, *context); }
@@ -435,14 +462,15 @@ INT_PTR CALLBACK dialog_proc(HWND dialog, UINT message, WPARAM word, LPARAM para
             }
             if (command == IDC_RESET_SIZES) {
                 if (context->preset_action != PresetAction::none) { dismiss_presets(dialog, *context); }
-                auto reset = context->preview;
+                auto reset = context->draft;
                 reset.text_scale = 1.0;
                 reset.icon_scale = 1.0;
                 reset.spacing_scale = 1.0;
                 reset.icon_spacing_px = context->callbacks.default_icon_spacing_px
                     ? context->callbacks.default_icon_spacing_px() : 8;
-                reset.thickness_dip = context->callbacks.default_thickness_dip
-                    ? context->callbacks.default_thickness_dip() : 2;
+                reset.thickness_dip.reset();
+                reset.tab_shadow_scale.reset();
+                reset.outer_shadow_scale.reset();
                 show_values(dialog, *context, reset);
                 preview(dialog, *context);
                 return TRUE;
@@ -472,7 +500,7 @@ INT_PTR CALLBACK dialog_proc(HWND dialog, UINT message, WPARAM word, LPARAM para
                     double current = 100.0;
                     if (!read_number(dialog, *field, current)) {
                         const auto index = static_cast<std::size_t>(field - fields.begin());
-                        current = displayed_values(context->preview)[index];
+                        current = displayed_values(context->draft, context->callbacks.base_appearance)[index];
                     }
                     const double next = std::clamp(current + notification->iDelta * field->step, field->minimum, field->maximum);
                     const auto text = number_text(next);

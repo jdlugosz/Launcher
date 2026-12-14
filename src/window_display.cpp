@@ -256,6 +256,10 @@ void Window::Impl::cache_motion_frame()
     HRESULT result = wic_factory_->CreateBitmap(width, height, GUID_WICPixelFormat32bppPBGRA,
         WICBitmapCacheOnLoad, preview_bitmap_.ReleaseAndGetAddressOf());
     if (SUCCEEDED(result)) { result = render(); }
+    if (SUCCEEDED(result) && effective_.outer_shadow_scale > 0) {
+        // Compute the ambient mask once, before starting the animation clock.
+        result = ambient_.prepare(preview_bitmap_.Get(), dpi_, effective_.outer_shadow_scale);
+    }
     motion_frame_ = std::move(preview_bitmap_);
     render_offset_px_ = saved_offset;
     if (FAILED(result)) {
@@ -264,8 +268,10 @@ void Window::Impl::cache_motion_frame()
     }
 }
 
-void Window::Impl::position_dock_frame(launcher::PixelRect canvas)
+void Window::Impl::position_dock_frame(double expansion)
 {
+    expansion_ = expansion;
+    const auto canvas = launcher::dock_canvas(placement_, expansion);
     const auto destination = launcher::dock_viewport(canvas,
         pixel_rect(monitor_.information.rcWork), prism_frame_padding_px());
     render_offset_px_ = {destination.left - canvas.left, destination.top - canvas.top};
@@ -296,7 +302,7 @@ void Window::Impl::advance_motion(std::uint64_t now)
     const double expansion = motion_.value(now);
     const bool finished = !motion_.running(now);
     if (finished) { cancel_motion(); }
-    position_dock_frame(launcher::dock_canvas(placement_, expansion));
+    position_dock_frame(expansion);
     if (finished) {
         sync_icon_tooltips();
         if (!smoke_mode_) { pointer_changed(pointer_inside()); sync_hover(); }
@@ -347,7 +353,7 @@ void Window::Impl::apply_state(bool force)
             motion_.reset(expanded);
         }
         const double expansion = motion_.value(GetTickCount64());
-        position_dock_frame(launcher::dock_canvas(placement_, expansion));
+        position_dock_frame(expansion);
     }
     const char* description = state == launcher::DockState::collapsed ? "collapsed"
         : state == launcher::DockState::expanded ? "expanded" : "suppressed";
@@ -498,10 +504,16 @@ void Window::Impl::pointer_changed(bool inside)
     sync_timer();
 }
 
-BOOL CALLBACK Window::Impl::find_display_main_window(HWND window, LPARAM parameter)
+BOOL CALLBACK Window::Impl::inspect_display_window(HWND window, LPARAM parameter)
 {
-    auto& search = *reinterpret_cast<FullscreenSearch*>(parameter);
+    auto& search = *reinterpret_cast<DisplaySearch*>(parameter);
     ++search.visits;
+    // Walk front to back. Reaching the dock first rules out an obstruction,
+    // even if we still need to find the display's foremost main window.
+    if (window == search.dock) {
+        search.dock = nullptr;
+        return search.seek_main_window;
+    }
     DWORD process = 0;
     GetWindowThreadProcessId(window, &process);
     const auto extended_style = static_cast<DWORD_PTR>(GetWindowLongPtrW(window, GWL_EXSTYLE));
@@ -553,13 +565,22 @@ BOOL CALLBACK Window::Impl::find_display_main_window(HWND window, LPARAM paramet
         }
     }
     if (launcher::is_transparent_overlay(transparency)) {
-        if (search.overlay.window == nullptr) {
+        if (search.seek_main_window && search.overlay.window == nullptr) {
             search.overlay = SkippedOverlay{window, process, name, transparency};
         }
         // A transparent overlay does not make the display fullscreen and
         // must not hide the opaque main window beneath it from this search.
         return TRUE;
     }
+    // Windows can leave WS_EX_TOPMOST set on a dock that is actually below
+    // an ordinary window. Respect other topmost windows and their ordering.
+    if (search.dock && IntersectRect(&intersection, &bounds, &search.dock_bounds)) {
+        search.state.dock_covered = (extended_style & WS_EX_TOPMOST) == 0;
+        search.dock = nullptr;
+    }
+    if (!search.seek_main_window) { return search.dock != nullptr; }
+
+    search.seek_main_window = false;
     const auto style = static_cast<DWORD_PTR>(GetWindowLongPtrW(window, GWL_STYLE));
     const bool ordinary_maximized = IsZoomed(window) && (style & WS_CAPTION) == WS_CAPTION;
     search.candidate = window;
@@ -568,12 +589,12 @@ BOOL CALLBACK Window::Impl::find_display_main_window(HWND window, LPARAM paramet
     search.class_name = name;
     search.ordinary_maximized = ordinary_maximized;
     search.native_bounds = native_bounds;
-    search.fullscreen = !ordinary_maximized &&
+    search.state.fullscreen = !ordinary_maximized &&
         bounds.left <= search.monitor.left + 1 && bounds.top <= search.monitor.top + 1 &&
         bounds.right >= search.monitor.right - 1 && bounds.bottom >= search.monitor.bottom - 1;
-    // Stop at the first relevant main window on this display. A fullscreen
-    // window lower in z-order may be covered and must not suppress the dock.
-    return FALSE;
+    // Only the first main window decides suppression. A smaller window
+    // elsewhere on the monitor can precede both the dock and its obstruction.
+    return search.dock && !search.state.fullscreen;
 }
 
 void Window::Impl::log_overlay_change(const SkippedOverlay& overlay) const noexcept
@@ -605,34 +626,38 @@ void Window::Impl::log_overlay_change(const SkippedOverlay& overlay) const noexc
     }
 }
 
-bool Window::Impl::fullscreen_active() const noexcept
+Window::Impl::DisplayState Window::Impl::display_state() const noexcept
 {
-    if (!configuration_.dock.suppress_fullscreen) {
-        return false;
-    }
-    FullscreenSearch search{};
+    DisplaySearch search{};
     search.monitor = monitor_.information.rcMonitor;
-    EnumWindows(find_display_main_window, reinterpret_cast<LPARAM>(&search));
-    log_overlay_change(search.overlay);
+    search.seek_main_window = configuration_.dock.suppress_fullscreen;
+    if (!menu_active_ && IsWindowVisible(window_) && IsWindowEnabled(window_) &&
+            !IsIconic(window_) && GetWindowRect(window_, &search.dock_bounds)) {
+        search.dock = window_;
+    }
+    if (!search.seek_main_window && !search.dock) { return {}; }
+    EnumWindows(inspect_display_window, reinterpret_cast<LPARAM>(&search));
     if (diagnostics_enabled_) {
         ++diagnostics_.fullscreen_scans;
         diagnostics_.windows_visited += search.visits;
     }
+    if (!configuration_.dock.suppress_fullscreen) { return search.state; }
+    log_overlay_change(search.overlay);
     last_display_window_ = search.candidate;
     if (!candidate_log_initialized_ || search.candidate != logged_candidate_ ||
         search.process != logged_candidate_process_ ||
-        search.fullscreen != logged_candidate_fullscreen_ ||
+        search.state.fullscreen != logged_candidate_fullscreen_ ||
         search.ordinary_maximized != logged_candidate_maximized_ ||
         search.native_bounds != logged_candidate_native_bounds_) {
         candidate_log_initialized_ = true;
         logged_candidate_ = search.candidate;
         logged_candidate_process_ = search.process;
-        logged_candidate_fullscreen_ = search.fullscreen;
+        logged_candidate_fullscreen_ = search.state.fullscreen;
         logged_candidate_maximized_ = search.ordinary_maximized;
         logged_candidate_native_bounds_ = search.native_bounds;
         try {
             const char* classification = search.candidate == nullptr ? "none"
-                : search.fullscreen ? "fullscreen"
+                : search.state.fullscreen ? "fullscreen"
                 : search.ordinary_maximized ? "ordinary-maximized" : "ordinary";
             log_.write("Fullscreen candidate: class=", utf8(search.class_name.data()),
                 "; pid=", std::to_string(search.process),
@@ -643,7 +668,7 @@ bool Window::Impl::fullscreen_active() const noexcept
             // Diagnostic formatting must not alter suppression behavior.
         }
     }
-    return search.fullscreen;
+    return search.state;
 }
 
 void Window::Impl::check_fullscreen()
@@ -657,10 +682,20 @@ void Window::Impl::check_fullscreen()
         // if another application becomes full screen during the interaction.
         return;
     }
-    const bool fullscreen = fullscreen_active();
-    peek_.set_suppressed(fullscreen);
+    const auto state = display_state();
+    peek_.set_suppressed(state.fullscreen);
     apply_state();
-    if (!fullscreen) {
+    if (!state.fullscreen) {
+        if (state.dock_covered) {
+            // The drawer may already be collapsed. Restore just its Z order
+            // without waiting for a mouse event that cannot reach the tabs.
+            if (SetWindowPos(window_, HWND_TOPMOST, 0, 0, 0, 0,
+                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER)) {
+                log_.write("Restored dock above an overlapping ordinary window.");
+            } else {
+                log_.result("Restoring dock Z order", HRESULT_FROM_WIN32(GetLastError()));
+            }
+        }
         pointer_changed(pointer_inside());
     } else {
         sync_timer();
@@ -750,9 +785,7 @@ void Window::Impl::install_hooks()
         // Shell completion still provides recovery for Launcher-initiated UAC.
         log_.write("Desktop-switch redraw hook unavailable; launch-completion recovery remains enabled.");
     }
-    if (!configuration_.dock.suppress_fullscreen) {
-        return;
-    }
+    // The same events detect a covered dock even with suppression disabled.
     foreground_hook_ = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
         nullptr, winevent, 0, 0, flags);
     if (foreground_hook_ == nullptr) { throw std::runtime_error("Cannot monitor foreground full-screen windows."); }
@@ -919,7 +952,7 @@ void Window::Impl::refresh_display()
     discard_device_resources();
     load_icons();
     peek_.pointer_changed(false);
-    peek_.set_suppressed(!smoke_mode_ && !interaction_hold_ && fullscreen_active());
+    peek_.set_suppressed(!smoke_mode_ && !interaction_hold_ && display_state().fullscreen);
     apply_state(true);
     sync_timer();
     if (adjustment_dialog_ != nullptr) {

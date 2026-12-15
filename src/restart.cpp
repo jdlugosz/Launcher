@@ -18,6 +18,7 @@ import std;
 #include <cstdint>
 #include <array>
 #include <filesystem>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -34,6 +35,7 @@ struct Handle final {
 
 constexpr DWORD kRestartTimeoutMs = 15000;
 constexpr DWORD kDiagnosticBytes = 4096;
+constexpr auto diagnostic_capacity = kDiagnosticBytes / sizeof(wchar_t);
 constexpr std::wstring_view settings_prefix = L"settings\n";
 constexpr std::wstring_view file_prefix = L"Settings file: ";
 constexpr std::wstring_view location_prefix = L"Settings location: ";
@@ -61,8 +63,7 @@ struct InheritedHandles final {
 
 void write_diagnostic(HANDLE pipe, std::wstring_view message) noexcept {
     if (!pipe) { return; }
-    const auto bytes = static_cast<DWORD>(std::min(message.size(),
-        static_cast<std::size_t>(kDiagnosticBytes / sizeof(wchar_t))) * sizeof(wchar_t));
+    const auto bytes = static_cast<DWORD>(std::min(message.size(), diagnostic_capacity) * sizeof(wchar_t));
     DWORD written = 0;
     WriteFile(pipe, message.data(), bytes, &written, nullptr);
 }
@@ -74,41 +75,48 @@ void write_startup_diagnostic(HANDLE pipe, bool settings_error, std::wstring_vie
     // waits for process exit before reading. Prefix the existing UTF-16 text
     // with the classification so no interpretation of error text is required.
     const std::wstring_view prefix = settings_error ? settings_prefix : L"startup\n";
-    std::array<wchar_t, kDiagnosticBytes / sizeof(wchar_t)> diagnostic;
-    auto next = std::copy(prefix.begin(), prefix.end(), diagnostic.begin());
+    std::array<wchar_t, diagnostic_capacity> diagnostic;
+    std::span<wchar_t> room = diagnostic;
+    const auto append = [&room](auto text) {
+        std::ranges::copy(text, room.begin());
+        room = room.subspan(text.size());
+    };
+    append(prefix);
     constexpr std::size_t minimum_message_room = 512;
     // Older monitors display the optional header as part of the diagnostic.
     // Never send a partial path or accept a line break inside it.
     if (settings_error && !settings_file.empty() &&
-            settings_file.size() <= diagnostic.size() - prefix.size() - file_prefix.size() - separator.size() - minimum_message_room &&
+            settings_file.size() <= room.size() - file_prefix.size() - separator.size() - minimum_message_room &&
             std::ranges::none_of(settings_file, [](wchar_t character) { return character < L' '; })) {
-        next = std::copy(file_prefix.begin(), file_prefix.end(), next);
-        next = std::copy(settings_file.begin(), settings_file.end(), next);
-        next = std::copy(separator.begin(), separator.end(), next);
+        append(file_prefix);
+        append(settings_file);
+        append(separator);
         if (line && column) {
             // Each uint32_t fits in ten decimal digits, with one separator.
             std::array<char, 21> location;
             const auto delimiter = std::to_chars(location.data(), location.data() + location.size(), line).ptr;
             *delimiter = ':';
             const auto end = std::to_chars(delimiter + 1, location.data() + location.size(), column).ptr;
-            const auto room = static_cast<std::size_t>(diagnostic.end() - next);
-            if (room >= location_prefix.size() + static_cast<std::size_t>(end - location.data()) + separator.size() + minimum_message_room) {
-                next = std::copy(location_prefix.begin(), location_prefix.end(), next);
-                next = std::copy(location.data(), end, next);
-                next = std::copy(separator.begin(), separator.end(), next);
+            const std::string_view coordinates{location.data(), end};
+            if (room.size() >= location_prefix.size() + coordinates.size() + separator.size() + minimum_message_room) {
+                append(location_prefix);
+                append(coordinates);
+                append(separator);
             }
         }
     }
-    auto length = std::min(message.size(), static_cast<std::size_t>(diagnostic.end() - next));
-    if (length != message.size() && message[length - 1] >= 0xd800 && message[length - 1] <= 0xdbff) { --length; }
-    next = std::copy_n(message.begin(), length, next);
-    write_diagnostic(pipe, std::wstring_view(diagnostic.data(), static_cast<std::size_t>(next - diagnostic.begin())));
+    auto body = message.substr(0, room.size());
+    if (body.size() < message.size() && !body.empty() && body.back() >= 0xd800 && body.back() <= 0xdbff) {
+        body.remove_suffix(1);
+    }
+    append(body);
+    write_diagnostic(pipe, {diagnostic.data(), room.data()});
 }
 
 std::wstring read_diagnostic(HANDLE pipe) {
     DWORD available = 0;
     if (!PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr) || available == 0) { return {}; }
-    std::wstring message(kDiagnosticBytes / sizeof(wchar_t), L'\0');
+    std::wstring message(diagnostic_capacity, L'\0');
     DWORD read = 0;
     if (!ReadFile(pipe, message.data(), std::min(available, kDiagnosticBytes), &read, nullptr)) { return {}; }
     message.resize(read / sizeof(wchar_t));

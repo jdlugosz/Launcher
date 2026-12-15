@@ -16,8 +16,24 @@ import std;
 #include "launcher/popup_menu.hpp"
 
 #include <algorithm>
+#include <climits>
+#include <utility>
 
 namespace launcher::app {
+namespace {
+
+std::wstring menu_text(HMENU menu, UINT command)
+{
+    const int length = GetMenuStringW(menu, command, nullptr, 0, MF_BYCOMMAND);
+    if (length <= 0 || length == INT_MAX)  return {};
+    std::wstring text;
+    text.resize_and_overwrite(length + 1uz, [=](wchar_t* buffer, std::size_t) {
+        return GetMenuStringW(menu, command, buffer, length + 1, MF_BYCOMMAND);
+    });
+    return text;
+}
+
+} // namespace
 
 bool Window::Impl::settle_version_discovery()
 {
@@ -71,9 +87,9 @@ HRESULT Window::Impl::verify_installed_versions()
         const auto versions = append_installed_versions(menu, item, action);
         const auto expected = item_versions(item);
         if (icon.versions.multiple() != (expected.size() > 1)) { return E_FAIL; }
-        if (versions.size() != std::min(expected.size(),
-                static_cast<std::size_t>(kIconShellFirst - kIconVersionFirst)) ||
-                GetMenuItemCount(menu) != (versions.empty() ? 0 : static_cast<int>(versions.size()) + 3)) {
+        constexpr std::size_t capacity = kIconShellFirst - kIconVersionFirst;
+        if (versions.size() != std::min(expected.size(), capacity) ||
+                !std::cmp_equal(GetMenuItemCount(menu), versions.empty() ? 0uz : versions.size() + 3)) {
             return E_FAIL;
         }
         if (!versions.empty() &&
@@ -91,34 +107,34 @@ HRESULT Window::Impl::verify_installed_versions()
                     heading.dwItemData != reinterpret_cast<ULONG_PTR>(kInstalledVersionsHeading) ||
                     GetMenuDefaultItem(menu, FALSE, 0) != static_cast<UINT>(-1)) { return E_FAIL; }
         }
-        for (std::size_t index = 0; index < versions.size(); ++index) {
+        int position = 2; // Separator and heading precede the version rows.
+        for (const auto& version : versions) {
             auto configured = item;
             configured.launch->arguments = u8"\"test project with spaces\"";
             configured.launch->working_directory = u8"Tests";
             configured.launch->show = launcher::LaunchShow::minimized;
-            const auto pinned = resolved_item_action(configured, &versions[index]);
-            const bool selected = latest && versions[index].executable == latest->executable;
-            const auto command = kIconVersionFirst + static_cast<UINT>(index);
+            const auto pinned = resolved_item_action(configured, &version);
+            const bool selected = latest && version.executable == latest->executable;
+            const auto command = kIconVersionFirst + static_cast<UINT>(position - 2);
             const auto state = GetMenuState(menu, command, MF_BYCOMMAND);
-            const int label_size = GetMenuStringW(menu, command, nullptr, 0, MF_BYCOMMAND);
-            std::wstring label(static_cast<std::size_t>(label_size) + 1, L'\0');
-            label.resize(static_cast<std::size_t>(GetMenuStringW(menu, command, label.data(), label_size + 1, MF_BYCOMMAND)));
+            auto label = menu_text(menu, command);
             for (std::size_t ampersand = 0; (ampersand = label.find(L"&&", ampersand)) != std::wstring::npos;
                     ++ampersand) {
                 label.erase(ampersand, 1);
             }
-            const auto expected_label = version_menu_label(versions[index], selected);
-            if (!pinned || utf16(pinned->target) != versions[index].executable.wstring() ||
+            const auto expected_label = version_menu_label(version, selected);
+            if (!pinned || utf16(pinned->target) != version.executable.wstring() ||
                     pinned->arguments != configured.launch->arguments ||
                     pinned->working_directory != configured.launch->working_directory ||
                     pinned->show != configured.launch->show ||
-                    GetMenuItemID(menu, static_cast<int>(index) + 2) != command ||
-                    GetSubMenu(menu, static_cast<int>(index) + 2) != nullptr || label != expected_label ||
+                    GetMenuItemID(menu, position) != command ||
+                    GetSubMenu(menu, position) != nullptr || label != expected_label ||
                     ((state & MF_CHECKED) != 0) != selected) { return E_FAIL; }
             log_.write("Smoke installed versions version: product=", item.launch->target, "; version=",
-                utf8(versions[index].product_version), "; beta=", (versions[index].beta ? "yes" : "no"),
+                utf8(version.product_version), "; beta=", (version.beta ? "yes" : "no"),
                 "; default=", (selected ? "yes" : "no"), "; executable=",
-                utf8(versions[index].executable.wstring()), ".");
+                utf8(version.executable.wstring()), ".");
+            ++position;
         }
         log_.write("Smoke installed versions passed: product=", item.launch->target,
             "; inline native version menu, tooltip, latest icon target and pinned launch options verified.");
@@ -233,13 +249,7 @@ HRESULT Window::Impl::verify_version_discovery()
     struct MenuCleanup final { HMENU value; ~MenuCleanup() { DestroyMenu(value); } } menu_cleanup{menu};
     const auto menu_versions = append_installed_versions(menu, clicked, resolved_item_action(clicked));
     if (menu_versions.empty()) { return E_FAIL; }
-    const auto menu_text = [menu] {
-        const int count = GetMenuStringW(menu, kIconVersionFirst, nullptr, 0, MF_BYCOMMAND);
-        std::wstring result(static_cast<std::size_t>(count) + 1, L'\0');
-        result.resize(static_cast<std::size_t>(GetMenuStringW(menu, kIconVersionFirst, result.data(), count + 1, MF_BYCOMMAND)));
-        return result;
-    };
-    const auto frozen_menu_text = menu_text();
+    const auto frozen_menu_text = menu_text(menu, kIconVersionFirst);
     clicked.launch->arguments = u8"\"queued project with spaces\"";
     clicked.launch->working_directory = u8"Queued project directory";
     clicked.launch->show = launcher::LaunchShow::minimized;
@@ -264,7 +274,7 @@ HRESULT Window::Impl::verify_version_discovery()
     const auto completed = versions_->state(key);
     if (!completed || completed->activity != launcher::VersionDiscoveryActivity::idle ||
             completed->last_attempt == before->last_attempt || completed->snapshot != original ||
-            version_presentations_[key].snapshot != old_catalog || menu_text() != frozen_menu_text ||
+            version_presentations_[key].snapshot != old_catalog || menu_text(menu, kIconVersionFirst) != frozen_menu_text ||
             pending_version_launches_.size() != 1 || !pending_version_launches_.front().terminal || smoke_cached_launch_) {
         return E_FAIL;
     }
@@ -433,20 +443,25 @@ HRESULT Window::Impl::verify_pending_overlay()
     if (FAILED(copy_window_image(pending))) { return E_FAIL; }
     UINT width = 0;
     UINT height = 0;
-    if (FAILED(normal->GetSize(&width, &height))) { return E_FAIL; }
+    if (FAILED(normal->GetSize(&width, &height)) || !width || !height || height > UINT_MAX / 4 / width) {
+        return E_FAIL;
+    }
     const UINT stride = width * 4;
-    std::vector<BYTE> before(static_cast<std::size_t>(stride) * height);
-    std::vector<BYTE> after(before.size());
-    if (FAILED(normal->CopyPixels(nullptr, stride, static_cast<UINT>(before.size()), before.data())) ||
-            FAILED(pending->CopyPixels(nullptr, stride, static_cast<UINT>(after.size()), after.data()))) { return E_FAIL; }
+    const UINT bytes = stride * height;
+    std::vector<BYTE> before(bytes), after(bytes);
+    if (FAILED(normal->CopyPixels(nullptr, stride, bytes, before.data())) ||
+            FAILED(pending->CopyPixels(nullptr, stride, bytes, after.data()))) { return E_FAIL; }
     bool changed = false;
     const auto bounds = icon_client_px_rect(*found);
-    for (UINT row = 0; row < height; ++row) {
-        for (UINT column = 0; column < width; ++column) {
-            const auto offset = static_cast<std::size_t>(row) * stride + column * 4;
-            const bool different = !std::equal(before.begin() + offset, before.begin() + offset + 4, after.begin() + offset);
-            if (different && !PtInRect(&bounds, POINT{static_cast<LONG>(column), static_cast<LONG>(row)})) { return E_FAIL; }
-            changed = changed || different;
+    // The checked byte count bounds both dimensions and the number of pixels.
+    const auto columns = static_cast<int>(width);
+    const auto rows = static_cast<int>(height);
+    UINT offset = 0;
+    for (int y = 0; y < rows; ++y) {
+        for (int x = 0; x < columns; ++x, offset += 4) {
+            if (std::equal(before.begin() + offset, before.begin() + offset + 4, after.begin() + offset))  continue;
+            if (!PtInRect(&bounds, POINT{x, y}))  return E_FAIL;
+            changed = true;
         }
     }
     if (!changed || pending_overlay_bitmap_.Get() != overlay.Get() || found->bitmap.Get() != icon_bitmap.Get()) { return E_FAIL; }
@@ -459,7 +474,7 @@ HRESULT Window::Impl::verify_pending_overlay()
     refresh_version_icons();
     if (found->tooltip.ends_with(L"Checking installed versions...") || found->bitmap.Get() != icon_bitmap.Get())  return E_FAIL;
     if (pending_overlay_visible(index)) { return E_FAIL; }
-    if (FAILED(render()) || FAILED(window_bitmap_->CopyPixels(nullptr, stride, static_cast<UINT>(after.size()), after.data())) ||
+    if (FAILED(render()) || FAILED(window_bitmap_->CopyPixels(nullptr, stride, bytes, after.data())) ||
             before != after) { return E_FAIL; }
     std::wstring directory(32768, L'\0');
     const auto count = GetEnvironmentVariableW(L"LAUNCHER_HOVER_SMOKE_DIR", directory.data(), static_cast<DWORD>(directory.size()));
@@ -519,7 +534,7 @@ HRESULT Window::Impl::verify_version_menu_pagination()
     for (const auto& page : session.pages) {
         if (page.count > 50 || page.initialized || GetMenuItemCount(page.menu) != 1) { return fail("a lazy page was already populated or exceeded 50 rows"); }
         initialize_version_page(page.menu);
-        if (GetMenuItemCount(page.menu) != static_cast<int>(page.count)) { return fail("a native page did not populate all expected rows"); }
+        if (!std::cmp_equal(GetMenuItemCount(page.menu), page.count)) { return fail("a native page did not populate all expected rows"); }
         for (UINT position = 0; position < page.count; ++position) {
             const auto index = version_menu_row(page.menu, position);
             if (!index || *index != page.first + position || reached.at(*index)) { return fail("row identity was missing, duplicated or attached to another page"); }

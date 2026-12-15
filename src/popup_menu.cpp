@@ -20,6 +20,7 @@ import std;
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace launcher {
@@ -183,7 +184,7 @@ struct PopupMenuDrawing::State {
         }
         gutter = item_margin.cxLeftWidth + check_background_margin.cxLeftWidth + check_margin.cxLeftWidth + check_size.cx +
             check_margin.cxRightWidth + check_background_margin.cxRightWidth;
-        gutter = std::max(gutter, static_cast<int>(check_size.cx) + scale(8));
+        gutter = std::max<int>(gutter, check_size.cx + scale(8));
         if (!SetWindowSubclass(owner, callback, reinterpret_cast<UINT_PTR>(this), reinterpret_cast<DWORD_PTR>(this))) {
             throw std::runtime_error("Cannot prepare popup menu drawing.");
         }
@@ -198,6 +199,11 @@ struct PopupMenuDrawing::State {
         int label_width = 0, shortcut_width = 0, bitmap_width = 0;
         const WindowDC acquired{owner};
         const HDC dc = acquired.value;
+        const auto measure = [dc](std::wstring_view text, UINT flags = 0) -> SIZE {
+            RECT extent{};
+            DrawTextW(dc, text.data(), static_cast<int>(text.size()), &extent, DT_SINGLELINE | DT_CALCRECT | flags);
+            return {extent.right, extent.bottom};
+        };
         const int count = GetMenuItemCount(menu);
         for (int position = 0; position < count; ++position) {
             MENUITEMINFOW item{sizeof(item)};
@@ -206,7 +212,7 @@ struct PopupMenuDrawing::State {
             auto existing = rows.find(item.dwItemData);
             Row* row = existing == rows.end() ? nullptr : existing->second.get();
             BITMAP bitmap{};
-            constexpr int bitmap_bytes = static_cast<int>(sizeof(bitmap));
+            constexpr int bitmap_bytes = sizeof(bitmap);
             if (item.hbmpItem && (GetObjectW(item.hbmpItem, bitmap_bytes, &bitmap) != bitmap_bytes ||
                     bitmap.bmWidth <= 0 || bitmap.bmHeight <= 0 || bitmap.bmPlanes != 1 || bitmap.bmBitsPixel != 32)) {
                 // Callback and system pseudo-handles belong to native drawing.
@@ -221,11 +227,13 @@ struct PopupMenuDrawing::State {
                 record->menu = menu; record->original_type = item.fType; record->original_data = item.dwItemData;
                 record->submenu = item.hSubMenu; record->heading = heading_tag && item.dwItemData == heading_tag;
                 record->checkbox = !item.hSubMenu && item.wID >= checkbox_first && item.wID < checkbox_end;
-                record->text.resize(static_cast<std::size_t>(item.cch) + 1);
-                item.dwTypeData = record->text.data(); item.cch = static_cast<UINT>(record->text.size());
+                if (!std::in_range<int>(item.cch)) { continue; } // DrawTextW takes a signed length.
+                ++item.cch; // Include the terminator on input. GetMenuItemInfoW excludes it on output.
+                record->text.resize(item.cch);
+                item.dwTypeData = record->text.data();
                 if (!GetMenuItemInfoW(menu, position, TRUE, &item)) { continue; }
                 record->text.resize(item.cch);
-                record->accessibility = {MSAA_MENU_SIG, static_cast<DWORD>(record->text.size()), record->text.data()};
+                record->accessibility = {MSAA_MENU_SIG, item.cch, record->text.data()};
                 const auto token = reinterpret_cast<ULONG_PTR>(&record->accessibility);
                 row = rows.emplace(token, std::move(record)).first->second.get();
                 item.fMask = MIIM_FTYPE | MIIM_DATA;
@@ -240,30 +248,23 @@ struct PopupMenuDrawing::State {
                 if (saved.saved) {
                     SelectObject(dc, font(row->heading || (item.fState & MFS_DEFAULT)));
                     const auto [label, shortcut] = columns(row->text);
-                    RECT extent{};
-                    DrawTextW(dc, label.data(), static_cast<int>(label.size()), &extent, DT_SINGLELINE | DT_CALCRECT);
-                    row->label = {extent.right, extent.bottom};
+                    row->label = measure(label);
                     if (row->heading) {
                         for (const auto* caption : {&heading_cue, &heading_alternate_measure}) {
                             if (caption->empty()) { continue; }
-                            extent = {};
-                            DrawTextW(dc, caption->data(), static_cast<int>(caption->size()), &extent,
-                                DT_SINGLELINE | DT_CALCRECT | DT_NOPREFIX);
-                            row->label.cx = std::max(row->label.cx, extent.right);
+                            row->label.cx = std::max(row->label.cx, measure(*caption, DT_NOPREFIX).cx);
                         }
                     }
-                    extent = {};
-                    DrawTextW(dc, shortcut.data(), static_cast<int>(shortcut.size()), &extent, DT_SINGLELINE | DT_CALCRECT | DT_NOPREFIX);
-                    row->shortcut = {extent.right, extent.bottom};
+                    row->shortcut = measure(shortcut, DT_NOPREFIX);
                 }
             }
             row->height = static_cast<UINT>((row->original_type & MFT_SEPARATOR)
-                ? std::max(scale(6), static_cast<int>(separator_size.cy) + separator_margin.cyTopHeight + separator_margin.cyBottomHeight)
-                : std::max({row_height, static_cast<int>(row->label.cy) + scale(4), static_cast<int>(row->bitmap_size.cy) + scale(4),
-                    static_cast<int>(check_size.cy) + check_margin.cyTopHeight + check_margin.cyBottomHeight}));
-            label_width = std::max(label_width, static_cast<int>(row->label.cx));
-            shortcut_width = std::max(shortcut_width, static_cast<int>(row->shortcut.cx));
-            bitmap_width = std::max(bitmap_width, static_cast<int>(row->bitmap_size.cx));
+                ? std::max<int>(scale(6), separator_size.cy + separator_margin.cyTopHeight + separator_margin.cyBottomHeight)
+                : std::max<int>({row_height, row->label.cy + scale(4), row->bitmap_size.cy + scale(4),
+                    check_size.cy + check_margin.cyTopHeight + check_margin.cyBottomHeight}));
+            label_width = std::max<int>(label_width, row->label.cx);
+            shortcut_width = std::max<int>(shortcut_width, row->shortcut.cx);
+            bitmap_width = std::max<int>(bitmap_width, row->bitmap_size.cx);
             if (row->submenu) { adopt(row->submenu); }
         }
         layout.gutter = std::max(gutter, bitmap_width + scale(8));
@@ -346,9 +347,10 @@ struct PopupMenuDrawing::State {
             const auto [label, shortcut] = columns(row.text);
             const auto text = [&](std::wstring_view value, DWORD format) {
                 DTTOPTS options{sizeof(options)}; options.dwFlags = DTT_TEXTCOLOR; options.crText = color;
+                const auto length = static_cast<int>(value.size());
                 if (!themed || FAILED(DrawThemeTextEx(theme, item.hDC, bold ? 0 : item_part, bold ? 0 : state,
-                        value.data(), static_cast<int>(value.size()), format, &content, &options))) {
-                    DrawTextW(item.hDC, value.data(), static_cast<int>(value.size()), &content, format);
+                        value.data(), length, format, &content, &options))) {
+                    DrawTextW(item.hDC, value.data(), length, &content, format);
                 }
             };
             text(row.heading && selected && cue_visible ? std::wstring_view{heading_cue} : label, flags);
@@ -434,7 +436,7 @@ struct PopupMenuDrawing::State {
 
     LRESULT menu_character(HMENU menu, wchar_t key) const
     {
-        std::vector<UINT> matches, initials;
+        std::vector<int> matches, initials;
         int selected = -1;
         const int count = GetMenuItemCount(menu);
         for (int position = 0; position < count; ++position) {
@@ -446,14 +448,14 @@ struct PopupMenuDrawing::State {
             if (row && (!row->heading || !heading_cue.empty()) && !(item.fState & MFS_DISABLED) &&
                     !(item.fType & MFT_SEPARATOR)) {
                 const auto label = columns(row->text).first;
-                if (mnemonic(label, key)) { matches.push_back(static_cast<UINT>(position)); }
-                if (initial(label, key)) { initials.push_back(static_cast<UINT>(position)); }
+                if (mnemonic(label, key)) { matches.push_back(position); }
+                if (initial(label, key)) { initials.push_back(position); }
             }
         }
         if (matches.empty()) { matches = std::move(initials); }
         if (matches.empty()) { return MAKELRESULT(0, MNC_IGNORE); }
         if (matches.size() == 1) { return MAKELRESULT(matches.front(), MNC_EXECUTE); }
-        const auto next = std::find_if(matches.begin(), matches.end(), [selected](UINT position) { return static_cast<int>(position) > selected; });
+        const auto next = std::ranges::upper_bound(matches, selected);
         return MAKELRESULT(next == matches.end() ? matches.front() : *next, MNC_SELECT);
     }
 

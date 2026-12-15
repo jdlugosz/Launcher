@@ -23,6 +23,7 @@ import std;
 #include <cstring>
 #include <cwchar>
 #include <format>
+#include <iterator>
 #include <stdexcept>
 #include <utility>
 
@@ -382,7 +383,7 @@ private:
 
     void create_controls()
     {
-        dpi_ = GetDpiForWindow(window_);
+        dpi_ = static_cast<int>(GetDpiForWindow(window_));
         sources_heading_ = add_control(WC_STATICW, L"Sources", SS_OWNERDRAW, sources_header);
         source_list_ = add_control(WC_LISTBOXW, L"", LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_TABSTOP | WS_VSCROLL, source_list, WS_EX_CLIENTEDGE);
         open_ = add_control(WC_BUTTONW, L"&Open…", BS_PUSHBUTTON | WS_TABSTOP, open_button);
@@ -583,8 +584,8 @@ private:
         layout();
     }
 
-    int scaled(int value) const { return MulDiv(value, static_cast<int>(dpi_), 96); }
-    int unscaled(int value) const { return MulDiv(value, 96, static_cast<int>(dpi_)); }
+    int scaled(int value) const { return MulDiv(value, dpi_, 96); }
+    int unscaled(int value) const { return MulDiv(value, 96, dpi_); }
     SIZE minimum_window_size() const { return {scaled(810), scaled(540)}; }
     int side_pane_budget(int width) const
     {
@@ -596,12 +597,13 @@ private:
         NONCLIENTMETRICSW metrics{sizeof(metrics)};
         Font ui_font;
         Font heading_font;
-        if (SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, dpi_)) {
+        const auto native_dpi = static_cast<UINT>(dpi_);
+        if (SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, native_dpi)) {
             ui_font.reset(CreateFontIndirectW(&metrics.lfMessageFont));
             metrics.lfMessageFont.lfWeight = FW_SEMIBOLD;
             heading_font.reset(CreateFontIndirectW(&metrics.lfMessageFont));
         }
-        Font code_font(CreateFontW(-MulDiv(10, static_cast<int>(dpi_), 72), 0, 0, 0,
+        Font code_font(CreateFontW(-MulDiv(10, dpi_, 72), 0, 0, 0,
             FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, FIXED_PITCH, L"Consolas"));
         for (const auto control : {source_list_, open_, manage_, drop_area_, gallery_, gallery_size_edit_, gallery_unit_, details_, sizes_heading_,
                 append_, toml_heading_, notice_, delete_lines_, clear_, copy_}) {
@@ -618,7 +620,7 @@ private:
         factor.erase(factor.find_last_not_of(L'0') + 1);
         if (factor.back() == L'.') { factor.pop_back(); }
         preview_scale_ = L"1DIP = " + factor + L"px";
-        preview_scale_full_ = std::format(L"{} @{}%", preview_scale_, MulDiv(static_cast<int>(dpi_), 100, 96));
+        preview_scale_full_ = std::format(L"{} @{}%", preview_scale_, scaled(100));
         SetWindowTextW(sizes_heading_, (std::wstring(preview_caption) + L" · " + preview_scale_full_).c_str());
         footer_caption_width_ = scaled(340);
         if (const HDC dc = GetDC(toml_heading_)) {
@@ -630,7 +632,7 @@ private:
             SelectObject(dc, old_font);
             ReleaseDC(toml_heading_, dc);
         }
-        preview_.set_appearance(dpi_, ui_font_.get());
+        preview_.set_appearance(native_dpi, ui_font_.get());
         update_button_icons();
     }
 
@@ -760,7 +762,7 @@ private:
 
         // Let every child move before painting the newly exposed background or controls.
         constexpr UINT flags = SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOREDRAW | SWP_NOCOPYBITS;
-        auto batch = BeginDeferWindowPos(static_cast<int>(std::size(positions)));
+        auto batch = BeginDeferWindowPos(std::size(positions));
         for (const auto& p : positions) {
             if (!batch) { break; }
             batch = DeferWindowPos(batch, p.window, nullptr, p.x, p.y, std::max(0, p.width), std::max(0, p.height), flags);
@@ -817,16 +819,18 @@ private:
         const auto& source = sources_.at(static_cast<std::size_t>(index));
         std::optional<IconSource> previous;
         if (rescan) {
-            const int selected = ListView_GetNextItem(gallery_, -1, LVNI_SELECTED);
-            if (selected >= 0 && static_cast<std::size_t>(selected) < records_.size()) {
-                previous = records_[static_cast<std::size_t>(selected)].image;
-            }
+            if (const auto* icon = selected_icon()) { previous = icon->image; }
             catalog_.clear_image_cache();
         }
         records_.clear();
         bool loaded = true;
         try { records_ = catalog_.icons_in(source); }
         catch (const std::exception&) { loaded = false; }
+        // The list view addresses every item by a signed int.
+        if (!std::in_range<int>(records_.size())) {
+            records_.clear();
+            loaded = false;
+        }
         const auto heading = source.label + L"  ·  " + std::to_wstring(records_.size()) + (records_.size() == 1 ? L" icon" : L" icons");
         SetWindowTextW(gallery_heading_, heading.c_str());
         // Libraries can start with placeholder groups (e.g. imageres BLANK0).
@@ -835,8 +839,7 @@ private:
             ? std::ranges::find(records_, *previous, &IconRecord::image)
             : records_.end();
         if (selected == records_.end()) {
-            const auto candidates = std::min(records_.size(), std::size_t{16});
-            const auto end = records_.begin() + static_cast<std::ptrdiff_t>(candidates);
+            const auto end = std::ranges::next(records_.begin(), 16, records_.end());
             selected = std::find_if(records_.begin(), end,
                 [this](const IconRecord& icon) { return render(icon, 32) != nullptr; });
             if (selected == end) { selected = records_.begin(); }
@@ -851,7 +854,7 @@ private:
         SendMessageW(gallery_scale_, TBM_SETRANGE, TRUE, MAKELPARAM(scaled(min_gallery_dip), scaled(max_gallery_dip)));
         SendMessageW(gallery_scale_, TBM_SETLINESIZE, 0, 1);
         SendMessageW(gallery_scale_, TBM_SETPAGESIZE, 0, gallery_page_pixels);
-        gallery_pixels_ = static_cast<int>(std::lround(gallery_size_dip_ * dpi_ / 96));
+        gallery_pixels_ = std::lround(gallery_size_dip_ * dpi_ / 96);
         sync_gallery_size_controls();
     }
 
@@ -884,7 +887,7 @@ private:
     void commit_gallery_size()
     {
         wchar_t digits[5]{};
-        const int length = GetWindowTextW(gallery_size_edit_, digits, static_cast<int>(std::size(digits)));
+        const int length = GetWindowTextW(gallery_size_edit_, digits, std::size(digits));
         if (length == 0 || !std::all_of(digits, digits + length, [](wchar_t ch) { return ch >= L'0' && ch <= L'9'; })) {
             sync_gallery_size_controls();
             return;
@@ -906,16 +909,17 @@ private:
         if (gallery_images_) { ImageList_Destroy(gallery_images_); }
         gallery_images_ = new_images;
         ListView_SetIconSpacing(gallery_, std::max(scaled(98), gallery_pixels_ + scaled(34)), gallery_pixels_ + scaled(43));
-        for (std::size_t index = 0; index < records_.size(); ++index) {
+        int count = 0;
+        for (auto& record : records_) {
             LVITEMW item{};
             item.mask = LVIF_TEXT | LVIF_IMAGE;
-            item.iItem = static_cast<int>(index);
-            item.pszText = records_[index].label.data();
+            item.iItem = count++;
+            item.pszText = record.label.data();
             item.iImage = I_IMAGECALLBACK;
             ListView_InsertItem(gallery_, &item);
         }
-        if (!records_.empty()) {
-            selected = std::clamp(selected, 0, static_cast<int>(records_.size()) - 1);
+        if (count) {
+            selected = std::clamp(selected, 0, count - 1);
             ListView_SetItemState(gallery_, selected, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
             ListView_EnsureVisible(gallery_, selected, FALSE);
         }
@@ -1028,8 +1032,8 @@ private:
         }
         if (header.code == LVN_GETDISPINFOW && gallery_images_) {
             auto& item = reinterpret_cast<NMLVDISPINFOW&>(header).item;
-            if ((item.mask & LVIF_IMAGE) && item.iItem >= 0 && static_cast<std::size_t>(item.iItem) < records_.size()) {
-                const auto image = render(records_[static_cast<std::size_t>(item.iItem)], gallery_pixels_);
+            if (const auto* icon = icon_at(item.iItem); icon && (item.mask & LVIF_IMAGE)) {
+                const auto image = render(*icon, gallery_pixels_);
                 item.iImage = image ? ImageList_Add(gallery_images_, image.get(), nullptr) : I_IMAGENONE;
                 if (item.iImage >= 0) { item.mask |= LVIF_DI_SETITEM; }
             }
@@ -1052,21 +1056,26 @@ private:
         }
         const bool emphasis = item.hdr.idFrom == append_button;
         wchar_t label[64]{};
-        GetWindowTextW(item.hdr.hwndFrom, label, static_cast<int>(std::size(label)));
-        return companion::paint_action_button(item, static_cast<int>(dpi_), emphasis ? heading_font_.get() : ui_font_.get(),
+        GetWindowTextW(item.hdr.hwndFrom, label, std::size(label));
+        return companion::paint_action_button(item, dpi_, emphasis ? heading_font_.get() : ui_font_.get(),
             label, accent, images, emphasis);
     }
 
     Bitmap render(const IconRecord& icon, int pixels) noexcept
     {
-        try { return image_bitmap(catalog_, icon, static_cast<unsigned>(pixels)); }
+        try { return image_bitmap(catalog_, icon, pixels); }
         catch (const std::exception&) { return {}; }
+    }
+
+    const IconRecord* icon_at(int index) const
+    {
+        if (index < 0 || index >= std::ssize(records_))  return nullptr;
+        return records_.data() + index;
     }
 
     const IconRecord* selected_icon() const
     {
-        const int index = ListView_GetNextItem(gallery_, -1, LVNI_SELECTED);
-        return index >= 0 && static_cast<std::size_t>(index) < records_.size() ? &records_[static_cast<std::size_t>(index)] : nullptr;
+        return icon_at(ListView_GetNextItem(gallery_, -1, LVNI_SELECTED));
     }
 
     void inspect_selected()
@@ -1112,7 +1121,7 @@ private:
             label.left += scaled(5);
             label.right -= scaled(5);
             wchar_t text[256]{};
-            GetWindowTextW(item.hwndItem, text, static_cast<int>(std::size(text)));
+            GetWindowTextW(item.hwndItem, text, std::size(text));
             DrawTextW(item.hDC, text, -1, &label, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
         } else if (divider) {
             const int x = (item.rcItem.left + item.rcItem.right) / 2;
@@ -1172,7 +1181,7 @@ private:
         companion::paint_rounded_box(item.hDC, item.rcItem, fill, edge, scaled(12), drop_active_ ? scaled(2) : 1);
 
         wchar_t text[64]{};
-        GetWindowTextW(item.hwndItem, text, static_cast<int>(std::size(text)));
+        GetWindowTextW(item.hwndItem, text, std::size(text));
         const wchar_t* label = drop_active_ ? L"Release to open" : text;
         const auto font = drop_active_ ? heading_font_.get() : ui_font_.get();
         SelectObject(item.hDC, font ? font : GetStockObject(DEFAULT_GUI_FONT));
@@ -1228,12 +1237,12 @@ private:
         if (lines_.empty()) { return; }
         DWORD start = 0, end = 0;
         SendMessageW(text_, EM_GETSEL, reinterpret_cast<WPARAM>(&start), reinterpret_cast<LPARAM>(&end));
-        const auto first = static_cast<std::size_t>(SendMessageW(text_, EM_LINEFROMCHAR, start, 0));
-        const auto last = static_cast<std::size_t>(SendMessageW(text_, EM_LINEFROMCHAR, start < end ? end - 1 : end, 0));
-        if (first >= lines_.size()) { return; }
-        lines_.erase(lines_.begin() + static_cast<std::ptrdiff_t>(first),
-            lines_.begin() + static_cast<std::ptrdiff_t>(std::min(last + 1, lines_.size())));
-        update_scratchpad(first);
+        const auto first = SendMessageW(text_, EM_LINEFROMCHAR, start, 0);
+        const auto last = SendMessageW(text_, EM_LINEFROMCHAR, start < end ? end - 1 : end, 0);
+        const auto count = std::ssize(lines_);
+        if (first < 0 || first >= count || last < first)  return;
+        lines_.erase(lines_.begin() + first, lines_.begin() + std::min(last, count - 1) + 1);
+        update_scratchpad(static_cast<std::size_t>(first));
     }
 
     void update_scratchpad(std::size_t caret_line)
@@ -1278,8 +1287,8 @@ private:
     void manage_sources()
     {
         enum : UINT { add_folder = 1, edit_selected, remove_selected };
-        const auto selected = static_cast<std::size_t>(SendMessageW(source_list_, LB_GETCURSEL, 0, 0));
-        const bool editable = selected >= fixed_sources_ && selected < sources_.size();
+        const auto row = SendMessageW(source_list_, LB_GETCURSEL, 0, 0);
+        const bool editable = std::cmp_greater_equal(row, fixed_sources_) && row < std::ssize(sources_);
         const UINT condition = editable ? MF_ENABLED : MF_GRAYED;
         const auto menu = CreatePopupMenu();
         if (!menu) { throw std::runtime_error("Cannot open the Sources menu."); }
@@ -1294,6 +1303,7 @@ private:
         DestroyMenu(menu);
         if (command == add_folder) { open_dialog(true); }
         if (!editable) { return; }
+        const auto selected = static_cast<std::size_t>(row);
         if (command == edit_selected) {
             if (auto edited = edit_source(window_, sources_, selected)) {
                 if (SendMessageW(source_list_, LB_INSERTSTRING, selected, reinterpret_cast<LPARAM>(edited->label.c_str())) < 0) {
@@ -1305,7 +1315,7 @@ private:
             }
         } else if (command == remove_selected) {
             SendMessageW(source_list_, LB_DELETESTRING, selected, 0);
-            sources_.erase(sources_.begin() + static_cast<std::ptrdiff_t>(selected));
+            sources_.erase(sources_.begin() + row);
             show_source(std::min(selected, sources_.size() - 1));
         }
     }
@@ -1325,7 +1335,7 @@ private:
             {L"Icon sources", L"*.ico;*.svg;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.exe;*.dll;*.mun;*.mui;*.icl;*.cpl;*.ocx"},
             {L"All files", L"*.*"}
         };
-        if (!folders) { dialog->SetFileTypes(static_cast<UINT>(std::size(filters)), filters); }
+        if (!folders) { dialog->SetFileTypes(std::size(filters), filters); }
         dialog->SetTitle(folders ? L"Add an icon folder" : L"Open an icon source");
         const auto result = dialog->Show(window_);
         if (result == HRESULT_FROM_WIN32(ERROR_CANCELLED)) { return; }
@@ -1400,7 +1410,7 @@ private:
     std::vector<ScratchLine> lines_;
     std::wstring output_;
     std::wstring preview_scale_, preview_scale_full_;
-    UINT dpi_ = 96;
+    int dpi_ = 96;
     double gallery_size_dip_ = 40;
     int gallery_pixels_ = 40;
     int gallery_hovered_ = -1;

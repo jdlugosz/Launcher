@@ -54,7 +54,7 @@ std::filesystem::path notepad_path()
 struct MenuIcons::State {
     ComPtr<IWICImagingFactory> factory;
     IconImages images;
-    std::map<UINT, std::array<Bitmap, kMenuIconCount>> bitmaps;
+    std::map<int, std::array<Bitmap, kMenuIconCount>> bitmaps;
 
     explicit State(IWICImagingFactory* imaging) : factory(imaging)
     {
@@ -103,16 +103,17 @@ struct MenuIcons::State {
         return result;
     }
 
-    Bitmap bitmap(MenuIcon icon, UINT size)
+    Bitmap bitmap(MenuIcon icon, int dimension)
     {
+        const auto size = static_cast<UINT>(dimension);
         const auto source = image(icon, size);
         UINT width = 0, height = 0;
         check(source->GetSize(&width, &height), "Menu icon dimensions");
         check(width == size && height == size ? S_OK : E_UNEXPECTED, "Menu icon size");
         BITMAPINFO information{};
         information.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-        information.bmiHeader.biWidth = static_cast<LONG>(size);
-        information.bmiHeader.biHeight = -static_cast<LONG>(size);
+        information.bmiHeader.biWidth = dimension;
+        information.bmiHeader.biHeight = -dimension;
         information.bmiHeader.biPlanes = 1;
         information.bmiHeader.biBitCount = 32;
         information.bmiHeader.biCompression = BI_RGB;
@@ -143,10 +144,9 @@ HBITMAP MenuIcons::get(MenuIcon icon, UINT dpi)
     dpi = dpi ? dpi : 96;
     int dimension = GetSystemMetricsForDpi(SM_CXSMICON, dpi);
     if (dimension <= 0) { dimension = MulDiv(16, static_cast<int>(dpi), 96); }
-    check(dimension > 0 && dimension <= 4096 ? S_OK : E_INVALIDARG, "Menu icon dimensions");
-    const auto size = static_cast<UINT>(dimension);
-    auto& bitmap = state_->bitmaps[size][index];
-    if (!bitmap) { bitmap = state_->bitmap(icon, size); }
+    check(dimension > 0 && dimension <= max_icon_raster_side ? S_OK : E_INVALIDARG, "Menu icon dimensions");
+    auto& bitmap = state_->bitmaps[dimension][index];
+    if (!bitmap) { bitmap = state_->bitmap(icon, dimension); }
     return bitmap.get();
 }
 

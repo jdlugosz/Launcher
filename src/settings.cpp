@@ -17,6 +17,7 @@ import std;
 
 #include "launcher/settings.hpp"
 #include "launcher/config_text.hpp"
+#include "config_integer.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -166,11 +167,11 @@ bool identity_boolean(const toml::table& table, std::string_view key) {
     return *value;
 }
 
-std::int64_t identity_integer(const toml::table& table, std::string_view key, std::int64_t maximum) {
-    const auto* node = table.get(key);
-    const auto value = node ? node->value<std::int64_t>() : std::nullopt;
-    if (!node || !node->is_integer() || !value || *value < 0 || *value > maximum) {
-        throw ConfigError("Runtime active version '" + std::string(key) + "' must be an integer from 0 through " + std::to_string(maximum));
+template<jmd::checked_integer T>
+T identity_integer(const toml::table& table, std::string_view key) {
+    const auto value = nonnegative_integer<T>(table.get(key));
+    if (!value) {
+        throw ConfigError(std::format("Runtime active version '{}' must be an integer from 0 through {}", key, max_config_integer<T>));
     }
     return *value;
 }
@@ -218,7 +219,7 @@ LaunchAction read_identity_launch(const toml::table& table) {
 ResourceIdentifier read_identity_resource(const toml::table& table, std::string_view key) {
     const auto* node = table.get(key);
     if (node && node->is_string()) { return identity_string(table, key, false); }
-    return static_cast<std::uint16_t>(identity_integer(table, key, 65535));
+    return identity_integer<std::uint16_t>(table, key);
 }
 
 double identity_crop(const toml::table& table) {
@@ -233,7 +234,7 @@ double identity_crop(const toml::table& table) {
 
 TargetResourceIcon read_identity_resource_selector(const toml::table& table) {
     const auto language = table.contains("language")
-        ? std::optional{static_cast<std::uint16_t>(identity_integer(table, "language", 65535))} : std::nullopt;
+        ? std::optional{identity_integer<std::uint16_t>(table, "language")} : std::nullopt;
     return {read_identity_resource(table, "type"), read_identity_resource(table, "name"), language, identity_crop(table)};
 }
 
@@ -266,10 +267,10 @@ IconSource read_identity_icon(const toml::table& table) {
         throw ConfigError("Runtime active version icon must specify either index or id, not both");
     }
     if (table.contains("index")) {
-        return IconGroup{std::move(path), IconIndex{static_cast<int>(identity_integer(table, "index", std::numeric_limits<int>::max()))}, crop};
+        return IconGroup{std::move(path), IconIndex{identity_integer<int>(table, "index")}, crop};
     }
     if (table.contains("id")) {
-        return IconGroup{std::move(path), IconResourceId{static_cast<std::uint16_t>(identity_integer(table, "id", 65535))}, crop};
+        return IconGroup{std::move(path), IconResourceId{identity_integer<std::uint16_t>(table, "id")}, crop};
     }
     return FileIcon{std::move(path), crop};
 }
@@ -283,7 +284,7 @@ VersionItemIdentity read_item_identity(const toml::table& table) {
     item.label_explicit = identity_boolean(table, "label_explicit");
     item.icon_explicit = identity_boolean(table, "icon_explicit");
     item.icon = read_identity_icon(identity_table(table, "icon"));
-    item.occurrence = static_cast<std::size_t>(identity_integer(table, "occurrence", std::numeric_limits<std::int64_t>::max()));
+    item.occurrence = identity_integer<std::size_t>(table, "occurrence");
     return item;
 }
 
@@ -493,7 +494,7 @@ toml::table identity_icon_table(const IconSource& source) {
 }
 
 toml::table item_identity_table(const VersionItemIdentity& item) {
-    if (item.occurrence > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+    if (!std::in_range<std::int64_t>(item.occurrence)) {
         throw ConfigError("Runtime active version occurrence is too large");
     }
     return toml::table{{"tab", item.tab}, {"launch", identity_launch_table(item.launch)}, {"label", item.label},

@@ -22,6 +22,7 @@ import launcher.icons;
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <format>
 #include <span>
 #include <string>
 #include <string_view>
@@ -161,12 +162,13 @@ private:
     HRESULT apartment_ = E_FAIL;
 };
 
-std::array<BYTE, 4> pixel(IWICBitmapSource* bitmap, UINT x, UINT y)
+std::array<BYTE, 4> pixel(IWICBitmapSource* bitmap, int x, int y)
 {
-    std::array<BYTE, 4> bytes{};
-    WICRect rectangle{static_cast<INT>(x), static_cast<INT>(y), 1, 1};
-    REQUIRE(SUCCEEDED(bitmap->CopyPixels(&rectangle, 4, static_cast<UINT>(bytes.size()), bytes.data())));
-    return {bytes[0], bytes[1], bytes[2], bytes[3]};
+    constexpr UINT pixel_bytes = 4;
+    std::array<BYTE, pixel_bytes> bytes{};
+    WICRect rectangle{x, y, 1, 1};
+    REQUIRE(SUCCEEDED(bitmap->CopyPixels(&rectangle, pixel_bytes, pixel_bytes, bytes.data())));
+    return bytes;
 }
 
 void verify_sizes(Fixture& fixture, const launcher::IconSource& source)
@@ -176,8 +178,7 @@ void verify_sizes(Fixture& fixture, const launcher::IconSource& source)
         Case{32, {0, 255, 0, 255}}, Case{48, {255, 0, 0, 255}}, Case{96, {255, 0, 0, 255}}};
     for (const auto& test : cases) {
         INFO("requested pixels: " << test.size);
-        INFO("expected BGRA: " << static_cast<unsigned>(test.color[0]) << ',' << static_cast<unsigned>(test.color[1]) << ','
-            << static_cast<unsigned>(test.color[2]) << ',' << static_cast<unsigned>(test.color[3]));
+        INFO(std::format("expected BGRA {}", test.color));
         ComPtr<IWICBitmapSource> bitmap;
         REQUIRE_NOTHROW(fixture.cache.load(source, test.size, bitmap));
         UINT width = 0;
@@ -188,13 +189,12 @@ void verify_sizes(Fixture& fixture, const launcher::IconSource& source)
         const auto center = pixel(bitmap.Get(), test.size / 2, test.size / 2);
         const auto first = pixel(bitmap.Get(), 1, 1);
         const auto last = pixel(bitmap.Get(), test.size - 2, test.size - 2);
-        INFO("actual BGRA: " << static_cast<unsigned>(center[0]) << ',' << static_cast<unsigned>(center[1]) << ','
-            << static_cast<unsigned>(center[2]) << ',' << static_cast<unsigned>(center[3]));
+        INFO(std::format("actual BGRA at center {}, first {}, last {}", center, first, last));
         // WIC's HICON conversion and Fant resampling can round channels slightly.
-        for (unsigned channel = 0; channel < 4; ++channel) {
-            REQUIRE(std::abs(static_cast<int>(center[channel]) - test.color[channel]) <= 3);
-            REQUIRE(std::abs(static_cast<int>(first[channel]) - test.color[channel]) <= 3);
-            REQUIRE(std::abs(static_cast<int>(last[channel]) - test.color[channel]) <= 3);
+        for (auto channel = 0uz; channel < test.color.size(); ++channel) {
+            REQUIRE(std::abs(center[channel] - test.color[channel]) <= 3);
+            REQUIRE(std::abs(first[channel] - test.color[channel]) <= 3);
+            REQUIRE(std::abs(last[channel] - test.color[channel]) <= 3);
         }
     }
 }
@@ -337,9 +337,7 @@ TEST_CASE("SVG paths gradients clipping transforms and opacity retain premultipl
     const auto left = pixel(bitmap.Get(), 25, 50);
     const auto right = pixel(bitmap.Get(), 75, 50);
     const auto above = pixel(bitmap.Get(), 50, 12);
-    INFO("left BGRA=" << static_cast<unsigned>(left[0]) << ',' << static_cast<unsigned>(left[1]) << ','
-        << static_cast<unsigned>(left[2]) << ',' << static_cast<unsigned>(left[3]));
-    INFO("right alpha=" << static_cast<unsigned>(right[3]) << "; padding alpha=" << static_cast<unsigned>(above[3]));
+    INFO(std::format("left BGRA {}, right alpha {}, padding alpha {}", left, right[3], above[3]));
     REQUIRE(left[0] < right[0]);
     REQUIRE(left[3] >= 127);
     REQUIRE(left[3] <= 128);
@@ -351,7 +349,7 @@ TEST_CASE("SVG paths gradients clipping transforms and opacity retain premultipl
         fixture.cache.clear();
         REQUIRE_NOTHROW(fixture.cache.load(launcher::FileIcon{probe}, 100, bitmap));
         const auto sample = pixel(bitmap.Get(), 50, 50);
-        INFO(attributes << " alpha=" << static_cast<unsigned>(sample[3]));
+        INFO(std::format("{} alpha={}", attributes, sample[3]));
         CHECK(sample[3] <= 128);
     }
 }
@@ -525,15 +523,16 @@ TEST_CASE("Bitmap enlargement preserves monotone edges without contrast ringing"
         output.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
         REQUIRE(output.good());
     }
-    for (const UINT size : {60U, 72U, 96U, 240U}) {
+    for (const int size : {60, 72, 96, 240}) {
         INFO("enlarging 48 pixels to " << size);
         ComPtr<IWICBitmapSource> bitmap;
         REQUIRE_NOTHROW(fixture.cache.load(launcher::FileIcon{path}, size, bitmap));
-        std::vector<BYTE> row(size * 4);
-        WICRect rectangle{0, static_cast<INT>(size / 2), static_cast<INT>(size), 1};
-        REQUIRE(SUCCEEDED(bitmap->CopyPixels(&rectangle, size * 4, static_cast<UINT>(row.size()), row.data())));
+        const UINT stride = size * 4u;
+        std::vector<BYTE> row(stride);
+        WICRect rectangle{0, size / 2, size, 1};
+        REQUIRE(SUCCEEDED(bitmap->CopyPixels(&rectangle, stride, stride, row.data())));
         BYTE previous = 64;
-        for (UINT x = 0; x < size; ++x) {
+        for (int x = 0; x < size; ++x) {
             const BYTE value = row[x * 4];
             REQUIRE(value >= 64);
             REQUIRE(value <= 192);

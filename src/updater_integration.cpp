@@ -17,6 +17,7 @@ import jmd.updater;
 #include "launcher/file_lookup.hpp"
 #include "launcher/jmd_files.hpp"
 #include "launcher/launch.hpp"
+#include "win32/ordinal.hpp"
 #include "launcher_resource.h"
 #include "win32/window_text_reply.hpp"
 
@@ -123,11 +124,6 @@ fs::path known_folder(REFKNOWNFOLDERID id) try {
     return {};
 }
 
-bool equal_ordinal(std::wstring_view left, std::wstring_view right) noexcept {
-    return CompareStringOrdinal(left.data(), static_cast<int>(left.size()),
-        right.data(), static_cast<int>(right.size()), TRUE) == CSTR_EQUAL;
-}
-
 InstallScope installed_scope(InstallationScope scope) {
     if (scope == InstallationScope::all_users) {
         auto programs = known_folder(FOLDERID_ProgramFiles);
@@ -152,7 +148,7 @@ RegisteredUpdater registered_updater(const InstallScope& scope) {
     const auto executable = directory / L"Updater.exe";
     const auto registered = fs::path(registry_string(scope.registry, updater_key, L"ExecutablePath"));
     const auto version = registry_string(scope.registry, updater_key, L"Version");
-    if (!registered.is_absolute() || !equal_ordinal(registered.lexically_normal().native(), executable.native()) ||
+    if (!registered.is_absolute() || !win32::equal_insensitive(registered.lexically_normal().native(), executable.native()) ||
             version.empty() || !normal_path(publisher, true) ||
             !normal_path(directory, true) || !normal_path(executable, false)) {
         return {};
@@ -272,7 +268,7 @@ std::wstring bootstrap_environment(const fs::path& script, const fs::path& modul
         const std::wstring_view value(entry);
         entry += value.size() + 1;
         const auto name = environment_name(value);
-        if (!equal_ordinal(name, L"LAUNCHER_UPDATER_SCRIPT") && !equal_ordinal(name, L"PSModulePath")) {
+        if (!win32::equal_insensitive(name, L"LAUNCHER_UPDATER_SCRIPT") && !win32::equal_insensitive(name, L"PSModulePath")) {
             values.emplace_back(value);
         }
     }

@@ -20,11 +20,13 @@ import jmd.dialog;
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cwchar>
 #include <cwctype>
 #include <format>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace launcher {
@@ -252,7 +254,7 @@ void dismiss_presets(HWND dialog, DialogContext& context)
 void choose_preset(HWND dialog, DialogContext& context)
 {
     const auto index = SendDlgItemMessageW(dialog, IDC_PRESET_LIST, LB_GETCURSEL, 0, 0);
-    if (index == LB_ERR || static_cast<std::size_t>(index) >= context.presets.size()) {
+    if (index < 0 || std::cmp_greater_equal(index, context.presets.size())) {
         status(dialog, L"Choose a preset name first. Esc returns to the notes.");
         return;
     }
@@ -353,25 +355,26 @@ void position_dialog(HWND dialog, HWND owner, bool only_if_overlap)
     }
     const int width = bounds.right - bounds.left;
     const int height = bounds.bottom - bounds.top;
-    const std::array<LONG, 4> distances{parent.top - monitor.rcWork.top,
-        monitor.rcWork.right - parent.right, monitor.rcWork.bottom - parent.bottom,
-        parent.left - monitor.rcWork.left};
-    const auto edge = static_cast<std::size_t>(std::min_element(distances.begin(), distances.end()) - distances.begin());
-    int preferred_x = static_cast<int>((parent.left + parent.right - width) / 2);
-    int preferred_y = static_cast<int>((parent.top + parent.bottom - height) / 2);
+    const auto& work = monitor.rcWork;
+    // Widen before adding screen coordinates. Clamp back to the monitor before narrowing.
+    const std::int64_t left = parent.left, right = parent.right;
+    const std::int64_t top = parent.top, bottom = parent.bottom;
+    const std::array distances{top - work.top, work.right - right, work.bottom - bottom, left - work.left};
+    const auto edge = std::ranges::min_element(distances) - distances.begin();
+    auto preferred_x = (left + right - width) / 2;
+    auto preferred_y = (top + bottom - height) / 2;
     const int gap = MulDiv(10, static_cast<int>(GetDpiForWindow(owner)), 96);
     switch (edge) {
-    case 0: preferred_y = static_cast<int>(parent.bottom) + gap; break;
-    case 1: preferred_x = static_cast<int>(parent.left) - width - gap; break;
-    case 2: preferred_y = static_cast<int>(parent.top) - height - gap; break;
-    default: preferred_x = static_cast<int>(parent.right) + gap; break;
+    case 0: preferred_y = bottom + gap; break;
+    case 1: preferred_x = left - width - gap; break;
+    case 2: preferred_y = top - height - gap; break;
+    default: preferred_x = right + gap; break;
     }
-    const int x = std::clamp(preferred_x,
-        static_cast<int>(monitor.rcWork.left),
-        std::max(static_cast<int>(monitor.rcWork.left), static_cast<int>(monitor.rcWork.right) - width));
-    const int y = std::clamp(preferred_y,
-        static_cast<int>(monitor.rcWork.top),
-        std::max(static_cast<int>(monitor.rcWork.top), static_cast<int>(monitor.rcWork.bottom) - height));
+    const auto fit = [](std::int64_t preferred, std::int64_t start, std::int64_t end, int size) {
+        return static_cast<int>(std::clamp(preferred, start, std::max(start, end - size)));
+    };
+    const int x = fit(preferred_x, work.left, work.right, width);
+    const int y = fit(preferred_y, work.top, work.bottom, height);
     SetWindowPos(dialog, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 

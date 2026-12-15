@@ -12,6 +12,7 @@ import std;
 #include "launcher/item_version_catalog.hpp"
 #include "launcher/adobe_cc.hpp"
 #include "launcher/jmd_files.hpp"
+#include "win32/ordinal.hpp"
 
 #include <algorithm>
 #include <climits>
@@ -33,10 +34,7 @@ std::wstring product_name(std::u8string_view text) {
 }
 
 bool same_executable(const std::filesystem::path& left, const std::filesystem::path& right) noexcept {
-    const auto& first = left.native();
-    const auto& second = right.native();
-    return first.size() == second.size() && first.size() <= INT_MAX &&
-        CompareStringOrdinal(first.data(), static_cast<int>(first.size()), second.data(), static_cast<int>(second.size()), TRUE) == CSTR_EQUAL;
+    return win32::equal_insensitive(left.native(), right.native());
 }
 
 } // namespace

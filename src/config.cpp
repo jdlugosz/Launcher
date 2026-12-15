@@ -14,13 +14,14 @@ import std;
 #include "launcher/config_text.hpp"
 #include "launcher/environment_text.hpp"
 #include "launcher/file_lookup.hpp"
+#include "config_integer.hpp"
+#include "win32/ordinal.hpp"
 
 #include <algorithm>
 #include <climits>
 #include <cmath>
 #include <format>
 #include <initializer_list>
-#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -207,6 +208,15 @@ u8string read_path_string(const toml::table& table, string_view key,
     return expand_path_string(read_string(table, key, location), key, location, paths, use);
 }
 
+template<jmd::checked_integer T>
+T icon_integer(const toml::table& table, string_view key, string_view location) {
+    const auto value = nonnegative_integer<T>(table.get(key));
+    if (!value) {
+        invalid(location, std::format("'{}' must be an integer from 0 through {}", key, max_config_integer<T>));
+    }
+    return *value;
+}
+
 IconSource read_icon_source(const toml::table& item, string_view location, const PathVariables& paths)
 {
     const auto* node = item.get("icon");
@@ -253,12 +263,7 @@ IconSource read_icon_source(const toml::table& item, string_view location, const
     if (!use_target && configured_file) { reject_unknown_placeholder(*configured_file); }
     if (table->contains("type")) {
         const auto numeric = [&](string_view key) {
-            const auto* value = table->get(key);
-            const auto number = value->value<std::int64_t>();
-            if (!value->is_integer() || !number || *number < 0 || *number > 65535) {
-                invalid(icon_location, "'" + string(key) + "' must be an integer from 0 through 65535");
-            }
-            return static_cast<std::uint16_t>(*number);
+            return icon_integer<std::uint16_t>(*table, key, icon_location);
         };
         const auto named = [&](string_view key) {
             auto text = read_launch_string(*table, key, icon_location);
@@ -292,15 +297,10 @@ IconSource read_icon_source(const toml::table& item, string_view location, const
     const bool has_id = table->contains("id");
     if (has_index && has_id) { invalid(icon_location, "specify either 'index' or 'id', not both"); }
     if (!has_index && !has_id) { return FileIcon{std::move(path), crop}; }
-    const auto key = has_index ? "index" : "id";
-    const auto* selector = table->get(key);
-    const auto maximum = has_index ? std::numeric_limits<int>::max() : 65535;
-    const auto number = selector->value<std::int64_t>();
-    if (!selector->is_integer() || !number || *number < 0 || *number > maximum) {
-        invalid(icon_location, "'" + string(key) + "' must be an integer from 0 through " + std::to_string(maximum));
+    if (has_index) {
+        return IconGroup{std::move(path), IconIndex{icon_integer<int>(*table, "index", icon_location)}, crop};
     }
-    if (has_index) { return IconGroup{std::move(path), IconIndex{static_cast<int>(*number)}, crop}; }
-    return IconGroup{std::move(path), IconResourceId{static_cast<std::uint16_t>(*number)}, crop};
+    return IconGroup{std::move(path), IconResourceId{icon_integer<std::uint16_t>(*table, "id", icon_location)}, crop};
 }
 
 bool read_boolean(const toml::table& table,
@@ -349,12 +349,8 @@ std::uint32_t read_delay(const toml::table& table,
     if (!node) {
         return fallback;
     }
-    if (node->is_integer()) {
-        const auto value = *node->value<std::int64_t>();
-        if (value >= 0 && value <= static_cast<std::int64_t>(maximum)) {
-            return static_cast<std::uint32_t>(value);
-        }
-    }
+    const auto value = nonnegative_integer<std::uint32_t>(node);
+    if (value && *value <= maximum)  return *value;
     invalid(location, "'" + string(key) + "' must be an integer from 0 to " +
                         std::to_string(maximum) + " milliseconds");
 }
@@ -362,16 +358,16 @@ std::uint32_t read_delay(const toml::table& table,
 std::uint32_t read_item_flags(const toml::table& table, string_view location) {
     const auto* node = table.get("flags");
     if (!node) { return 0; }
-    const auto value = node->value<std::int64_t>();
-    if (!node->is_integer() || !value || *value < 0 || *value > 0xffffffffLL) {
+    const auto value = nonnegative_integer<std::uint32_t>(node);
+    if (!value) {
         invalid(location, "'flags' must be an integer from 0 through 4294967295");
     }
-    return static_cast<std::uint32_t>(*value);
+    return *value;
 }
 
 std::optional<size_t> read_dimension(const toml::table& table,
-                                          string_view key,
-                                          std::optional<size_t> fallback) {
+                                     string_view key,
+                                     std::optional<size_t> fallback) {
     const auto* node = table.get(key);
     if (!node) {
         return fallback;
@@ -379,12 +375,8 @@ std::optional<size_t> read_dimension(const toml::table& table,
     if (node->value<std::u8string_view>() == u8"auto") {
         return std::nullopt;
     }
-    if (node->is_integer()) {
-        const auto value = *node->value<std::int64_t>();
-        if (value > 0 && static_cast<std::uint64_t>(value) <= max_grid_dimension) {
-            return static_cast<size_t>(value);
-        }
-    }
+    const auto value = nonnegative_integer<size_t>(node);
+    if (value && *value > 0 && *value <= max_grid_dimension)  return value;
     invalid("grid", "'" + string(key) + "' must be an integer from 1 to " +
                         std::to_string(max_grid_dimension) + " or 'auto'");
 }
@@ -590,11 +582,11 @@ void read_appearance(const toml::table& document, AppearanceOptions& options) {
         invalid("appearance", "'font_family' must not be empty");
     }
     if (const auto* weight = appearance->get("font_weight")) {
-        const auto value = weight->value<std::int64_t>();
-        if (!weight->is_integer() || !value || *value < 1 || *value > 999) {
+        const auto value = nonnegative_integer<std::uint32_t>(weight);
+        if (!value || *value < 1 || *value > 999) {
             invalid("appearance", "'font_weight' must be an integer from 1 through 999");
         }
-        options.font_weight = static_cast<std::uint32_t>(*value);
+        options.font_weight = *value;
     }
     if (appearance->contains("text_size_pt") && appearance->contains("text_size_dip")) {
         invalid("appearance", "use only 'text_size_pt' or legacy 'text_size_dip', not both");
@@ -698,7 +690,7 @@ LaunchAction read_launch_action(const toml::table& table, const string& location
     if (handler == u8"adobeCC") {
         const std::filesystem::path target_path(target);
         const auto extension = target_path.extension().native();
-        if (CompareStringOrdinal(extension.c_str(), static_cast<int>(extension.size()), L".exe", 4, TRUE) == CSTR_EQUAL &&
+        if (win32::equal_insensitive(extension, L".exe") &&
                 (target_path.has_parent_path() || target.contains(u8':'))) {
             invalid(location, "Adobe executable targets must be filenames; put search directories in 'root_path'");
         }
@@ -793,7 +785,7 @@ Item read_item(const toml::table& table, const string& location, const PathVaria
         item.icon_source = item.icon_explicit ? read_icon_source(table, location, paths) : IconSource{StockIcon::document};
     } else if (kind == u8"spacer" || kind == u8"break") {
         item.kind = kind == u8"spacer" ? ItemKind::spacer : ItemKind::line_break;
-        if (table.size() != 1U + static_cast<unsigned>(table.contains("flags"))) {
+        if (table.size() != (table.contains("flags") ? 2uz : 1uz)) {
             invalid(location, "structural entries accept only 'kind' and 'flags'");
         }
     } else {

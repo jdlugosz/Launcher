@@ -14,20 +14,21 @@ struct DeleteGdi final {
 };
 using Bitmap = std::unique_ptr<std::remove_pointer_t<HBITMAP>, DeleteGdi>;
 
-inline Bitmap image_bitmap(Catalog& catalog, const IconRecord& record, unsigned pixels)
+inline Bitmap image_bitmap(Catalog& catalog, const IconRecord& record, int pixels)
 {
     // The shared renderer returns premultiplied BGRA at the requested size.
-    const auto image = catalog.render(record, pixels);
+    const auto size = static_cast<UINT>(pixels);
+    const auto image = catalog.render(record, size);
     BITMAPINFO info{};
     info.bmiHeader.biSize = sizeof(info.bmiHeader);
-    info.bmiHeader.biWidth = static_cast<LONG>(pixels);
-    info.bmiHeader.biHeight = -static_cast<LONG>(pixels);
+    info.bmiHeader.biWidth = pixels;
+    info.bmiHeader.biHeight = -pixels;
     info.bmiHeader.biPlanes = 1;
     info.bmiHeader.biBitCount = 32;
     info.bmiHeader.biCompression = BI_RGB;
     void* bits = nullptr;
     Bitmap bitmap(CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0));
-    if (!bitmap || FAILED(image->CopyPixels(nullptr, pixels * 4, pixels * pixels * 4, static_cast<BYTE*>(bits)))) { return {}; }
+    if (!bitmap || FAILED(image->CopyPixels(nullptr, size * 4, size * size * 4, static_cast<BYTE*>(bits)))) { return {}; }
     return bitmap;
 }
 

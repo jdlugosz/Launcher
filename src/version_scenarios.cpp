@@ -14,6 +14,7 @@ import std;
 #include "launcher/adobe_cc.hpp"
 #include "launcher/config_text.hpp"
 #include "launcher/file_lookup.hpp"
+#include "win32/ordinal.hpp"
 
 #include <algorithm>
 #include <array>
@@ -102,8 +103,7 @@ bool beneath(const fs::path& path, const fs::path& directory) {
     const auto value = path.lexically_normal().native();
     auto prefix = directory.lexically_normal().native();
     if (!prefix.ends_with(L'\\')) { prefix += L'\\'; }
-    return value.size() > prefix.size() && CompareStringOrdinal(value.data(), static_cast<int>(prefix.size()),
-        prefix.data(), static_cast<int>(prefix.size()), TRUE) == CSTR_EQUAL;
+    return value.size() > prefix.size() && win32::starts_with_insensitive(value, prefix);
 }
 
 bool same_path(const fs::path& left, const fs::path& right) {
@@ -114,10 +114,7 @@ bool same_path(const fs::path& left, const fs::path& right) {
         while (text.size() > root_size && text.ends_with(L'\\')) { text.pop_back(); }
         return text;
     };
-    const auto first = identity(left);
-    const auto second = identity(right);
-    return first.size() == second.size() && CompareStringOrdinal(first.data(), static_cast<int>(first.size()),
-        second.data(), static_cast<int>(second.size()), TRUE) == CSTR_EQUAL;
+    return win32::equal_insensitive(identity(left), identity(right));
 }
 
 void fixture_path(const fs::path& path, const fs::path& directory) {

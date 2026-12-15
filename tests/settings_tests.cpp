@@ -1002,6 +1002,15 @@ TEST_CASE("Active version records round trip complete typed identities with lite
     SECTION("Shell icon") { item.icon = launcher::ShellItemIcon{icon_path}; expected_kind = "shell = "; }
     SECTION("Icon group index") { item.icon = launcher::IconGroup{icon_path, launcher::IconIndex{2}}; expected_kind = "index = 2"; }
     SECTION("Icon group resource id") { item.icon = launcher::IconGroup{icon_path, launcher::IconResourceId{2}}; expected_kind = "id = 2"; }
+    SECTION("Largest signed icon index and occurrences at the TOML limit") {
+        item.icon = launcher::IconGroup{icon_path, launcher::IconIndex{std::numeric_limits<int>::max()}};
+        item.occurrence = std::numeric_limits<std::int64_t>::max() - 1;
+        expected_kind = "index = 2147483647";
+    }
+    SECTION("Largest resource id") {
+        item.icon = launcher::IconGroup{icon_path, launcher::IconResourceId{65535}};
+        expected_kind = "id = 65535";
+    }
     SECTION("Named resource without language") {
         item.icon = launcher::PeResourceIcon{icon_path, u8"工具:type|[]", u8"1:name|[]", std::nullopt};
         expected_kind = "resource = ";
@@ -1083,6 +1092,7 @@ TEST_CASE("Malformed active version entries cannot be loaded or overwritten", "[
         changed_source(valid, "label_explicit = true", "label_explicit = 1"),
         changed_source(valid, "occurrence = 0", "occurrence = -1"),
         changed_source(valid, "occurrence = 0", "occurrence = 0.5"),
+        changed_source(valid, "occurrence = 0", "occurrence = true"),
         changed_source(valid, "occurrence = 0", "occurrence = 0\nunknown = true"),
         changed_source(valid, "handler = 'shell'", "handler = ''"),
         changed_source(valid, "arguments = ''", "arguments = 1"),
@@ -1092,6 +1102,8 @@ TEST_CASE("Malformed active version entries cannot be loaded or overwritten", "[
         changed_source(valid, "stock = 'application'", "stock = 'nonexistent'"),
         changed_source(valid, "stock = 'application'", "stock = 'application'\nfile = 'C:\\Icons\\tool.ico'"),
         changed_source(valid, "stock = 'application'", "file = 'C:\\Icons\\tool.ico'\nindex = -1"),
+        changed_source(valid, "stock = 'application'", "file = 'C:\\Icons\\tool.ico'\nindex = 2147483648"),
+        changed_source(valid, "stock = 'application'", "file = 'C:\\Icons\\tool.ico'\nid = 1.0"),
         changed_source(valid, "stock = 'application'", "file = 'C:\\Icons\\tool.ico'\nindex = 0\nid = 1"),
         changed_source(valid, "stock = 'application'", "file = 'C:\\Icons\\tool.ico'\nid = 65536"),
         changed_source(valid, "stock = 'application'", "file = 'C:\\Icons\\tool.ico'\nenvironment_expanded = true"),

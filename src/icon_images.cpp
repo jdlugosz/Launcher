@@ -16,6 +16,7 @@ module;
 #include <filesystem>
 #include <limits>
 #include <memory>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -116,8 +117,8 @@ void visit_group_frames(HMODULE module, HRSRC group, Visitor visit)
     const std::span bytes(data, length);
     const unsigned count = word(bytes, 4);
     if (word(bytes, 0) != 0 || word(bytes, 2) != 1 || count == 0 || count > (length - 6) / 14) { return; }
-    for (unsigned entry = 0; entry < count; ++entry) {
-        const std::size_t offset = 6 + static_cast<std::size_t>(entry) * 14;
+    for (auto entry = 0uz; entry < count; ++entry) {
+        const auto offset = 6 + entry * 14;
         const UINT width = bytes[offset] == 0 ? 256 : bytes[offset];
         const UINT height = bytes[offset + 1] == 0 ? 256 : bytes[offset + 1];
         const UINT depth = word(bytes, offset + 6);
@@ -270,7 +271,7 @@ void IconImages::clear()
 void IconImages::load(const IconSource& requested_source, UINT size, ComPtr<IWICBitmapSource>& output, const std::filesystem::path& directory)
 {
     output.Reset();
-    if (!factory_ || size == 0 || size > 4096) { throw jmd::hresult_error(E_INVALIDARG, "Icon image arguments"); }
+    if (!factory_ || size == 0 || size > max_icon_raster_side) { throw jmd::hresult_error(E_INVALIDARG, "Icon image arguments"); }
     auto source = requested_source;
     const auto crop = icon_crop_position(source);
     if (!(crop >= 0 && crop <= 100)) { throw jmd::hresult_error(E_INVALIDARG, "Icon crop position"); }
@@ -327,7 +328,7 @@ void IconImages::load(const IconSource& requested_source, UINT size, ComPtr<IWIC
     if (FAILED(loaded)) { throw jmd::hresult_error(loaded, "Load icon image"); }
     const HRESULT result = resize(original.Get(), size, crop, output);
     if (FAILED(result)) { throw jmd::hresult_error(result, "Resize icon image"); }
-    const std::uint64_t bytes = static_cast<std::uint64_t>(size) * size * 4;
+    const UINT bytes = size * size * 4;
     if (bytes <= cache_byte_limit) {
         while (!entries_.empty() && (entries_.size() >= cache_entry_limit || bytes_ + bytes > cache_byte_limit)) {
             const auto oldest = std::min_element(entries_.begin(), entries_.end(),
@@ -364,15 +365,19 @@ HRESULT IconImages::convert(IWICBitmapSource* source, ComPtr<IWICBitmapSource>& 
     BYTE* bytes = nullptr;
     result = locked->GetStride(&stride);
     if (SUCCEEDED(result)) { result = locked->GetDataPointer(&length, &bytes); }
-    const std::uint64_t row_bytes = static_cast<std::uint64_t>(width) * 4;
-    const std::uint64_t needed = static_cast<std::uint64_t>(height - 1) * stride + row_bytes;
-    if (FAILED(result) || !bytes || row_bytes > stride || needed > length) { return FAILED(result) ? result : E_FAIL; }
-    for (UINT row = 0; row < height; ++row) {
-        for (UINT column = 0; column < width; ++column) {
-            if (bytes[static_cast<std::size_t>(row) * stride + static_cast<std::size_t>(column) * 4 + 3] != 0) {
-                output = copied;
-                return S_OK;
-            }
+    if (FAILED(result)) { return result; }
+    // A decoder may pad each scanline, and omit padding after the last one.
+    if (!bytes || width > stride / 4)  return E_FAIL;
+    const UINT row_bytes = width * 4;
+    const std::uint64_t preceding_rows = height - 1;
+    if (preceding_rows * stride + row_bytes > length)  return E_FAIL;
+    const std::span pixels(bytes, length);
+    for (auto y = 0uz; y < height; ++y) {
+        const auto row = pixels.subspan(y * stride, row_bytes);
+        const auto alpha = row.subspan(3) | std::views::stride(4);
+        if (std::ranges::any_of(alpha, [](BYTE a) { return a != 0; })) {
+            output = copied;
+            return S_OK;
         }
     }
     return E_FAIL;
@@ -387,16 +392,18 @@ HRESULT IconImages::resize(IWICBitmapSource* source, UINT size, double crop, Com
     if (width == size && height == size) { output = source; return S_OK; }
     const UINT side = std::min(width, height);
     const bool cropped = width != height;
-    const auto scaled_long_side = (static_cast<std::uint64_t>(std::max(width, height)) * size + side / 2) / side;
-    if (scaled_long_side > std::numeric_limits<INT>::max()) { return E_INVALIDARG; }
+    const std::uint64_t long_side = std::max(width, height);
+    const auto scaled = (long_side * size + side / 2) / side;
+    if (!std::in_range<INT>(scaled)) { return E_INVALIDARG; }
+    const auto scaled_long_side = static_cast<UINT>(scaled);
     ComPtr<IWICBitmapScaler> scaler;
     if (size != side) {
         result = factory_->CreateBitmapScaler(scaler.GetAddressOf());
         // Bilinear enlargement smooths tiny raster artwork without contrast
         // overshoot around hard edges. Cubic's negative lobes add visible halos.
         if (SUCCEEDED(result)) {
-            const auto scaled_width = width > height ? static_cast<UINT>(scaled_long_side) : size;
-            const auto scaled_height = height > width ? static_cast<UINT>(scaled_long_side) : size;
+            const auto scaled_width = width > height ? scaled_long_side : size;
+            const auto scaled_height = height > width ? scaled_long_side : size;
             result = scaler->Initialize(source, scaled_width, scaled_height,
                 size > side ? WICBitmapInterpolationModeLinear : WICBitmapInterpolationModeFant);
         }
@@ -406,7 +413,7 @@ HRESULT IconImages::resize(IWICBitmapSource* source, UINT size, double crop, Com
     if (!cropped) { return convert(source, output); }
 
     // Clip the scaled image so the filter can sample across the crop boundary.
-    const auto start = static_cast<INT>(std::llround(static_cast<double>(scaled_long_side - size) * crop / 100.0));
+    const int start = std::lround((scaled_long_side - size) * crop / 100.0);
     const auto length = static_cast<INT>(size);
     const WICRect square{width > height ? start : 0, height > width ? start : 0, length, length};
     ComPtr<IWICBitmapClipper> clipper;
@@ -535,7 +542,7 @@ HRESULT IconImages::group_image(const std::filesystem::path& path, const IconGro
 
 std::optional<IconSource> IconImages::shell_file_reference(const ShellItemIcon& source, UINT size)
 {
-    if (!factory_ || size == 0 || size > 4096) { return std::nullopt; }
+    if (!factory_ || size == 0 || size > max_icon_raster_side) { return std::nullopt; }
     ComPtr<IWICBitmapSource> decoded;
     std::optional<IconSource> reference;
     try {

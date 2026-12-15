@@ -10,6 +10,7 @@ import std;
 #endif
 
 #include "launcher/app_notification.hpp"
+#include "win32/ordinal.hpp"
 
 #include <NotificationActivationCallback.h>
 #include <roapi.h>
@@ -212,8 +213,7 @@ bool AppNotification::valid_journal_path(const std::filesystem::path& path) noex
                 std::ranges::any_of(text, [](wchar_t unit) { return unit < 0x20; }) || text.size() < suffix.size()) { return false; }
         const std::wstring_view name = text.starts_with(L"\\\\?\\") ? std::wstring_view(text).substr(4) : std::wstring_view(text);
         if (name.find_first_of(L"\"<>|?*") != std::wstring_view::npos) { return false; }
-        return CompareStringOrdinal(text.data() + text.size() - suffix.size(), static_cast<int>(suffix.size()),
-            suffix.data(), static_cast<int>(suffix.size()), TRUE) == CSTR_EQUAL;
+        return win32::equal_insensitive(std::wstring_view(text).substr(text.size() - suffix.size()), suffix);
     } catch (...) { return false; }
 }
 

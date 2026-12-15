@@ -39,12 +39,12 @@ constexpr wchar_t window_title[] = L"Launcher Drop";
 constexpr int add_id = 201, copy_id = 202, clear_id = 203, notepad_id = 204, editors_id = 206, zone_id = 207,
     user_programs_id = 208, common_programs_id = 209, applications_id = 210, sources_frame_id = 211, help_id = 212,
     backup_id = 213, status_id = 214;
-constexpr std::size_t text_limit = 16 * 1024 * 1024;
+constexpr int text_limit = 16 * 1024 * 1024;
 constexpr int action_padding = 8, action_icon_size = 16, action_icon_gap = 6;
 
 int button_label_width(HDC dc, HWND button) {
     wchar_t label[80]{};
-    const int length = GetWindowTextW(button, label, static_cast<int>(std::size(label)));
+    const int length = GetWindowTextW(button, label, std::size(label));
     RECT measured{};
     DrawTextW(dc, label, length, &measured, DT_CALCRECT | DT_SINGLELINE);
     return measured.right;
@@ -326,7 +326,7 @@ private:
             const Gdiplus::PointF points[] = {
                 {x - 6.0f * scale, y}, {x - 1.5f * scale, y + 4.0f * scale}, {x + 6.5f * scale, y - 5.0f * scale}
             };
-            graphics.DrawLines(&pen, points, static_cast<INT>(std::size(points)));
+            graphics.DrawLines(&pen, points, std::size(points));
         } else {
             graphics.DrawLine(&pen, x, y - 6.5f * scale, x, y + 0.5f * scale);
             Gdiplus::SolidBrush dot(color);
@@ -390,19 +390,19 @@ private:
 
     void append(const std::wstring& entries) {
         const int length = GetWindowTextLengthW(editor_);
-        if (entries.size() + static_cast<std::size_t>(length) + 2 > text_limit) {
+        if (std::cmp_greater(entries.size(), text_limit - length - 2)) {
             throw std::runtime_error("The text area is full. Copy its contents before adding more items.");
         }
         std::wstring insertion;
         if (length) {
-            std::wstring existing(static_cast<std::size_t>(length) + 1, L'\0');
+            std::wstring existing(static_cast<std::size_t>(length), L'\0');
             GetWindowTextW(editor_, existing.data(), length + 1);
-            if (existing[static_cast<std::size_t>(length) - 1] != L'\n') { insertion = L"\r\n"; }
+            if (existing.back() != L'\n') { insertion = L"\r\n"; }
         }
         insertion += entries;
         SendMessageW(editor_, EM_SETSEL, length, length);
         SendMessageW(editor_, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(insertion.c_str()));
-        if (GetWindowTextLengthW(editor_) != length + static_cast<int>(insertion.size())) {
+        if (!std::cmp_equal(GetWindowTextLengthW(editor_) - length, insertion.size())) {
             throw std::runtime_error("Windows could not append all of the new text. Check the entries before copying.");
         }
         SendMessageW(editor_, EM_SCROLLCARET, 0, 0);
@@ -428,7 +428,7 @@ private:
     void copy_all() {
         const int length = GetWindowTextLengthW(editor_);
         if (!length) { status(L"There are no entries to copy yet."); return; }
-        const HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, (static_cast<std::size_t>(length) + 1) * sizeof(wchar_t));
+        const HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, (length + 1uz) * sizeof(wchar_t));
         if (!memory) { throw std::runtime_error("Cannot allocate clipboard text."); }
         auto* text = static_cast<wchar_t*>(GlobalLock(memory));
         if (!text) { GlobalFree(memory); throw std::runtime_error("Cannot prepare clipboard text."); }

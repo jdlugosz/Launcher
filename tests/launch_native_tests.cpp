@@ -12,6 +12,7 @@ import std;
 #include "launcher/launch.hpp"
 #include "launcher/jmd_files.hpp"
 #include "launcher/target_version_scan.hpp"
+#include "win32/ordinal.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -385,6 +386,18 @@ void shortcut(const fs::path& link, const fs::path& target,
 }
 
 } // namespace
+
+TEST_CASE("Ordinal comparisons respect view boundaries and embedded NULs", "[launch][native]") {
+    using namespace std::literals;
+    const auto name = L"Tool.EXE.bak"sv;
+    CHECK(win32::equal_insensitive(name.substr(4, 4), L".exe"));
+    CHECK_FALSE(win32::equal_insensitive(name.substr(4), L".exe"));
+    CHECK(win32::starts_with_insensitive(name, L"tool."));
+    CHECK_FALSE(win32::starts_with_insensitive(L"tool", L"tool."));
+    CHECK(win32::starts_with_insensitive(name, {}));
+    CHECK(win32::equal_insensitive({}, {}));
+    CHECK_FALSE(win32::equal_insensitive(L"A\0B"sv, L"a\0c"sv));
+}
 
 TEST_CASE("Shell targets resolve relative to the selected configuration", "[launch][native]") {
     const Fixture fixture;

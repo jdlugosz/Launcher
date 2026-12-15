@@ -14,6 +14,7 @@ import std;
 #include "launcher/target_versions.hpp"
 #include "launcher/target_version_scan.hpp"
 #include "launcher/jmd_files.hpp"
+#include "win32/ordinal.hpp"
 #include "win32/window_text_reply.hpp"
 
 #include <algorithm>
@@ -36,6 +37,8 @@ namespace launcher {
 namespace {
 
 namespace fs = std::filesystem;
+using win32::equal_insensitive;
+using win32::starts_with_insensitive;
 
 class LaunchError final : public std::runtime_error {
 public:
@@ -59,16 +62,6 @@ std::wstring utf16(std::string_view source) {
 
 std::wstring utf16(std::u8string_view source) {
     return utf16(jmd::operator+(source));
-}
-
-bool starts_with_insensitive(std::wstring_view value, std::wstring_view prefix) noexcept {
-    return value.size() >= prefix.size() && CompareStringOrdinal(value.data(),
-        static_cast<int>(prefix.size()), prefix.data(), static_cast<int>(prefix.size()),
-        TRUE) == CSTR_EQUAL;
-}
-
-bool equal_insensitive(std::wstring_view value, std::wstring_view other) noexcept {
-    return value.size() == other.size() && starts_with_insensitive(value, other);
 }
 
 bool letter(wchar_t character) noexcept {

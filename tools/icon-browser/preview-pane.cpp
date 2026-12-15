@@ -14,6 +14,7 @@ import std;
 #include <algorithm>
 #include <numeric>
 #include <stdexcept>
+#include <utility>
 
 namespace launcher::browser {
 
@@ -194,7 +195,7 @@ HBITMAP PreviewPane::bitmap(std::size_t row, std::size_t column)
     auto& image = images_[row][column];
     if (!image) {
         image.emplace();
-        try { *image = image_bitmap(catalog_, *icon_, static_cast<unsigned>(sizes_[row][column])); }
+        try { *image = image_bitmap(catalog_, *icon_, sizes_[row][column]); }
         catch (const std::exception&) { }
     }
     return image->get();
@@ -228,7 +229,7 @@ void PreviewPane::draw(HDC dc, const RECT& dirty)
             if (y + height > dirty.top) {
                 const int width = row_width(row);
                 const int baseline = y + height - scaled(28);
-                int x = std::max(0, (static_cast<int>(client.right) - width) / 2) - x_offset;
+                int x = std::max<int>(0, (client.right - width) / 2) - x_offset;
                 for (std::size_t column = 0; column < sizes_[row].size() && sizes_[row][column]; ++column) {
                     const int size = sizes_[row][column];
                     const int cell = cell_width(size);
@@ -237,7 +238,7 @@ void PreviewPane::draw(HDC dc, const RECT& dirty)
                     // Each label is at most three digits and a space plus "px".
                     wchar_t label[8]{};
                     swprintf_s(label, L"%d px", size);
-                    const bool upscaled = largest_raster_pixels_ && static_cast<unsigned>(size) > largest_raster_pixels_;
+                    const bool upscaled = largest_raster_pixels_ && std::cmp_greater(size, largest_raster_pixels_);
                     SetTextColor(dc, upscaled ? upscale_text : normal_text);
                     DrawTextW(dc, label, -1, &caption, DT_CENTER | DT_SINGLELINE | DT_NOPREFIX);
                     x += cell;

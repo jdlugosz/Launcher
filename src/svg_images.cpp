@@ -25,7 +25,7 @@ import jmd.text;
 #endif
 
 #ifdef __INTELLISENSE__
-#include "launcher/svg_images.hpp"
+#include "launcher/icons.hpp"
 #endif
 
 namespace launcher::inline icons {
@@ -61,7 +61,7 @@ bool is_svg_image(std::span<const BYTE> bytes)
 HRESULT render_svg_image(IWICImagingFactory* factory, const std::wstring& path, UINT size, Microsoft::WRL::ComPtr<IWICBitmapSource>& output)
 {
     output.Reset();
-    if (!factory || size == 0 || size > 4096) { return E_INVALIDARG; }
+    if (!factory || size == 0 || size > max_icon_raster_side) { return E_INVALIDARG; }
     // The selected source is exact here; decoding never repeats root lookup.
     // Owned bytes retain Unicode path support without borrowing a file handle.
     const auto xml = file_access::read_exact_file(path, 32 * 1024 * 1024);
@@ -72,7 +72,7 @@ HRESULT render_svg_image(IWICImagingFactory* factory, const std::wstring& path, 
 HRESULT render_svg_data(IWICImagingFactory* factory, std::string_view xml, UINT size, Microsoft::WRL::ComPtr<IWICBitmapSource>& output)
 {
     output.Reset();
-    if (!factory || size == 0 || size > 4096 || xml.empty() || xml.size() > 32 * 1024 * 1024) { return E_INVALIDARG; }
+    if (!factory || size == 0 || size > max_icon_raster_side || xml.empty() || xml.size() > 32 * 1024 * 1024) { return E_INVALIDARG; }
     // LunaSVG expects UTF-8 markup beginning with '<', rather than a byte-order
     // mark. XmlLite accepts the BOM during sniffing; discard it for rendering.
     if (xml.starts_with("\xEF\xBB\xBF")) { xml.remove_prefix(3); }
@@ -81,7 +81,8 @@ HRESULT render_svg_data(IWICImagingFactory* factory, std::string_view xml, UINT 
     const float width = document->width();
     const float height = document->height();
     if (!std::isfinite(width) || !std::isfinite(height) || width <= 0 || height <= 0) { return E_INVALIDARG; }
-    lunasvg::Bitmap pixels(static_cast<int>(size), static_cast<int>(size));
+    const auto side = static_cast<int>(size);
+    lunasvg::Bitmap pixels(side, side);
     if (pixels.isNull()) { return E_OUTOFMEMORY; }
     pixels.clear(0x00000000);
     const float extent = static_cast<float>(size);

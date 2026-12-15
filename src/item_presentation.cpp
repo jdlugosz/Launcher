@@ -86,15 +86,15 @@ void copy_pixels(IWICBitmapSource* image, ItemPresentation& result)
     HRESULT copied = image->GetSize(&width, &height);
     WICPixelFormatGUID format{};
     if (SUCCEEDED(copied)) { copied = image->GetPixelFormat(&format); }
-    const auto bytes = static_cast<std::uint64_t>(width) * height * 4;
-    if (SUCCEEDED(copied) && (width == 0 || height == 0 || width > 4096 || height > 4096 ||
-            bytes > 64ULL * 1024 * 1024 || !IsEqualGUID(format, GUID_WICPixelFormat32bppPBGRA))) {
+    if (SUCCEEDED(copied) && (width == 0 || height == 0 || width > max_icon_raster_side ||
+            height > max_icon_raster_side || !IsEqualGUID(format, GUID_WICPixelFormat32bppPBGRA))) {
         copied = E_UNEXPECTED;
     }
     if (FAILED(copied)) { throw jmd::hresult_error(copied, "Read presentation image"); }
     const UINT stride = width * 4;
-    std::vector<std::uint8_t> pixels(static_cast<std::size_t>(bytes));
-    copied = image->CopyPixels(nullptr, stride, static_cast<UINT>(pixels.size()), pixels.data());
+    const UINT bytes = stride * height;
+    std::vector<std::uint8_t> pixels(bytes);
+    copied = image->CopyPixels(nullptr, stride, bytes, pixels.data());
     if (FAILED(copied)) { throw jmd::hresult_error(copied, "Copy presentation pixels"); }
     result.width = width;
     result.height = height;
@@ -106,7 +106,7 @@ void copy_pixels(IWICBitmapSource* image, ItemPresentation& result)
 
 ItemPresentation prepare_item_presentation(const ItemPresentationRequest& request)
 {
-    if (request.pixel_size == 0 || request.pixel_size > 4096) {
+    if (request.pixel_size == 0 || request.pixel_size > max_icon_raster_side) {
         throw std::invalid_argument("Presentation icon size must be 1..4096 pixels.");
     }
     ItemPresentation result;

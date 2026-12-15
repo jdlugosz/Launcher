@@ -91,6 +91,14 @@ function Assert-LauncherBundledExtractor([string]$Executable) {
     }
 }
 
+function Assert-LauncherBundledDrop([string]$Executable) {
+    $null = Get-LauncherExecutableVersionLabel $Executable
+    $identity = Get-LauncherExecutableIdentity $Executable { param($Path) [Diagnostics.FileVersionInfo]::GetVersionInfo($Path) }
+    if ($identity.State -ne 'Verified' -or $identity.Component -ne 'LauncherDrop') {
+        throw "The bundled Launcher Drop needs manual review: $Executable. $($identity.Reason)"
+    }
+}
+
 function Assert-LauncherIconBrowser([string]$Executable) {
     $null = Get-LauncherExecutableVersionLabel $Executable
     $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($Executable)
@@ -327,6 +335,11 @@ function Install-LauncherAcceptedBuild {
         $supportNames = @('Launcher.default.toml', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt',
             'examples\basic_colors.toml', 'examples\extra_colors.toml', 'examples\colors-light.toml',
             'examples\colors-dark.toml') + @(Get-LauncherOptionalCompanionFiles $SourceDirectory)
+        $drop = Join-Path $SourceDirectory 'LauncherDrop.exe'
+        if (Test-Path -LiteralPath $drop -PathType Leaf) {
+            Assert-LauncherBundledDrop $drop
+            $supportNames += 'LauncherDrop.exe'
+        }
         if ($IconBrowserExecutable -and 'LauncherIconBrowser.exe' -notin $supportNames) {
             Assert-LauncherIconBrowser $IconBrowserExecutable
             $supportNames += 'LauncherIconBrowser.exe'
@@ -339,6 +352,7 @@ function Install-LauncherAcceptedBuild {
                 throw "Installed supporting file must be a regular file: $destination"
             }
             if ($existing -and $name -eq 'LauncherSvgExtractor.exe') { Assert-LauncherBundledExtractor $destination }
+            if ($existing -and $name -eq 'LauncherDrop.exe') { Assert-LauncherBundledDrop $destination }
             if ($existing -and $name -eq 'LauncherIconBrowser.exe') { Assert-LauncherIconBrowser $destination }
             $entry = [pscustomobject]@{ Destination = $destination; Stage = Join-Path $transaction ([IO.Path]::GetFileName($name));
                 Backup = Join-Path $transaction ([IO.Path]::GetFileName($name) + '.previous');

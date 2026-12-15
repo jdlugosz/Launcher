@@ -31,9 +31,11 @@ ctest --preset release
 
 Before switching away from a Setup installation, [check the pending
 review](#check-the-setup-review). Updater can offer **Keep this version** only
-while the active EXE matches the Setup receipt. Close the installed Icon
-Browser, then run the acceptance script from the source checkout in your
-regular desktop session.
+while the active EXE matches the Setup receipt. Acceptance also updates
+Launcher Drop, SVG Extractor and Icon Browser when present in the build.
+Copy any unsaved text from Launcher Drop and close the companion tools
+before running the script from the source checkout in your regular desktop
+session. Running drawers restart with their original arguments.
 
 ```powershell
 .\tools\accept-build.ps1

@@ -97,6 +97,11 @@ try {
     Assert-LauncherSetupActiveEntry $active
     $affectedPaths = @($active, $legacy, $sourceExe, (Join-Path $install 'LauncherSvgExtractor.exe'),
         (Join-Path $source 'LauncherSvgExtractor.exe'))
+    $dropSource = Join-Path $source 'LauncherDrop.exe'
+    if (Test-Path -LiteralPath $dropSource -PathType Leaf) {
+        Assert-LauncherBundledDrop $dropSource
+        $affectedPaths += @($dropSource, (Join-Path $install 'LauncherDrop.exe'))
+    }
     if (Get-LauncherEntry $active) {
         $activeLabel = Get-LauncherExecutableVersionLabel $active
         $affectedPaths += Join-Path $install "Launcher-R$activeLabel.exe"

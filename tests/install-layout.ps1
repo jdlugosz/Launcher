@@ -702,6 +702,47 @@ if (Test-Path -LiteralPath $extractorSource -PathType Leaf) {
     Check $failed 'SVG Extractor preflight did not run before the first main-executable stop attempt.'
 } else { Write-Output 'Optional developer companion checks skipped: this source-only build predates the bundled extractor.' }
 
+$dropSource = Join-Path $SourceDirectory 'LauncherDrop.exe'
+if (Test-Path -LiteralPath $dropSource -PathType Leaf) {
+    $dropCase = NewCase 'acceptance-drop'
+    $dropInstall = Join-Path $dropCase.Install 'LauncherDrop.exe'
+    $dropStage = NewRelease '1.9.0.1' 'DropPrerelease' 'Launcher distribution: Prerelease'
+    $dropCandidate = Join-Path $dropStage 'LauncherDrop.exe'
+    [IO.File]::Copy($dropSource, $dropCandidate)
+    $null = AcceptBuild $dropCase $dropStage
+    $dropHash = Hash $dropSource
+    Check ((Hash $dropInstall) -eq $dropHash) 'Acceptance omitted Launcher Drop.'
+
+    [IO.File]::AppendAllText($dropCandidate, 'updated Drop fixture')
+    $global:LauncherFixtureProcesses = @([pscustomobject]@{
+        Name = 'LauncherDrop.exe'; ExecutablePath = $dropInstall; ProcessId = 91202
+        OwnerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        SessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId; CreationDate = [datetime]::UtcNow
+    })
+    function Get-DropFixtureCandidates { $global:LauncherFixtureProcesses }
+    Set-Alias Get-LauncherProcessCandidates Get-DropFixtureCandidates
+    $failure = ''
+    try { $null = AcceptBuild $dropCase $dropStage }
+    catch { $failure = $_.Exception.Message }
+    finally {
+        Remove-Item Alias:Get-LauncherProcessCandidates
+        $global:LauncherFixtureProcesses = @()
+    }
+    Check ($failure -like 'LauncherDrop is running*') "Acceptance did not protect a running Launcher Drop. $failure"
+    Check ((Hash $dropInstall) -eq $dropHash) 'The running Launcher Drop was replaced.'
+
+    $candidate = Publish-LauncherDevelopmentVersion (Join-Path $dropStage 'Launcher.exe') $dropCase.Install
+    $failed = $false
+    try {
+        $null = Install-LauncherAcceptedBuild -Directory $dropCase.Install -SourceDirectory $dropStage `
+            -VersionedExecutable $candidate.Path -Sha256 $candidate.Hash -VerifyActive { throw 'forced Drop rollback' }
+    } catch { $failed = $_.Exception.Message -like 'forced Drop rollback*' }
+    Check $failed 'Launcher Drop acceptance ignored a post-activation failure.'
+    Check ((Hash $dropInstall) -eq $dropHash) 'Failed acceptance did not restore Launcher Drop.'
+    $null = AcceptBuild $dropCase $dropStage
+    Check ((Hash $dropInstall) -eq (Hash $dropCandidate)) 'Reacceptance did not update Launcher Drop.'
+}
+
 $browserSource = Join-Path $SourceDirectory 'LauncherIconBrowser.exe'
 if (Test-Path -LiteralPath $browserSource -PathType Leaf) {
     $browserCase = NewCase 'acceptance-icon-browser'

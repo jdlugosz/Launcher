@@ -358,9 +358,7 @@ HRESULT Window::Impl::initialize(bool smoke_test, bool test_ui, bool restart_pen
     runtime_.thickness_dip = effective_.thickness_dip;
     create_text_format();
     calculate_layout();
-    // A saved adjustment may outgrow a changed display; keep it accessible
-    // using the same fit policy as preview and live display reconfiguration.
-    update_placement(false);
+    update_placement();
     load_icons();
     create_icon_tooltips();
     if (!smoke_mode_) {
@@ -845,6 +843,15 @@ LRESULT Window::Impl::message(UINT message, WPARAM word, LPARAM parameter)
     case WM_MOUSEACTIVATE:
         if (hidden_to_taskbar_) { return DefWindowProcW(window_, message, word, parameter); }
         return MA_NOACTIVATE;
+    case WM_SETCURSOR: {
+        POINT cursor{};
+        if (LOWORD(parameter) == HTCLIENT && GetCursorPos(&cursor) &&
+                ScreenToClient(window_, &cursor) && scroll_at(cursor)) {
+            SetCursor(LoadCursorW(nullptr, IDC_HAND));
+            return TRUE;
+        }
+        return DefWindowProcW(window_, message, word, parameter);
+    }
     case WM_SYSCOMMAND:
         if ((word & 0xfff0U) == SC_MINIMIZE) {
             hide_to_taskbar();
@@ -881,6 +888,10 @@ LRESULT Window::Impl::message(UINT message, WPARAM word, LPARAM parameter)
         pressed_icon_.reset();
         if (tooltip_window_ != nullptr) { SendMessageW(tooltip_window_, TTM_POP, 0, 0); }
         const POINT client{GET_X_LPARAM(parameter), GET_Y_LPARAM(parameter)};
+        if (const auto edge = scroll_at(client)) {
+            scroll_drawer(*edge);
+            return 0;
+        }
         if (const auto tab = tab_at(client)) {
             select_tab(*tab);
             if (!smoke_mode_) {
@@ -934,6 +945,11 @@ LRESULT Window::Impl::message(UINT message, WPARAM word, LPARAM parameter)
             return DefWindowProcW(window_, message, word, parameter);
         }
         if (notification->code == TTN_SHOW) {
+            POINT cursor{};
+            if (GetCursorPos(&cursor) && ScreenToClient(window_, &cursor) && scroll_at(cursor)) {
+                SendMessageW(tooltip_window_, TTM_POP, 0, 0);
+                return TRUE;
+            }
             if (!tooltip_active_ || !icon_tooltips_permitted()) {
                 clear_icon_tooltips();
                 return 0;

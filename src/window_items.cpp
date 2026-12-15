@@ -64,8 +64,8 @@ void Window::Impl::load_icons()
     // Bound one page's decoded data as well as admitted workers. Extremely
     // large grids use a smaller raster, scaled by Direct2D at display time.
     const auto per_icon = (64ULL * 1024 * 1024) / std::max<std::size_t>(1, icons_.size());
-    const int maximum = std::clamp(static_cast<int>(std::sqrt(static_cast<double>(per_icon / 4))), 1, 4096);
-    const UINT size = static_cast<UINT>(std::clamp(pixels(drawn_icon_size_dip_ * fit_scale_, dpi_), 1, maximum));
+    const int maximum = std::clamp(static_cast<int>(std::sqrt(per_icon / 4)), 1, max_icon_raster_side);
+    const UINT size = static_cast<UINT>(std::clamp(pixels(drawn_icon_size_dip_, dpi_), 1, maximum));
     prepare_pending_overlay(size);
     for (auto& icon : icons_) {
         const auto& item = configuration_.tabs[active_tab_].items.at(icon.item_index);
@@ -121,7 +121,7 @@ ComPtr<IWICBitmapSource> Window::Impl::fallback_item_image(UINT size)
 
 void Window::Impl::prepare_pending_overlay(UINT size)
 {
-    const float extent = drawn_icon_size_dip_ * fit_scale_;
+    const float extent = drawn_icon_size_dip_;
     const auto slats = launcher::pending_overlay_slats(extent);
     if (pending_overlay_size_ == size && pending_overlay_slats_ == slats) { return; }
     pending_overlay_size_ = size;
@@ -213,7 +213,7 @@ void Window::Impl::queue_item_presentation(const IconVisual& icon, UINT size)
             if (const auto selected = job->versions.select(pinned).version) { job->request.action = resolved_item_action(item, selected); }
         }
     }
-    job->bytes = static_cast<std::uint64_t>(size) * size * 4;
+    job->bytes = size * size * 4;
     record.desired = std::move(job);
 }
 

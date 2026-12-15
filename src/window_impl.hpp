@@ -79,6 +79,7 @@ inline constexpr float kTabRowOverlapEm = 0.25F;
 inline constexpr float kTabActiveRiseEm = 0.15F;
 
 struct SurfaceCache final {
+    PixelRect shadow_clip;
     std::vector<D2D1_POINT_2F> outline;
     ComPtr<ID2D1LinearGradientBrush> brush;
     std::vector<launcher::ColorStop> stops;
@@ -365,16 +366,16 @@ private:
     float tab_baseline_inset_dip() const noexcept;
     D2D1_RECT_F tab_label_bounds(D2D1_RECT_F bounds) const noexcept;
     float sheet_thickness_dip() const noexcept;
-    long sheet_thickness_pixels() const noexcept;
+    int sheet_thickness_pixels() const noexcept;
     int prism_frame_padding_px() const noexcept;
     launcher::PixelRect native_destination(launcher::DockState state) const noexcept;
     float prism_outer_wall_dip() const noexcept;
     void create_text_format();
-    void calculate_layout(bool strict_fit = false);
+    void calculate_layout();
 
     // Monitor selection, placement, auto-hide and fullscreen
     std::optional<Monitor> select_monitor(bool initial, bool allow_fallback = true);
-    void update_placement(bool strict_fit, bool log_placement = true);
+    void update_placement(bool log_placement = true);
     void cancel_motion() noexcept;
     void cache_motion_frame();
     void position_dock_frame(double expansion);
@@ -412,6 +413,7 @@ private:
         ComPtr<ID2D1LinearGradientBrush>& brush);
     HRESULT polygon_geometry(std::span<const D2D1_POINT_2F> points, ComPtr<ID2D1PathGeometry>& geometry);
     HRESULT prepare_surface(std::size_t index);
+    PixelRect shadow_clip() const noexcept;
     HRESULT prepare_prism(SurfaceCache& surface);
     HRESULT present_frame(IWICBitmap* image, const WICRect* crop = nullptr);
     HRESULT draw_prism(std::size_t index);
@@ -423,6 +425,16 @@ private:
     void draw_icon_hover();
     void draw_version_choices_badge(const IconVisual& icon);
     void draw_icons();
+    struct ScrollControl {
+        Edge edge{};
+        RECT bar{}, button{};
+    };
+    std::array<ScrollControl, 4> scroll_controls() const noexcept;
+    std::optional<Edge> scroll_at(POINT client) const noexcept;
+    bool drawer_point(POINT client) const noexcept;
+    void reveal_active_tab() noexcept;
+    void scroll_drawer(Edge direction);
+    void draw_scroll_controls();
     HRESULT render_frame();
     void recover_drawing();
     HRESULT copy_window_image(ComPtr<IWICBitmap>& image);
@@ -431,6 +443,7 @@ private:
 
     // Hit testing, tooltips and runtime adjustments
     RECT icon_client_px_rect(const IconVisual& icon) const noexcept;
+    RECT tooltip_rect(const IconVisual& icon) const noexcept;
     bool icon_tooltips_permitted() const noexcept;
     void clear_icon_tooltips(bool clear_interaction = true) noexcept;
     void destroy_icon_tooltips() noexcept;
@@ -537,6 +550,7 @@ private:
 
     // Native drawing, layout and window checks
     HRESULT verify_dock_motion();
+    HRESULT verify_scrolling();
     HRESULT verify_prism_frame();
     HRESULT verify_thickness_dialog();
     bool verify_adjustment_fields(HWND dialog);
@@ -613,7 +627,6 @@ private:
     float tab_label_padding_dip_ = 12.0F;
     float drawn_icon_size_dip_ = 0.0F;
     float icon_gap_dip_ = 0.0F;
-    float fit_scale_ = 1.0F;
     D2D1_RECT_F panel_bounds_{};
     POINT render_offset_px_{};
     Monitor monitor_;

@@ -17,6 +17,7 @@ import std;
 #include "about_review_status.hpp"
 #include "launcher/popup_menu.hpp"
 #include "launcher/jmd_files.hpp"
+#include "launcher/jmd_numeric.hpp"
 #include "launcher_version.h"
 
 #if LAUNCHER_VERSION_TEST_HOOKS
@@ -99,8 +100,9 @@ std::vector<launcher::TargetVersion> Window::Impl::append_installed_versions(HME
     const auto latest = latest_item_version(item);
     const auto latest_path = latest ? std::optional(latest->executable) : std::nullopt;
     const bool saved_default = default_item_version(item).has_value();
-    const bool limited = versions.size() > static_cast<std::size_t>(kIconShellFirst - kIconVersionFirst);
-    if (limited) { versions.resize(kIconShellFirst - kIconVersionFirst); }
+    constexpr auto capacity = kIconShellFirst - kIconVersionFirst;
+    const bool limited = versions.size() > capacity;
+    if (limited) { versions.resize(capacity); }
     if (versions.empty()) { return versions; }
     const int first = GetMenuItemCount(menu);
     if (first < 0) { return {}; }
@@ -146,7 +148,7 @@ std::vector<launcher::TargetVersion> Window::Impl::append_installed_versions(HME
             }
         }
     }
-    const std::size_t inline_count = session ? std::min<std::size_t>(50, versions.size()) : versions.size();
+    const auto inline_count = session ? std::min(50uz, versions.size()) : versions.size();
     for (std::size_t index = 0; index < inline_count; ++index) {
         if (!append_version_row(menu, versions, action, index, latest_path, saved_default, session && session->latest_known)) {
             unavailable();
@@ -323,8 +325,9 @@ void Window::Impl::select_version_menu_row(HMENU menu, UINT command, UINT flags)
     if (!selectable || session.choosing_default) { return; }
     const int count = GetMenuItemCount(menu);
     for (int position = 0; position < count; ++position) {
-        if (GetMenuItemID(menu, position) == command && version_menu_row(menu, static_cast<UINT>(position))) {
-            session.focused_row = std::pair{menu, static_cast<UINT>(position)};
+        const auto row = static_cast<UINT>(position);
+        if (GetMenuItemID(menu, position) == command && version_menu_row(menu, row)) {
+            session.focused_row = std::pair{menu, row};
             return;
         }
     }
@@ -363,14 +366,14 @@ void Window::Impl::version_row_context_menu(HMENU parent, UINT position, POINT s
         {kVersionAdministratorCommand, launcher::MenuIcon::shield},
         {kVersionRevealCommand, launcher::MenuIcon::folder},
         {kVersionSetDefaultCommand, launcher::MenuIcon::bolt}});
-    const auto verbs = std::min<std::size_t>(session.item.context_verbs.size(), kVersionShellFirst - kVersionConfiguredFirst);
+    const auto verbs = jmd::min_extent(session.item.context_verbs.size(), kVersionShellFirst - kVersionConfiguredFirst);
     if (verbs != 0) { built = AppendMenuW(owner->menu, MF_SEPARATOR, 0, nullptr) != FALSE && built; }
-    for (std::size_t verb = 0; verb < verbs; ++verb) {
+    for (UINT verb = 0; verb < verbs; ++verb) {
         auto label = utf16(session.item.context_verbs[verb].label);
         for (std::size_t ampersand = 0; (ampersand = label.find(L'&', ampersand)) != std::wstring::npos; ampersand += 2) {
             label.insert(ampersand, 1, L'&');
         }
-        built = AppendMenuW(owner->menu, enabled(prepared.action.has_value()), kVersionConfiguredFirst + static_cast<UINT>(verb), label.c_str()) != FALSE && built;
+        built = AppendMenuW(owner->menu, enabled(prepared.action.has_value()), kVersionConfiguredFirst + verb, label.c_str()) != FALSE && built;
     }
     auto native = std::make_shared<LazyShellMenu>();
     native->owner = window_;
@@ -584,16 +587,15 @@ void Window::Impl::icon_context_menu(std::size_t index, POINT screen)
         session.root = menu;
         const auto installed_versions = append_installed_versions(menu, item, action, &session);
         const auto version_count = installed_versions.size();
-        const auto verb_count = std::min(item.context_verbs.size(),
-            static_cast<std::size_t>(kIconVersionFirst - kIconConfiguredFirst));
+        const auto verb_count = jmd::min_extent(item.context_verbs.size(), kIconVersionFirst - kIconConfiguredFirst);
         if (verb_count != 0) { separate(); }
-        for (std::size_t verb = 0; verb < verb_count; ++verb) {
+        for (UINT verb = 0; verb < verb_count; ++verb) {
             auto label = utf16(item.context_verbs[verb].label);
             for (std::size_t ampersand = 0; (ampersand = label.find(L'&', ampersand)) != std::wstring::npos;
                     ampersand += 2) {
                 label.insert(ampersand, 1, L'&');
             }
-            AppendMenuW(menu, MF_STRING, kIconConfiguredFirst + static_cast<UINT>(verb), label.c_str());
+            AppendMenuW(menu, MF_STRING, kIconConfiguredFirst + verb, label.c_str());
         }
         LazyShellMenu lazy{window_, target, nullptr, (GetKeyState(VK_SHIFT) & 0x8000) != 0};
         bool native_attached = false;
@@ -766,25 +768,17 @@ void Window::Impl::context_menu(LPARAM position)
             ? D2D1::Point2F((tabs_[active_tab_].bounds.left + tabs_[active_tab_].bounds.right) / 2.0F,
                 (tabs_[active_tab_].bounds.top + tabs_[active_tab_].bounds.bottom) / 2.0F)
             : D2D1::Point2F(panel_bounds_.left + 6.0F, panel_bounds_.top + 6.0F);
-        screen = POINT{pixels(anchor.x * fit_scale_, dpi_) - render_offset_px_.x,
-            pixels(anchor.y * fit_scale_, dpi_) - render_offset_px_.y};
+        screen = POINT{pixels(anchor.x, dpi_) - render_offset_px_.x,
+            pixels(anchor.y, dpi_) - render_offset_px_.y};
         ClientToScreen(window_, &screen);
     } else {
         screen = POINT{GET_X_LPARAM(position), GET_Y_LPARAM(position)};
     }
     POINT client = screen;
     ScreenToClient(window_, &client);
-    const float scale = 96.0F / static_cast<float>(dpi_) / fit_scale_;
-    const D2D1_POINT_2F point = D2D1::Point2F(
-        static_cast<float>(client.x + render_offset_px_.x) * scale,
-        static_cast<float>(client.y + render_offset_px_.y) * scale);
-    if (peek_.state() == launcher::DockState::expanded) {
-        for (std::size_t index = 0; index < icons_.size(); ++index) {
-            if (contains(icons_[index].bounds, point)) {
-                icon_context_menu(index, screen);
-                return;
-            }
-        }
+    if (const auto index = icon_at(client)) {
+        icon_context_menu(*index, screen);
+        return;
     }
     const bool extended = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
     LazyShellMenu config_shell{window_, config_path_.native(), nullptr, extended};

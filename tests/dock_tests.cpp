@@ -11,6 +11,7 @@ import std;
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
@@ -136,7 +137,52 @@ TEST_CASE("An exactly fitting dock remains valid", "[dock]") {
     REQUIRE(dock.collapsed_tabs == launcher::PixelRect{-1920, 800, 0, 880});
 }
 
-TEST_CASE("Invalid dock dimensions and insufficient space are rejected", "[dock]") {
+TEST_CASE("Oversized drawers scroll in screen coordinates without moving the window", "[dock][scroll]") {
+    using namespace launcher;
+    const PixelRect area{-1920, -200, 0, 880};
+    for (const auto edge : {Edge::top, Edge::bottom, Edge::left, Edge::right}) {
+        CAPTURE(edge);
+        const bool vertical = edge == Edge::left || edge == Edge::right;
+        auto dock = place_dock(edge, area, vertical ? 1359 : 2560,
+            (vertical ? 2560 : 1359) - 191, 191);
+        REQUIRE(dock.expanded == area);
+        REQUIRE(dock.limit == PixelOffset{640, 279});
+        REQUIRE(dock.origin.x == (edge == Edge::left ? 640 : 0));
+        REQUIRE(dock.origin.y == (edge == Edge::left || edge == Edge::top ? 279 : 0));
+        const auto collapsed = dock.collapsed_tabs;
+        require_inside(collapsed, area);
+        REQUIRE((vertical ? collapsed.right - collapsed.left : collapsed.bottom - collapsed.top) == 191);
+        dock.scroll_by(-999, -999);
+        REQUIRE(dock.origin == PixelOffset{});
+        for (int i = 1; i <= 6; ++i) {
+            dock.scroll_by(116, 116);
+            REQUIRE(dock.origin == PixelOffset{std::min(640, 116 * i), std::min(279, 116 * i)});
+        }
+        dock.scroll_by(1, 1);
+        REQUIRE(dock.origin == dock.limit);
+        dock.scroll_by(-116, -116);
+        dock.reveal_tabs(edge);
+        REQUIRE(dock.origin.x == (vertical ? (edge == Edge::left ? 640 : 0) : 524));
+        REQUIRE(dock.origin.y == (vertical ? 163 : (edge == Edge::top ? 279 : 0)));
+        REQUIRE(dock.expanded == area);
+        REQUIRE(dock.collapsed_tabs == collapsed);
+    }
+}
+
+TEST_CASE("A single pixel of overflow and a strip deeper than the work area are scrollable", "[dock][scroll]") {
+    using namespace launcher;
+    const PixelRect area{0, 0, 1000, 800};
+    REQUIRE(place_dock(Edge::top, area, 1001, 50, 10).limit == PixelOffset{1, 0});
+    REQUIRE(place_dock(Edge::right, area, 801, 50, 10).limit == PixelOffset{0, 1});
+    REQUIRE(place_dock(Edge::bottom, area, 100, 790, 11).limit == PixelOffset{0, 1});
+    REQUIRE(place_dock(Edge::left, area, 100, 990, 11).limit == PixelOffset{1, 0});
+    const auto tall = place_dock(Edge::top, area, 1000, 400, 1200);
+    REQUIRE(tall.collapsed_tabs == area);
+    REQUIRE(tall.expanded == area);
+    REQUIRE(tall.limit == PixelOffset{0, 800});
+}
+
+TEST_CASE("Invalid dock dimensions are rejected", "[dock]") {
     const launcher::PixelRect area{0, 0, 1000, 800};
     SECTION("Empty or inverted display area") {
         REQUIRE_THROWS_AS(launcher::place_dock(launcher::Edge::top,
@@ -150,18 +196,6 @@ TEST_CASE("Invalid dock dimensions and insufficient space are rejected", "[dock]
         REQUIRE_THROWS_AS(launcher::place_dock(launcher::Edge::left, area, 100, -1, 10),
             launcher::ConfigError);
         REQUIRE_THROWS_AS(launcher::place_dock(launcher::Edge::right, area, 100, 50, 0),
-            launcher::ConfigError);
-    }
-    SECTION("Parallel span exceeds the selected edge") {
-        REQUIRE_THROWS_AS(launcher::place_dock(launcher::Edge::top, area, 1001, 50, 10),
-            launcher::ConfigError);
-        REQUIRE_THROWS_AS(launcher::place_dock(launcher::Edge::right, area, 801, 50, 10),
-            launcher::ConfigError);
-    }
-    SECTION("Combined depths exceed the perpendicular dimension") {
-        REQUIRE_THROWS_AS(launcher::place_dock(launcher::Edge::bottom, area, 100, 790, 11),
-            launcher::ConfigError);
-        REQUIRE_THROWS_AS(launcher::place_dock(launcher::Edge::left, area, 100, 990, 11),
             launcher::ConfigError);
     }
     SECTION("Unknown edge") {
@@ -189,14 +223,37 @@ TEST_CASE("Collapsed positions and combined native dimensions cannot overflow", 
         REQUIRE_THROWS_AS(launcher::place_dock(launcher::Edge::right,
             {maximum - 1000, 0, maximum, 800}, 100, 50, 10), launcher::ConfigError);
     }
-    SECTION("Depth addition is checked before conversion") {
+    SECTION("A total depth one pixel beyond INT_MAX is rejected") {
         REQUIRE_THROWS_AS(launcher::place_dock(launcher::Edge::top,
             {minimum, minimum, maximum, maximum}, 100, maximum, 1), launcher::ConfigError);
+    }
+    SECTION("INT_MAX dimensions leave representable scroll limits in a one-pixel viewport") {
+        const auto dock = launcher::place_dock(launcher::Edge::top,
+            {0, 0, 1, 1}, maximum, maximum - 1, 1);
+        REQUIRE(dock.expanded == launcher::PixelRect{0, 0, 1, 1});
+        REQUIRE(dock.limit == launcher::PixelOffset{maximum - 1, maximum - 1});
+    }
+    SECTION("Both work area dimensions can exceed INT_MAX before clipping") {
+        const auto dock = launcher::place_dock(launcher::Edge::bottom,
+            {minimum, minimum, maximum, 1}, maximum, maximum - 1, 1, 1.0);
+        REQUIRE(dock.expanded == launcher::PixelRect{0, 1 - maximum, maximum, 1});
+        REQUIRE(dock.limit == launcher::PixelOffset{});
     }
     SECTION("A wide area centers without overflowing intermediate coordinates") {
         const auto dock = launcher::place_dock(launcher::Edge::top,
             {minimum, 0, maximum, 800}, 100, 50, 10);
         REQUIRE(dock.expanded == launcher::PixelRect{-51, 0, 49, 60});
+    }
+    SECTION("Sliding near either limit preserves size and clips padding before narrowing") {
+        const launcher::PixelRect area{minimum, minimum, maximum, maximum};
+        const auto dock = launcher::place_dock(launcher::Edge::bottom,
+            {minimum, minimum, maximum, maximum - 10}, 40, 10, 5, 1.0);
+        const auto canvas = launcher::dock_canvas(dock, 0.5);
+        REQUIRE(canvas == launcher::PixelRect{maximum - 40, maximum - 20, maximum, maximum - 5});
+        REQUIRE(launcher::dock_viewport(canvas, area, 12) ==
+                launcher::PixelRect{maximum - 52, maximum - 32, maximum, maximum});
+        REQUIRE(launcher::dock_viewport({minimum, minimum, minimum + 10, minimum + 20}, area, 12) ==
+                launcher::PixelRect{minimum, minimum, minimum + 22, minimum + 32});
     }
 }
 

@@ -17,6 +17,7 @@ import std;
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace launcher::app {
 
@@ -29,11 +30,13 @@ HRESULT Window::Impl::verify_icon_tooltips(bool expanded)
     if (tooltip_window_ == nullptr) {
         return fail("Smoke icon tooltips failed: native tooltip window unavailable.");
     }
-    const auto expected_count = expanded ? static_cast<std::size_t>(std::count_if(
-        icons_.begin(), icons_.end(), [](const IconVisual& icon) { return !icon.tooltip.empty(); })) : 0;
+    const auto expected_count = expanded ? std::ranges::count_if(icons_, [this](const IconVisual& icon) {
+        const auto rect = tooltip_rect(icon);
+        return !icon.tooltip.empty() && !IsRectEmpty(&rect);
+    }) : 0;
     const bool expected_active = expanded && expected_count != 0;
-    if (tooltip_tool_count_ != expected_count ||
-            static_cast<std::size_t>(SendMessageW(tooltip_window_, TTM_GETTOOLCOUNT, 0, 0)) != expected_count ||
+    if (!std::cmp_equal(tooltip_tool_count_, expected_count) ||
+            SendMessageW(tooltip_window_, TTM_GETTOOLCOUNT, 0, 0) != expected_count ||
             tooltip_active_ != expected_active || (!expected_active && IsWindowVisible(tooltip_window_))) {
         return fail("Smoke icon tooltips failed: tools survived collapse/suppression or did not rebuild.");
     }
@@ -60,7 +63,8 @@ HRESULT Window::Impl::verify_icon_tooltips(bool expanded)
     std::size_t long_labels = 0;
     for (std::size_t index = 0; index < icons_.size(); ++index) {
         const auto& icon = icons_[index];
-        const RECT expected = icon_client_px_rect(icon);
+        RECT expected = icon_client_px_rect(icon);
+        if (!IntersectRect(&expected, &expected, &client))  continue;
         std::vector<wchar_t> text(icon.tooltip.size() + 1, L'\0');
         TOOLINFOW tool{};
         tool.cbSize = sizeof(tool);
@@ -116,8 +120,8 @@ HRESULT Window::Impl::verify_icon_tooltips(bool expanded)
                     [point](const IconVisual& icon) { return contains(icon.bounds, point); })) { continue; }
             TTHITTESTINFOW hit{};
             hit.hwnd = window_;
-            hit.pt = {pixels(point.x * fit_scale_, dpi_) - render_offset_px_.x,
-                pixels(point.y * fit_scale_, dpi_) - render_offset_px_.y};
+            hit.pt = {pixels(point.x, dpi_) - render_offset_px_.x,
+                pixels(point.y, dpi_) - render_offset_px_.y};
             hit.ti.cbSize = sizeof(hit.ti);
             if (SendMessageW(tooltip_window_, TTM_HITTESTW, 0, reinterpret_cast<LPARAM>(&hit))) {
                 return fail("Smoke icon tooltips failed: a structural or empty cell acquired a label.");
@@ -143,6 +147,10 @@ HRESULT Window::Impl::verify_icon_clicks(bool expanded)
     for (std::size_t index = 0; index < icons_.size(); ++index) {
         const auto bounds = icon_client_px_rect(icons_[index]);
         const POINT point{(bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2};
+        if (!drawer_point(point)) {
+            if (icon_at(point))  return E_FAIL;
+            continue;
+        }
         const auto item_index = icons_[index].item_index;
         const auto& item = configuration_.tabs[active_tab_].items[item_index];
         const bool enabled = expanded && item.launch.has_value();
@@ -179,7 +187,8 @@ HRESULT Window::Impl::verify_icon_clicks(bool expanded)
         const auto menu = CreatePopupMenu();
         if (!menu) { return E_FAIL; }
         append_activation_commands(menu, item, true);
-        const bool valid_menu = GetMenuItemCount(menu) == static_cast<int>(item.launch.has_value() + item.shift_launch.has_value()) &&
+        const int commands = item.launch.has_value() + item.shift_launch.has_value();
+        const bool valid_menu = GetMenuItemCount(menu) == commands &&
             (GetMenuState(menu, kIconOpenCommand, MF_BYCOMMAND) != static_cast<UINT>(-1)) == item.launch.has_value() &&
             (GetMenuState(menu, kIconAlternateCommand, MF_BYCOMMAND) != static_cast<UINT>(-1)) == item.shift_launch.has_value();
         DestroyMenu(menu);
@@ -208,13 +217,16 @@ HRESULT Window::Impl::verify_tab_selection()
     const auto rows = layout_.rows;
     const auto position = effective_.edge_position;
     const auto client_point = [&](D2D1_POINT_2F point) {
-        return POINT{pixels(point.x * fit_scale_, dpi_) - render_offset_px_.x,
-            pixels(point.y * fit_scale_, dpi_) - render_offset_px_.y};
+        return POINT{pixels(point.x, dpi_) - render_offset_px_.x,
+            pixels(point.y, dpi_) - render_offset_px_.y};
+    };
+    const auto tab_center = [&](std::size_t index) {
+        const auto& bounds = tabs_[index].logical_bounds;
+        return client_point(layout_to_view_dip_point((bounds.left + bounds.right) * 0.5F,
+            (bounds.top + bounds.bottom) * 0.5F));
     };
     const auto click = [&](std::size_t index) {
-        const auto& bounds = tabs_[index].logical_bounds;
-        const auto point = client_point(layout_to_view_dip_point((bounds.left + bounds.right) * 0.5F,
-            (bounds.top + bounds.bottom) * 0.5F));
+        const auto point = tab_center(index);
         SendMessageW(window_, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(point.x, point.y));
         SendMessageW(window_, WM_LBUTTONUP, 0, MAKELPARAM(point.x, point.y));
     };
@@ -267,6 +279,18 @@ HRESULT Window::Impl::verify_tab_selection()
         peek_.set_menu_open(expanded);
         apply_state(true);
         for (std::size_t index = 0; index < configuration_.tabs.size(); ++index) {
+            const auto center = tab_center(index);
+            if (!drawer_point(center)) {
+                if (tab_at(center))  return E_FAIL;
+                // All pages are reachable when expanded. A retracted drawer
+                // offers only the visible part of the strip for direct clicks.
+                if (!expanded)  continue;
+                RECT client{};
+                if (!GetClientRect(window_, &client))  return E_FAIL;
+                placement_.scroll_by(center.x - client.right / 2, center.y - client.bottom / 2);
+                apply_state(true);
+                if (!drawer_point(tab_center(index)))  return E_FAIL;
+            }
             click(index);
             if (active_tab_ != index || FAILED(result = verify_page(expanded))) {
                 result = E_FAIL;
@@ -294,11 +318,12 @@ HRESULT Window::Impl::verify_tab_selection()
                 (first.right - first.left) * 0.5F);
             // Stay inside the rectangular bounds while outside the slope.
             // An exact corner can be excluded by rectangle hit testing alone.
-            // Skip only when fitting makes this cutout too small to sample
+            // Skip only when this cutout is too small to sample
             // reliably with native integer mouse coordinates.
-            if (slope * fit_scale_ * static_cast<float>(dpi_) / 96.0F >= 4.0F) {
+            if (slope * static_cast<float>(dpi_) / 96.0F >= 4.0F) {
                 const auto corner = client_point(layout_to_view_dip_point(first.left + slope * 0.25F,
                     first.top + (first.bottom - first.top) * 0.25F));
+                if (!drawer_point(corner))  continue;
                 bool gap = true;
                 if (window_bitmap_) {
                     // An extruded wall can fill the former flat-face cutout.
@@ -495,8 +520,12 @@ HRESULT Window::Impl::verify_tab_stacking()
             for (const float depth : {(bounds.top + bounds.bottom) * 0.5F,
                     (bounds.bottom + tab_depth_dip_) * 0.5F}) {
                 const auto physical = layout_to_view_dip_point(parallel, depth);
-                const POINT client{pixels(physical.x * fit_scale_, dpi_) - render_offset_px_.x,
-                    pixels(physical.y * fit_scale_, dpi_) - render_offset_px_.y};
+                const POINT client{pixels(physical.x, dpi_) - render_offset_px_.x,
+                    pixels(physical.y, dpi_) - render_offset_px_.y};
+                if (!drawer_point(client)) {
+                    if (tab_at(client))  valid = false;
+                    continue;
+                }
                 // Convert the rounded native mouse coordinate back into
                 // logical space before computing reference ownership.
                 D2D1::Matrix3x2F inverse = canvas_to_view_transform();
@@ -507,7 +536,7 @@ HRESULT Window::Impl::verify_tab_stacking()
                 std::optional<std::size_t> expected;
                 bool near_boundary = false;
                 const float wall_allowance = static_cast<float>(sheet_thickness_pixels()) * 1.5F;
-                const float tolerance = (1.5F + wall_allowance) * 96.0F / static_cast<float>(dpi_) / fit_scale_;
+                const float tolerance = (1.5F + wall_allowance) * 96.0F / static_cast<float>(dpi_);
                 for (std::size_t candidate = 0; candidate < tabs_.size(); ++candidate) {
                     const auto& head = tabs_[candidate].logical_bounds;
                     const float slope = std::min(tab_slope_dip_, (head.right - head.left) * 0.5F);
@@ -566,8 +595,8 @@ HRESULT Window::Impl::verify_hover(bool expanded)
     if (!settle_version_discovery()) { return E_FAIL; }
     const auto fail = [this](const char* message) { log_.write(message); clear_hover(); return E_FAIL; };
     const auto client = [this](float x, float y) {
-        return POINT{pixels(x * fit_scale_, dpi_) - render_offset_px_.x,
-            pixels(y * fit_scale_, dpi_) - render_offset_px_.y};
+        return POINT{pixels(x, dpi_) - render_offset_px_.x,
+            pixels(y, dpi_) - render_offset_px_.y};
     };
     const auto move = [this](POINT point) {
         SendMessageW(window_, WM_MOUSEMOVE, 0, MAKELPARAM(point.x, point.y));
@@ -575,6 +604,10 @@ HRESULT Window::Impl::verify_hover(bool expanded)
     const auto pixel = [this](POINT point, std::array<BYTE, 4>& value) {
         const WICRect rectangle{point.x, point.y, 1, 1};
         return window_bitmap_->CopyPixels(&rectangle, 4, 4, value.data());
+    };
+    const auto hover_bgra = [this]() -> std::array<BYTE, 4> {
+        const auto rgb = configuration_.tabs[active_tab_].colors.page.hover;
+        return {static_cast<BYTE>(rgb), static_cast<BYTE>(rgb >> 8), static_cast<BYTE>(rgb >> 16), 255};
     };
     // Optional artifact output for visual inspection; ordinary smoke runs
     // neither export files nor write to the desktop user's Pictures folder.
@@ -603,8 +636,12 @@ HRESULT Window::Impl::verify_hover(bool expanded)
         const auto center = client((bounds.left + bounds.right) * 0.5F, (bounds.top + bounds.bottom) * 0.5F);
         const auto gap = client(bounds.left - icon_gap_dip_ * 0.25F, (bounds.top + bounds.bottom) * 0.5F);
         const float padding = launcher::icon_hover_padding_px(effective_.icon_gap_px) *
-            96.0F / static_cast<float>(dpi_) / fit_scale_;
+            96.0F / static_cast<float>(dpi_);
         const auto frame_pixel = client(bounds.left - padding, (bounds.top + bounds.bottom) * 0.5F);
+        RECT viewport{};
+        GetClientRect(window_, &viewport);
+        if (!PtInRect(&viewport, center) || !PtInRect(&viewport, frame_pixel) ||
+                scroll_at(center) || scroll_at(frame_pixel) || scroll_at(gap))  continue;
         const bool test_gap = effective_.icon_gap_px >= 4;
         std::array<BYTE, 4> before{}, during{}, after{};
         if (test_gap && FAILED(pixel(frame_pixel, before))) { return E_FAIL; }
@@ -616,10 +653,7 @@ HRESULT Window::Impl::verify_hover(bool expanded)
         if (FAILED(result)) { return result; }
         if (launchable) {
             if (test_gap) {
-                const auto rgb = configuration_.tabs[active_tab_].colors.page.hover;
-                const std::array<BYTE, 4> expected{static_cast<BYTE>(rgb), static_cast<BYTE>(rgb >> 8),
-                    static_cast<BYTE>(rgb >> 16), 255};
-                if (FAILED(pixel(frame_pixel, during)) || during != expected) {
+                if (FAILED(pixel(frame_pixel, during)) || during != hover_bgra()) {
                     return fail("Smoke hover failed: palette color did not reach the requested frame width.");
                 }
             }
@@ -647,6 +681,7 @@ HRESULT Window::Impl::verify_hover(bool expanded)
         const auto point = layout_to_view_dip_point((bounds.left + bounds.right) * 0.5F,
             (bounds.top + bounds.bottom) * 0.5F);
         const auto hit = client(point.x, point.y);
+        if (!drawer_point(hit))  continue;
         move(hit);
         auto expected_tab = tab_at(hit);
         if (expected_tab == active_tab_) { expected_tab.reset(); }
@@ -661,9 +696,13 @@ HRESULT Window::Impl::verify_hover(bool expanded)
     update_hover(POINT{});
     menu_active_ = false;
     if (hovered_icon_ || hovered_tab_) { return fail("Smoke hover failed: context menu retained a highlight."); }
-    const auto source = std::find_if(icons_.begin(), icons_.end(), [this](const auto& icon) {
+    const auto source = std::find_if(icons_.begin(), icons_.end(), [&](const auto& icon) {
         const auto& item = configuration_.tabs[active_tab_].items[icon.item_index];
-        return item.launch || item.shift_launch;
+        if (!item.launch && !item.shift_launch)  return false;
+        const auto& b = icon.bounds;
+        const auto padding = launcher::icon_hover_padding_px(effective_.icon_gap_px) * 96.0F / static_cast<float>(dpi_);
+        return drawer_point(client((b.left + b.right) * 0.5F, (b.top + b.bottom) * 0.5F)) &&
+            drawer_point(client(b.left - padding, (b.top + b.bottom) * 0.5F));
     });
     if (expanded && source != icons_.end()) {
         const auto index = static_cast<std::size_t>(source - icons_.begin());
@@ -676,12 +715,10 @@ HRESULT Window::Impl::verify_hover(bool expanded)
         result = render();
         if (SUCCEEDED(result) && effective_.icon_gap_px >= 4) {
             const float padding = launcher::icon_hover_padding_px(effective_.icon_gap_px) *
-                96.0F / static_cast<float>(dpi_) / fit_scale_;
+                96.0F / static_cast<float>(dpi_);
             const auto point = client(source->bounds.left - padding, (source->bounds.top + source->bounds.bottom) * 0.5F);
-            const auto rgb = configuration_.tabs[active_tab_].colors.page.hover;
-            const std::array<BYTE, 4> expected{static_cast<BYTE>(rgb), static_cast<BYTE>(rgb >> 8), static_cast<BYTE>(rgb >> 16), 255};
             std::array<BYTE, 4> actual{};
-            if (FAILED(pixel(point, actual)) || actual != expected) { result = E_FAIL; }
+            if (FAILED(pixel(point, actual)) || actual != hover_bgra()) { result = E_FAIL; }
         }
         if (SUCCEEDED(result)) { result = export_frame(L"icon-menu-highlight.png"); }
         menu_icon_.reset();

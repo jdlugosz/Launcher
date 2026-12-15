@@ -480,7 +480,7 @@ target_sources(LauncherCore INTERFACE "$<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXEC
 add_dependencies(LauncherCore LauncherColorResources)
 target_link_libraries(LauncherCore PUBLIC LauncherOptions LauncherFileAccess tomlplusplus::tomlplusplus PRIVATE LauncherResources shell32 ole32)
 launcher_use_std_module(LauncherCore)
-jmd_use_modules(LauncherCore PUBLIC log)
+jmd_use_modules(LauncherCore PUBLIC log numeric)
 target_compile_definitions(LauncherCore PRIVATE LAUNCHER_USE_JMD_MODULES=1)
 
 # Cache stable SDK declarations privately, separately for each native target and
@@ -550,7 +550,7 @@ add_executable(Launcher WIN32
     src/main.cpp src/arguments.cpp src/application_reports.cpp src/default_drawer.cpp
     src/window.cpp src/window_layout.cpp src/window_display.cpp src/window_drawing.cpp src/layered_frame.cpp
     src/ambient_shadow.cpp
-    src/window_input.cpp src/window_items.cpp src/window_versions.cpp src/window_launch.cpp src/window_menus.cpp
+    src/window_input.cpp src/window_scroll.cpp src/window_items.cpp src/window_versions.cpp src/window_launch.cpp src/window_menus.cpp
     src/window_smoke.cpp src/window_smoke_input.cpp src/window_smoke_versions.cpp
     src/desktop_icons.cpp src/adjustments_dialog.cpp src/about_review_status.cpp src/updater_integration.cpp)
 target_compile_definitions(Launcher PRIVATE
@@ -812,6 +812,8 @@ set(ENV{TMPDIR} "$ENV{TEMP}")
     add_launcher_smoke_test(Launcher.ThicknessFittingSmoke 10
         --config "${CMAKE_CURRENT_SOURCE_DIR}/tests/thickness-fitting.toml")
     foreach(edge IN ITEMS left right top bottom)
+        add_launcher_smoke_test(Launcher.Scroll-${edge} 45 --preview-edge ${edge}
+            --config "${CMAKE_CURRENT_SOURCE_DIR}/tests/scroll.toml")
         if(edge STREQUAL "right")
             set(orientation_fixture "prism-reversed-right.toml")
         else()

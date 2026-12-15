@@ -16,6 +16,10 @@
 
 namespace launcher::inline icons {
 
+// Physical pixels after resizing. Even a full square fits WIC's UINT byte count.
+inline constexpr int max_icon_raster_side = 4096;
+static_assert(4ULL * max_icon_raster_side * max_icon_raster_side <= 64ULL * 1024 * 1024);
+
 struct IconGroupFrame final {
     UINT width;
     UINT height;

@@ -20,6 +20,25 @@ import std;
 
 using namespace launcher::app;
 
+TEST_CASE("Scrolled key shadows match a crop without allocating the whole sheet", "[shadows][scroll]")
+{
+    const std::array<ShadowEdge, 2> edges{{{{5, 5}, {100, 5}}, {{100, 5}, {100, 100}}}};
+    const auto full = key_shadow_mask(edges, 4, 1);
+    const RECT clip{83, 0, 104, 24};
+    const auto part = key_shadow_mask(edges, 4, 1, &clip);
+    REQUIRE(part.width == 21);
+    REQUIRE(part.height == 24);
+    for (int y = 0; y < part.height; ++y) {
+        for (int x = 0; x < part.width; ++x) {
+            CHECK(part.alpha[y * part.width + x] ==
+                full.alpha[(y + part.top - full.top) * full.width + x + part.left - full.left]);
+        }
+    }
+    const std::array<ShadowEdge, 2> huge{{{{0, 0}, {100000, 0}}, {{0, 0}, {0, 100000}}}};
+    const RECT middle{50000, 50000, 51000, 51000};
+    CHECK(key_shadow_mask(huge, 4, 1, &middle).alpha.empty());
+}
+
 TEST_CASE("Ambient contours turn all four corners at the same strength as the sides", "[shadows]")
 {
     for (const int scale : {1, 2}) {

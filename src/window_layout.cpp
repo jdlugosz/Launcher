@@ -16,6 +16,7 @@ import std;
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 
 namespace launcher::app {
@@ -62,7 +63,7 @@ D2D1_POINT_2F Window::Impl::view_to_canvas_vector(float x, float y) const noexce
 // - Page grid: configured (column, row) indices; flow is defined here.
 // - Layout DIPs: parallel to the dock edge, depth from tabs into the page.
 // - Canvas DIPs: upright drawing axes used by tab shapes and text.
-// - View DIPs: oriented full view, before fitting and collapsed clipping.
+// - View DIPs: oriented full view, before scrolling or retraction.
 // - Client pixels: native window-local coordinates after the viewport.
 // - Screen pixels: desktop coordinates, converted with ClientToScreen.
 D2D1_POINT_2F Window::Impl::layout_to_canvas_dip_point(float parallel, float depth) const noexcept
@@ -155,20 +156,18 @@ D2D1_RECT_F Window::Impl::tab_label_bounds(D2D1_RECT_F bounds) const noexcept
 
 float Window::Impl::sheet_thickness_dip() const noexcept
 {
-    // Thickness follows monitor DPI only. Undo the common fit transform so
-    // a change in icon/panel size cannot change the final physical width.
     const double density = static_cast<double>(dpi_) / 96.0;
-    return static_cast<float>(sheet_thickness_pixels() / (density * fit_scale_));
+    return static_cast<float>(sheet_thickness_pixels() / density);
 }
 
-long Window::Impl::sheet_thickness_pixels() const noexcept
+int Window::Impl::sheet_thickness_pixels() const noexcept
 {
     return std::lround(effective_.thickness_dip * static_cast<double>(dpi_) / 96.0);
 }
 
 int Window::Impl::prism_frame_padding_px() const noexcept
 {
-    return static_cast<int>(sheet_thickness_pixels()) * 4;
+    return sheet_thickness_pixels() * 4;
 }
 
 launcher::PixelRect Window::Impl::native_destination(launcher::DockState state) const noexcept
@@ -300,7 +299,7 @@ void Window::Impl::create_text_format()
     automatic_optical_size_ = automatic_optical;
 }
 
-void Window::Impl::calculate_layout(bool strict_fit)
+void Window::Impl::calculate_layout()
 {
     // Native tools retain pointers to the owned labels in icons_. Unregister
     // every tool before releasing or moving the corresponding drawing view.
@@ -310,7 +309,6 @@ void Window::Impl::calculate_layout(bool strict_fit)
     // the configured points and adjusting text at runtime behave alike.
     const float em = effective_.text_size_dip;
     tab_slope_dip_ = 0.5F * em;
-    tab_label_padding_dip_ = 0.75F * em;
     std::vector<float> label_widths;
     float line_height = effective_.text_size_dip;
     for (std::size_t index = 0; index < configuration_.tabs.size(); ++index) {
@@ -335,136 +333,101 @@ void Window::Impl::calculate_layout(bool strict_fit)
     const float depth = line_height + kTabVerticalPaddingEm * em + tab_baseline_inset_dip();
     const float horizontal_overlap = tab_slope_dip_;
     const float active_rise = kTabActiveRiseEm * em;
-    const RECT work = monitor_.information.rcWork;
     const float pixel_to_dip = 96.0F / static_cast<float>(dpi_);
-    const float available_parallel = static_cast<float>(vertical()
-        ? work.bottom - work.top : work.right - work.left) * pixel_to_dip;
-    const float available_depth = static_cast<float>(vertical()
-        ? work.right - work.left : work.bottom - work.top) * pixel_to_dip;
-    const float gap_dip = static_cast<float>(effective_.icon_gap_px) * pixel_to_dip;
-    if ((static_cast<float>(layout_.columns) + 1.0F) * gap_dip +
-            static_cast<float>(layout_.columns) * pixel_to_dip > available_parallel ||
-        (static_cast<float>(layout_.rows) + 1.0F) * gap_dip +
-            static_cast<float>(layout_.rows) * pixel_to_dip >= available_depth) {
-        throw launcher::ConfigError("The fixed icon spacing does not fit this display. "
-            "Reduce spacing or the grid dimensions.");
+    tab_label_padding_dip_ = 0.75F * em + sheet_thickness_dip();
+    const float wall = prism_outer_wall_dip();
+    // Later rows must not spend the earlier row's capital-letter room
+    // on a visible side wall. Reserve its projection plus one pixel of
+    // separation in the pitch, keeping the font and head depth intact.
+    const float edge_clearance = wall > 0.0F ? wall + pixel_to_dip : 0.0F;
+    const float row_step = depth - row_overlap + edge_clearance;
+    tabs_.clear();
+    tab_draw_order_.clear();
+    // Snap the icon and gap once. Scrolling changes only the visible rectangle.
+    const int icon_pixels = std::max(1, pixels(effective_.icon_size_dip, dpi_));
+    drawn_icon_size_dip_ = icon_pixels * pixel_to_dip;
+    icon_gap_dip_ = effective_.icon_gap_px * pixel_to_dip;
+    parallel_span_dip_ = static_cast<float>(layout_.columns) * drawn_icon_size_dip_ +
+        (static_cast<float>(layout_.columns) + 1.0F) * icon_gap_dip_;
+    panel_depth_dip_ = static_cast<float>(layout_.rows) * drawn_icon_size_dip_ +
+        (static_cast<float>(layout_.rows) + 1.0F) * icon_gap_dip_;
+    float parallel = 0.0F;
+    std::size_t row = 0;
+    for (std::size_t index = 0; index < configuration_.tabs.size(); ++index) {
+        const auto& tab = configuration_.tabs[index];
+        const std::wstring visible_label = utf16(index == active_tab_ || tab.short_name.empty()
+            ? tab.name : tab.short_name);
+        const float tab_span = std::min(parallel_span_dip_, std::max(3.75F * em,
+            label_widths[index] + 2.0F * tab_label_padding_dip_ + pixel_to_dip));
+        if (parallel > 0.0F && parallel + tab_span > parallel_span_dip_) {
+            ++row;
+            parallel = 0.0F;
+        }
+        tabs_.push_back(TabVisual{visible_label, &tab.colors,
+            {}, D2D1::RectF(parallel, active_rise + static_cast<float>(row) * row_step,
+                parallel + tab_span, active_rise + static_cast<float>(row) * row_step + depth), row});
+        parallel += std::max(tab_span - horizontal_overlap, tab_span * 0.5F);
     }
-    const auto build = [&](float candidate_scale) {
-        fit_scale_ = candidate_scale;
-        tab_label_padding_dip_ = 0.75F * em + sheet_thickness_dip();
-        const float wall = prism_outer_wall_dip();
-        // Later rows must not spend the earlier row's capital-letter room
-        // on a visible side wall. Reserve its projection plus one pixel of
-        // separation in the pitch, keeping the font and head depth intact.
-        const float edge_clearance = wall > 0.0F ? wall + pixel_to_dip / candidate_scale : 0.0F;
-        const float row_step = depth - row_overlap + edge_clearance;
-        tabs_.clear();
-        tab_draw_order_.clear();
-        // The drawing still uses its common fit transform. Inflate the
-        // canonical gap by its inverse, leaving an exact physical-pixel
-        // gap after fitting. Snap icon sizes and the panel/tab boundary
-        // to physical pixels so every cell edge shares that pixel grid.
-        const float rendered_icon_pixels = std::max(1.0F, std::floor(
-            effective_.icon_size_dip * candidate_scale / pixel_to_dip + 0.5F));
-        drawn_icon_size_dip_ = rendered_icon_pixels * pixel_to_dip / candidate_scale;
-        icon_gap_dip_ = gap_dip / candidate_scale;
-        parallel_span_dip_ = static_cast<float>(layout_.columns) * drawn_icon_size_dip_ +
-            (static_cast<float>(layout_.columns) + 1.0F) * icon_gap_dip_;
-        panel_depth_dip_ = static_cast<float>(layout_.rows) * drawn_icon_size_dip_ +
-            (static_cast<float>(layout_.rows) + 1.0F) * icon_gap_dip_;
-        float parallel = 0.0F;
-        std::size_t row = 0;
-        for (std::size_t index = 0; index < configuration_.tabs.size(); ++index) {
-            const auto& tab = configuration_.tabs[index];
-            const std::wstring visible_label = utf16(index == active_tab_ || tab.short_name.empty()
-                ? tab.name : tab.short_name);
-            const float tab_span = std::min(parallel_span_dip_, std::max(3.75F * em,
-                label_widths[index] + 2.0F * tab_label_padding_dip_ + pixel_to_dip / candidate_scale));
-            if (parallel > 0.0F && parallel + tab_span > parallel_span_dip_) {
-                ++row;
-                parallel = 0.0F;
-            }
-            tabs_.push_back(TabVisual{visible_label, &tab.colors,
-                {}, D2D1::RectF(parallel, active_rise + static_cast<float>(row) * row_step,
-                    parallel + tab_span, active_rise + static_cast<float>(row) * row_step + depth), row});
-            parallel += std::max(tab_span - horizontal_overlap, tab_span * 0.5F);
+    // One rise accommodates the taller active head; a second adds
+    // visible leading before its first overflow row. Further overflow
+    // rows retain the regular pitch instead of accumulating this gap.
+    const float inner_row_leading = row > 0 ? 2.0F * active_rise : 0.0F;
+    const float raw_tab_depth = active_rise + static_cast<float>(row) * row_step +
+        inner_row_leading + depth;
+    tab_depth_dip_ = std::ceil(raw_tab_depth / pixel_to_dip) * pixel_to_dip;
+    const auto selected_row = tabs_[active_tab_].row;
+    for (std::size_t index = 0; index < tabs_.size(); ++index) {
+        auto& tab = tabs_[index];
+        // Lift the selected row against the panel while keeping all
+        // other rows in their original relative order.
+        tab.row = tab.row == selected_row ? row :
+            tab.row - (tab.row > selected_row ? 1 : 0);
+        tab.logical_bounds.top = active_rise + static_cast<float>(tab.row) * row_step +
+            (tab.row == row ? inner_row_leading : 0.0F);
+        tab.logical_bounds.bottom = tab.logical_bounds.top + depth;
+        if (tab.row == row) {
+            tab.logical_bounds.bottom = tab_depth_dip_;
         }
-        // One rise accommodates the taller active head; a second adds
-        // visible leading before its first overflow row. Further overflow
-        // rows retain the regular pitch instead of accumulating this gap.
-        const float inner_row_leading = row > 0 ? 2.0F * active_rise : 0.0F;
-        const float raw_tab_depth = active_rise + static_cast<float>(row) * row_step +
-            inner_row_leading + depth;
-        tab_depth_dip_ = std::ceil(raw_tab_depth * candidate_scale / pixel_to_dip) *
-            pixel_to_dip / candidate_scale;
-        const auto selected_row = tabs_[active_tab_].row;
-        for (std::size_t index = 0; index < tabs_.size(); ++index) {
-            auto& tab = tabs_[index];
-            // Lift the selected row against the panel while keeping all
-            // other rows in their original relative order.
-            tab.row = tab.row == selected_row ? row :
-                tab.row - (tab.row > selected_row ? 1 : 0);
-            tab.logical_bounds.top = active_rise + static_cast<float>(tab.row) * row_step +
-                (tab.row == row ? inner_row_leading : 0.0F);
-            tab.logical_bounds.bottom = tab.logical_bounds.top + depth;
-            if (tab.row == row) {
-                tab.logical_bounds.bottom = tab_depth_dip_;
-            }
-            if (index == active_tab_) {
-                tab.logical_bounds.top -= active_rise;
-            }
+        if (index == active_tab_) {
+            tab.logical_bounds.top -= active_rise;
         }
-        // Stagger rows away from the page by half a sloped end per row.
-        // Preserve label widths and use one step that fits every row.
-        float row_stagger = tab_slope_dip_ * 0.5F;
-        for (const auto& tab : tabs_) {
-            const auto rows_from_page = row - tab.row;
-            if (rows_from_page > 0) {
-                row_stagger = std::min(row_stagger,
-                    std::max(0.0F, parallel_span_dip_ - tab.logical_bounds.right) /
-                        static_cast<float>(rows_from_page));
-            }
-        }
-        for (auto& tab : tabs_) {
-            const float offset = static_cast<float>(row - tab.row) * row_stagger;
-            tab.logical_bounds.left += offset;
-            tab.logical_bounds.right += offset;
-        }
-        // Inner rows cover the outer stems. Reverse only the overlap within
-        // each row, keeping the selected page in front and the labels in place.
-        const bool reverse = configuration_.appearance.reverse_stacking_order;
-        for (std::size_t index = 0; index < tabs_.size(); ++index) {
-            tab_draw_order_.push_back(reverse ? tabs_.size() - 1 - index : index);
-        }
-        std::stable_sort(tab_draw_order_.begin(), tab_draw_order_.end(),
-            [this](std::size_t first, std::size_t second) {
-                if (tabs_[first].row != tabs_[second].row) {
-                    return tabs_[first].row < tabs_[second].row;
-                }
-                return second == active_tab_ && first != active_tab_;
-            });
-        return parallel_span_dip_ * candidate_scale <= available_parallel + 0.001F &&
-            (panel_depth_dip_ + tab_depth_dip_) * candidate_scale <= available_depth + 0.001F;
-    };
-    if (!build(1.0F)) {
-        if (strict_fit) {
-            throw launcher::ConfigError("The configured grid and tabs do not fit this display. "
-                "Reduce icon size, spacing or the grid dimensions.");
-        }
-        float lower = std::min(1.0F, pixel_to_dip / effective_.icon_size_dip);
-        float upper = 1.0F;
-        if (!build(lower)) {
-            throw launcher::ConfigError("The fixed icon spacing and tab strip do not fit this "
-                "display even with one-pixel icons. Reduce spacing or the grid dimensions.");
-        }
-        for (unsigned iteration = 0; iteration < 24; ++iteration) {
-            const float middle = (lower + upper) * 0.5F;
-            if (build(middle)) { lower = middle; }
-            else { upper = middle; }
-        }
-        build(lower);
     }
+    // Stagger rows away from the page by half a sloped end per row.
+    // Preserve label widths and use one step that fits every row.
+    float row_stagger = tab_slope_dip_ * 0.5F;
+    for (const auto& tab : tabs_) {
+        const auto rows_from_page = row - tab.row;
+        if (rows_from_page > 0) {
+            row_stagger = std::min(row_stagger,
+                std::max(0.0F, parallel_span_dip_ - tab.logical_bounds.right) /
+                    static_cast<float>(rows_from_page));
+        }
+    }
+    for (auto& tab : tabs_) {
+        const float offset = static_cast<float>(row - tab.row) * row_stagger;
+        tab.logical_bounds.left += offset;
+        tab.logical_bounds.right += offset;
+    }
+    // Inner rows cover the outer stems. Reverse only the overlap within
+    // each row, keeping the selected page in front and the labels in place.
+    const bool reverse = configuration_.appearance.reverse_stacking_order;
+    for (std::size_t index = 0; index < tabs_.size(); ++index) {
+        tab_draw_order_.push_back(reverse ? tabs_.size() - 1 - index : index);
+    }
+    std::stable_sort(tab_draw_order_.begin(), tab_draw_order_.end(),
+        [this](std::size_t first, std::size_t second) {
+            if (tabs_[first].row != tabs_[second].row) {
+                return tabs_[first].row < tabs_[second].row;
+            }
+            return second == active_tab_ && first != active_tab_;
+        });
     const float total_depth = tab_depth_dip_ + panel_depth_dip_;
+    // One multiline label can make every tab row tall. Check the whole
+    // drawing, including the motion frame, before pixels() narrows to int.
+    const float extent_px = std::max(parallel_span_dip_, total_depth) * static_cast<float>(dpi_) / 96.0F;
+    if (extent_px + 2.0 * prism_frame_padding_px() > std::numeric_limits<int>::max()) {
+        throw launcher::ConfigError("dock: drawing exceeds native pixel dimensions");
+    }
     width_dip_ = vertical() ? total_depth : parallel_span_dip_;
     height_dip_ = vertical() ? parallel_span_dip_ : total_depth;
     panel_bounds_ = layout_to_view_dip_rect(D2D1::RectF(0.0F, tab_depth_dip_,

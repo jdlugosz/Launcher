@@ -184,6 +184,19 @@ half pixels rounding up. For example, 4.5 DIPs gives 5 pixels at 100%,
 6 at 125%, and 9 at 200%. The gap is independent of text and icon scale.
 Moving to another monitor recalculates the gap from the saved DIP value.
 
+## Scroll a large drawer
+
+If the expanded drawer extends beyond the monitor's work area, a red stripe
+marks each edge with more content beyond it. Click the arrow or the stripe
+to move one grid cell in that direction. The last step stops at the end.
+For a cell larger than the visible area, each step leaves some overlap.
+
+The tabs and icons move together. For example, on a top dock, scroll up
+to see the far rows of icons and back down to see the tabs. Retracting the
+drawer brings the selected tab back into view. Scrolling leaves your
+settings unchanged. To see more at once, reduce icon size or spacing in
+**Adjust sizes...**. Enlarging icons keeps the tab text at its chosen size.
+
 ## Save live adjustments
 
 Choose **Adjust sizes...** to preview text scale, icon and panel scale, spacing
@@ -198,7 +211,7 @@ the edited dock.
 point. **OK** saves and closes. **Cancel** returns to the last applied
 settings. **Reset sizes** restores 100% scales and the base
 spacing, thickness, and shadows. It leaves the base file and the dock position as they
-were. If a preview cannot fit, Launcher keeps the previous valid values.
+were. The summary indicates when the drawer needs scrolling.
 
 Settings are saved beside the selected profile. `Studio.toml`, for example,
 uses `Studio.runtime.toml`. The runtime text and icon scales multiply the base

@@ -18,16 +18,28 @@ struct PixelRect {
     bool operator==(const PixelRect&) const = default;
 };
 
+struct PixelOffset {
+    int x = 0;
+    int y = 0;
+    bool operator==(const PixelOffset&) const = default;
+};
+
 struct DockPlacement {
     PixelRect expanded;
     PixelRect collapsed;
     PixelRect collapsed_tabs;
+
+    // Physical screen axes on every edge. The origin selects a rectangle
+    // in the full drawing, independently of the reveal animation.
+    PixelOffset origin;
+    PixelOffset limit;
+    void reveal_tabs(Edge edge) noexcept;
+    void scroll_by(int dx, int dy) noexcept;
 };
 
 // parallel_span follows the chosen edge. panel_depth excludes tab_depth.
-// collapsed is the shifted full drawing canvas. The native collapsed HWND
-// uses collapsed_tabs as its compact viewport, retaining its monitor's DPI.
-// Throws ConfigError for nonpositive sizes, insufficient space, or overflow.
+// Bound the sliding canvas to the work area. Start with the tab strip and
+// the beginning of the first row visible. Reject invalid or unrepresentable sizes.
 DockPlacement place_dock(Edge edge, PixelRect work_area,
                          int parallel_span, int panel_depth, int tab_depth,
                          double position = 0.5);

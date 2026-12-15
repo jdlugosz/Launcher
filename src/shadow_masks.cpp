@@ -100,7 +100,8 @@ void shade_ambient(std::span<BYTE> mask, int width, int radius, double strength)
     }
 }
 
-KeyShadowMask key_shadow_mask(std::span<const ShadowEdge> edges, int thickness, double strength)
+KeyShadowMask key_shadow_mask(std::span<const ShadowEdge> edges, int thickness, double strength,
+    const RECT* clip)
 {
     assert(thickness >= 0 && strength >= 0 && strength <= 4);
     if (edges.empty() || !thickness || !strength)  return {};
@@ -108,18 +109,21 @@ KeyShadowMask key_shadow_mask(std::span<const ShadowEdge> edges, int thickness, 
     // or at its endpoint, so the whole profile turns the corner together.
     const float radius = 2.25F * thickness;
     const float inverse_square = 1.0F / (radius * radius);
-    const auto bounds = [radius](ShadowEdge edge) -> RECT {
+    const auto bounds = [radius, clip](ShadowEdge edge) -> RECT {
         const auto [a, b] = edge;
-        return {static_cast<LONG>(std::floor(std::min(a.x, b.x) - radius)),
+        RECT strip{static_cast<LONG>(std::floor(std::min(a.x, b.x) - radius)),
             static_cast<LONG>(std::floor(std::min(a.y, b.y) - radius)),
             static_cast<LONG>(std::ceil(std::max(a.x, b.x) + radius)),
             static_cast<LONG>(std::ceil(std::max(a.y, b.y) + radius))};
+        if (clip)  IntersectRect(&strip, &strip, clip);
+        return strip;
     };
     RECT box{};
     for (const auto edge : edges) {
         const auto strip = bounds(edge);
         UnionRect(&box, &box, &strip);
     }
+    if (IsRectEmpty(&box))  return {};
     KeyShadowMask mask{box.left, box.top, box.right - box.left, box.bottom - box.top, {}};
     mask.alpha.resize(static_cast<std::size_t>(mask.width) * mask.height);
     const float peak = static_cast<float>(255 * 0.22 * strength);

@@ -29,10 +29,20 @@ RECT Window::Impl::icon_client_px_rect(const IconVisual& icon) const noexcept
     // Icons have already been rotated back upright within their cells.
     // Native tools use those same physical client-pixel bounds; their text
     // is drawn by Windows and therefore remains upright on every edge.
-    return {pixels(icon.bounds.left * fit_scale_, dpi_) - render_offset_px_.x,
-        pixels(icon.bounds.top * fit_scale_, dpi_) - render_offset_px_.y,
-        pixels(icon.bounds.right * fit_scale_, dpi_) - render_offset_px_.x,
-        pixels(icon.bounds.bottom * fit_scale_, dpi_) - render_offset_px_.y};
+    return {pixels(icon.bounds.left, dpi_) - render_offset_px_.x,
+        pixels(icon.bounds.top, dpi_) - render_offset_px_.y,
+        pixels(icon.bounds.right, dpi_) - render_offset_px_.x,
+        pixels(icon.bounds.bottom, dpi_) - render_offset_px_.y};
+}
+
+RECT Window::Impl::tooltip_rect(const IconVisual& icon) const noexcept
+{
+    RECT bounds = icon_client_px_rect(icon);
+    if (placement_.limit == PixelOffset{})  return bounds;
+    RECT client{};
+    GetClientRect(window_, &client);
+    IntersectRect(&bounds, &bounds, &client);
+    return bounds;
 }
 
 bool Window::Impl::icon_tooltips_permitted() const noexcept
@@ -109,7 +119,8 @@ void Window::Impl::sync_icon_tooltips()
         tool.uFlags = TTF_SUBCLASS | TTF_TRANSPARENT;
         tool.hwnd = window_;
         tool.uId = static_cast<UINT_PTR>(index + 1);
-        tool.rect = icon_client_px_rect(icon);
+        tool.rect = tooltip_rect(icon);
+        if (IsRectEmpty(&tool.rect))  continue;
         tool.hinst = instance_;
         tool.lpszText = icon.tooltip.data();
         if (!SendMessageW(tooltip_window_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool))) {
@@ -123,24 +134,25 @@ void Window::Impl::sync_icon_tooltips()
     SendMessageW(tooltip_window_, TTM_ACTIVATE, tooltip_active_, 0);
 }
 
-// Undo viewport clipping/fitting and DPI scaling; leave orientation applied
+// Undo the viewport translation and DPI scaling; leave orientation applied
 // because icon and tab hit bounds are stored in full-view DIPs.
 D2D1_POINT_2F Window::Impl::client_px_to_view_dip_point(POINT client) const noexcept
 {
-    const float scale = 96.0F / static_cast<float>(dpi_) / fit_scale_;
+    const float scale = 96.0F / static_cast<float>(dpi_);
     return D2D1::Point2F(static_cast<float>(client.x + render_offset_px_.x) * scale,
         static_cast<float>(client.y + render_offset_px_.y) * scale);
 }
 
 std::optional<std::size_t> Window::Impl::tab_at(POINT client) const noexcept
 {
+    if (!drawer_point(client))  return std::nullopt;
     if (hidden_to_taskbar_ || peek_.state() == launcher::DockState::suppressed || tabs_.empty()) {
         return std::nullopt;
     }
     auto point = client_px_to_view_dip_point(client);
     // Native regions and alpha coverage describe pixels. Test their
     // centers so a one-pixel wall does not fall on a rounded face edge.
-    const float half_pixel = 0.5F * 96.0F / static_cast<float>(dpi_) / fit_scale_;
+    const float half_pixel = 0.5F * 96.0F / static_cast<float>(dpi_);
     point.x += half_pixel;
     point.y += half_pixel;
     if (contains(panel_bounds_, point)) { return std::nullopt; }
@@ -218,6 +230,7 @@ bool Window::Impl::select_tab(std::size_t index)
 
 bool Window::Impl::blank_panel_point(POINT client) const noexcept
 {
+    if (!drawer_point(client))  return false;
     if (peek_.state() != launcher::DockState::expanded) {
         return false;
     }
@@ -228,7 +241,7 @@ bool Window::Impl::blank_panel_point(POINT client) const noexcept
 
 std::optional<std::size_t> Window::Impl::icon_at(POINT client) const noexcept
 {
-    if (!icon_tooltips_permitted()) { return std::nullopt; }
+    if (!icon_tooltips_permitted() || !drawer_point(client))  return std::nullopt;
     const auto point = client_px_to_view_dip_point(client);
     for (std::size_t index = 0; index < icons_.size(); ++index) {
         if (contains(icons_[index].bounds, point)) { return index; }
@@ -306,8 +319,8 @@ bool Window::Impl::rebuild_view(const launcher::RuntimeAdjustments& candidate,
     const auto old_family = resolved_font_family_;
     const bool old_typographic = typographic_font_family_;
     const bool old_automatic_optical = automatic_optical_size_;
-    const std::array<float, 10> old_dimensions{{width_dip_, height_dip_,
-        parallel_span_dip_, panel_depth_dip_, tab_depth_dip_, fit_scale_,
+    const std::array<float, 9> old_dimensions{{width_dip_, height_dip_,
+        parallel_span_dip_, panel_depth_dip_, tab_depth_dip_,
         tab_slope_dip_, tab_label_padding_dip_, drawn_icon_size_dip_, icon_gap_dip_}};
     const auto old_panel = panel_bounds_;
     const auto old_placement = placement_;
@@ -321,7 +334,7 @@ bool Window::Impl::rebuild_view(const launcher::RuntimeAdjustments& candidate,
         active_tab_ = selected_tab;
         create_text_format();
         calculate_layout();
-        update_placement(false);
+        update_placement();
         load_icons();
         if (std::any_of(icons_.begin(), icons_.end(),
                 [](const IconVisual& icon) { return !icon.image; })) {
@@ -361,11 +374,10 @@ bool Window::Impl::rebuild_view(const launcher::RuntimeAdjustments& candidate,
     parallel_span_dip_ = old_dimensions[2];
     panel_depth_dip_ = old_dimensions[3];
     tab_depth_dip_ = old_dimensions[4];
-    fit_scale_ = old_dimensions[5];
-    tab_slope_dip_ = old_dimensions[6];
-    tab_label_padding_dip_ = old_dimensions[7];
-    drawn_icon_size_dip_ = old_dimensions[8];
-    icon_gap_dip_ = old_dimensions[9];
+    tab_slope_dip_ = old_dimensions[5];
+    tab_label_padding_dip_ = old_dimensions[6];
+    drawn_icon_size_dip_ = old_dimensions[7];
+    icon_gap_dip_ = old_dimensions[8];
     panel_bounds_ = old_panel;
     placement_ = old_placement;
     tabs_ = std::move(old_tabs);
@@ -388,11 +400,8 @@ std::wstring Window::Impl::adjustment_description() const
         << L"Text: " << effective_.text_size_dip * 0.75F << L" pt, " << resolved_font_family_
         << L"\r\nIcons: " << (follows_desktop ? L"" : L"set at ") << effective_.icon_size_dip << L" DIP"
         << (follows_desktop ? L" (follows desktop: " : L" (desktop: ") << desktop_icons_.size_dip << L" DIP)";
-    const float drawn_icon_dip = drawn_icon_size_dip_ * fit_scale_;
-    if (pixels(drawn_icon_dip, dpi_) < pixels(effective_.icon_size_dip, dpi_)) {
-        const double fitted_percent = 100.0 * runtime_.icon_scale * drawn_icon_dip / effective_.icon_size_dip;
-        text << L"\r\nIcon scale clamped at " << std::setprecision(fitted_percent < 1.0 ? 2 : 0)
-            << fitted_percent << L"% to fit on this monitor.";
+    if (placement_.limit != PixelOffset{}) {
+        text << L"\r\nUse the red arrows to scroll the drawer.";
     }
     text << std::defaultfloat << std::setprecision(6)
         << L"\r\nIcon/edge spacing: " << effective_.icon_spacing_dip << L" DIP; drawn: " << effective_.icon_gap_px << L" px"
@@ -511,7 +520,7 @@ void Window::Impl::update_drag()
     }
     runtime_.edge_position = position;
     effective_.edge_position = position;
-    update_placement(false, false);
+    update_placement(false);
     apply_state(true);
 }
 
@@ -534,7 +543,7 @@ void Window::Impl::finish_drag(bool commit)
     if (!commit) {
         runtime_ = original;
         effective_.edge_position = runtime_.edge_position.value_or(configuration_.dock.position);
-        update_placement(false);
+        update_placement();
         apply_state(true);
     }
     log_.write(commit ? "Edge drag saved." : "Edge drag canceled.");

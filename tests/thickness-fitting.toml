@@ -1,7 +1,7 @@
 # Launcher (testing) - tests/thickness-fitting.toml
 # <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
 
-# Deliberately taller than the display: the page fits, its thickness does not scale.
+# Deliberately taller than the display. Keep the requested icon size and thickness.
 schema_version = 1
 colors = "light"
 

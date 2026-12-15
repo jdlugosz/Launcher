@@ -55,7 +55,8 @@ The snapshot copies the actual window image (before the menu opens, if used), pr
 the selected page, current expanded/collapsed view, physical-pixel dimensions,
 transparent gaps and partial-opacity shadows. Other windows, the desktop,
 tooltips, and the menu are absent. A partly visible sliding frame is captured as
-shown, including the current screen-edge clipping. The snapshot includes the
+shown, including the current screen-edge clipping. An expanded snapshot
+includes any visible red scroll controls. The snapshot includes the
 ambient shadow inside the dock window bounds. Use the command-line preview
 for the full spread outside those bounds.
 
@@ -81,7 +82,10 @@ are not source dependencies or checked-in deliverables.
 
 The script uses the same prism renderer as the interactive dock.
 Both include the side walls and soft exterior shadows in a transparent frame;
-the exported image includes the full silhouette without monitor-edge clipping.
+the exported image includes the full silhouette without monitor-edge clipping
+or scroll controls. Full exports above 67,108,864 pixels including padding
+are refused before allocating the bitmap. The live drawer draws only the
+visible area and can scroll across larger layouts.
 
 To choose the executable explicitly:
 

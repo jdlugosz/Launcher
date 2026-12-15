@@ -51,9 +51,12 @@ HRESULT Window::Impl::render_preview(const std::filesystem::path& path, std::siz
     const int padding = prism_frame_padding_px() +
         (effective_.outer_shadow_scale > 0 ? AmbientShadow::padding(dpi_) : 0);
     render_offset_px_ = {-padding, -padding};
-    const UINT width = static_cast<UINT>(std::max(1, pixels(width_dip_ * fit_scale_, dpi_)) + 2 * padding);
-    const UINT height = static_cast<UINT>(std::max(1, pixels(height_dip_ * fit_scale_, dpi_)) + 2 * padding);
-    HRESULT result = wic_factory_->CreateBitmap(width, height, GUID_WICPixelFormat32bppPBGRA,
+    const auto size = bitmap_size(pixels(width_dip_, dpi_), pixels(height_dip_, dpi_), padding);
+    // Preview exports include the complete page, unlike the monitor-sized
+    // live frame. Reject impractically large exports before WIC allocates.
+    constexpr UINT max_pixels = 64u * 1024 * 1024;
+    if (size.width > max_pixels / size.height)  return E_OUTOFMEMORY;
+    HRESULT result = wic_factory_->CreateBitmap(size.width, size.height, GUID_WICPixelFormat32bppPBGRA,
         WICBitmapCacheOnLoad, preview_bitmap_.GetAddressOf());
     if (SUCCEEDED(result)) { result = render(); }
     if (SUCCEEDED(result) && effective_.outer_shadow_scale > 0) {
@@ -70,9 +73,7 @@ HRESULT Window::Impl::create_device_resources()
     if (preview_bitmap_ && drawing_target_) { return S_OK; }
     RECT client{};
     if (!GetClientRect(window_, &client)) { return HRESULT_FROM_WIN32(GetLastError()); }
-    const auto size = D2D1::SizeU(
-        static_cast<UINT32>(std::max<LONG>(1, client.right - client.left)),
-        static_cast<UINT32>(std::max<LONG>(1, client.bottom - client.top)));
+    const auto size = bitmap_size(client.right - client.left, client.bottom - client.top);
     if (!preview_bitmap_) {
         if (window_bitmap_ && drawing_target_) {
             const auto cached = drawing_target_->GetPixelSize();
@@ -169,6 +170,22 @@ HRESULT Window::Impl::polygon_geometry(std::span<const D2D1_POINT_2F> points, Co
     return result;
 }
 
+// Bound the mask before allocation. Casters live in unrotated canvas pixels,
+// so map the visible rectangle back through the quarter turn on side docks.
+PixelRect Window::Impl::shadow_clip() const noexcept
+{
+    const auto size = drawing_target_->GetPixelSize();
+    const int x = render_offset_px_.x, y = render_offset_px_.y;
+    const int right = x + static_cast<int>(size.width), bottom = y + static_cast<int>(size.height);
+    const int depth = pixels(panel_depth_dip_ + tab_depth_dip_, dpi_);
+    const int span = pixels(parallel_span_dip_, dpi_);
+    switch (configuration_.dock.edge) {
+    case Edge::left:  return {span - bottom, x, span - y, right};
+    case Edge::right: return {y, depth - right, bottom, depth - x};
+    default:          return {x, y, right, bottom};
+    }
+}
+
 HRESULT Window::Impl::prepare_surface(std::size_t index)
 {
     const auto& tab = tabs_[index];
@@ -188,7 +205,8 @@ HRESULT Window::Impl::prepare_surface(std::size_t index)
     const auto& ramp = active ? tab.colors->page.gradient : tab.colors->tab.gradient;
     const bool same_outline = std::equal(outline.begin(), outline.end(), cached.outline.begin(), cached.outline.end(),
         [](D2D1_POINT_2F first, D2D1_POINT_2F second) { return first.x == second.x && first.y == second.y; });
-    if (!cached.brush || !same_outline || cached.stops != ramp) {
+    const auto clip = shadow_clip();
+    if (!cached.brush || !same_outline || cached.stops != ramp || cached.shadow_clip != clip) {
         const auto started = std::chrono::steady_clock::now();
         std::vector<D2D1_GRADIENT_STOP> stops;
         stops.reserve(ramp.size());
@@ -212,6 +230,7 @@ HRESULT Window::Impl::prepare_surface(std::size_t index)
         }
         if (FAILED(result)) { return result; }
         SurfaceCache prepared;
+        prepared.shadow_clip = clip;
         prepared.brush = std::move(candidate);
         prepared.outline = std::move(outline);
         prepared.stops = ramp;
@@ -256,7 +275,7 @@ HRESULT Window::Impl::prepare_prism(SurfaceCache& surface)
     const auto direction = prism_view_direction();
     const auto extrusion = view_to_canvas_vector(direction.x * thickness, direction.y * thickness);
     const auto clean = color_rgb(surface.stops.front().rgb);
-    const float scale = fit_scale_ * static_cast<float>(dpi_) / 96.0F;
+    const float scale = static_cast<float>(dpi_) / 96.0F;
     const auto pixel_point = [scale](D2D1_POINT_2F p) { return D2D1::Point2F(p.x * scale, p.y * scale); };
     std::vector<ShadowEdge> casters;
     // Classify in view coordinates so the same two adjacent walls are
@@ -281,7 +300,9 @@ HRESULT Window::Impl::prepare_prism(SurfaceCache& surface)
             surface.walls.push_back({std::move(wall_geometry), D2D1::ColorF(clean.r * shade, clean.g * shade, clean.b * shade)});
         }
     }
-    const auto mask = key_shadow_mask(casters, thickness_px, effective_.tab_shadow_scale);
+    const auto& bounds = surface.shadow_clip;
+    const RECT clip{bounds.left, bounds.top, bounds.right, bounds.bottom};
+    const auto mask = key_shadow_mask(casters, thickness_px, effective_.tab_shadow_scale, &clip);
     if (mask.alpha.empty())  return S_OK;
     surface.shadow_bounds = D2D1::RectF(mask.left / scale, mask.top / scale,
         (mask.left + mask.width) / scale, (mask.top + mask.height) / scale);
@@ -326,7 +347,7 @@ HRESULT Window::Impl::draw_prism(std::size_t index)
     }
     outline_->SetColor(color_rgb(tabs_[index].colors->outline));
     if (sheet_thickness_pixels() > 0) {
-        drawing_target_->DrawGeometry(face_geometry.Get(), outline_.Get(), 96.0F / (static_cast<float>(dpi_) * fit_scale_));
+        drawing_target_->DrawGeometry(face_geometry.Get(), outline_.Get(), 96.0F / static_cast<float>(dpi_));
     }
     draw_tab_label(tabs_[index]);
     return S_OK;
@@ -360,8 +381,7 @@ HRESULT Window::Impl::render()
 D2D1::Matrix3x2F Window::Impl::frame_viewport_transform() const noexcept
 {
     const float pixel_to_dip = 96.0F / static_cast<float>(dpi_);
-    return D2D1::Matrix3x2F::Scale(fit_scale_, fit_scale_) *
-        D2D1::Matrix3x2F::Translation(-static_cast<float>(render_offset_px_.x) * pixel_to_dip,
+    return D2D1::Matrix3x2F::Translation(-static_cast<float>(render_offset_px_.x) * pixel_to_dip,
             -static_cast<float>(render_offset_px_.y) * pixel_to_dip);
 }
 
@@ -389,7 +409,7 @@ void Window::Impl::draw_icon_hover()
     if (!index || *index >= icons_.size()) { return; }
     const auto& bounds = icons_[*index].bounds;
     const float padding = launcher::icon_hover_padding_px(effective_.icon_gap_px) *
-        96.0F / static_cast<float>(dpi_) / fit_scale_;
+        96.0F / static_cast<float>(dpi_);
     const auto fill = D2D1::RectF(bounds.left - padding, bounds.top - padding,
         bounds.right + padding, bounds.bottom + padding);
     const float radius = std::min(3.0F, drawn_icon_size_dip_ * 0.125F);
@@ -401,7 +421,7 @@ void Window::Impl::draw_version_choices_badge(const IconVisual& icon)
 {
     // The badge stays upright with the artwork on every dock edge.
     const float extent = std::min(icon.bounds.right - icon.bounds.left, icon.bounds.bottom - icon.bounds.top);
-    const float pixel = 96.0F / static_cast<float>(dpi_) / fit_scale_;
+    const float pixel = 96.0F / static_cast<float>(dpi_);
     const float outset = effective_.icon_gap_px >= 1 ? pixel : 0.0F;
     const float left = icon.bounds.left - outset;
     const float top = icon.bounds.top - outset;
@@ -413,7 +433,7 @@ void Window::Impl::draw_version_choices_badge(const IconVisual& icon)
     const float center_x = (badge.left + badge.right) * 0.5F;
     const float center_y = (badge.top + badge.bottom) * 0.5F;
     // Preserve the rectangle's proportions while keeping the dots legible
-    // at small sizes. The height limit also covers extreme fitting scales.
+    // at small sizes.
     const float dot_radius = std::min(extent * 0.046875F, std::max(extent * 0.0234375F, pixel));
     for (int dot = -1; dot <= 1; ++dot) {
         const auto center = D2D1::Point2F(center_x + static_cast<float>(dot) * extent * 0.09375F, center_y);
@@ -453,6 +473,7 @@ HRESULT Window::Impl::render_frame()
     drawing_target_->SetTransform(viewport);
     draw_icon_hover();
     draw_icons();
+    if (window_bitmap_)  draw_scroll_controls();
     const HRESULT draw_result = drawing_target_->EndDraw();
     if (FAILED(draw_result)) { return draw_result; }
     if (FAILED(surfaces)) { return surfaces; }

@@ -21,6 +21,7 @@ import std;
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace launcher::app {
 
@@ -156,6 +157,7 @@ HRESULT Window::Impl::smoke_test()
     if (SUCCEEDED(result)) { result = verify_window_icons(); }
     if (SUCCEEDED(result)) { result = verify_surface_cache(); }
     if (SUCCEEDED(result)) { result = verify_snapshot_copy(); }
+    if (SUCCEEDED(result)) { result = verify_scrolling(); }
     if (SUCCEEDED(result)) {
         result = verify_tab_metrics();
     }
@@ -233,6 +235,86 @@ HRESULT Window::Impl::smoke_test()
         log_.result("Smoke test draw failed", result);
     }
     return result;
+}
+
+HRESULT Window::Impl::verify_scrolling()
+{
+    if (pixels(drawn_icon_size_dip_, dpi_) != std::max(1, pixels(effective_.icon_size_dip, dpi_))) {
+        log_.write("Smoke scroll failed: icon size changed to fit the window.");
+        return E_FAIL;
+    }
+    if (placement_.limit == PixelOffset{})  return S_OK;
+    const auto original = placement_;
+    const auto launches = smoke_launch_count_;
+    const auto chirps = smoke_chirp_count_;
+    const auto tab = active_tab_;
+    const auto frame = window_bitmap_;
+    const auto fail = [this](const char* detail) {
+        log_.write("Smoke scroll failed: ", detail);
+        return E_FAIL;
+    };
+    const auto click = [&](POINT pt) {
+        SendMessageW(window_, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(pt.x, pt.y));
+        SendMessageW(window_, WM_LBUTTONUP, 0, MAKELPARAM(pt.x, pt.y));
+    };
+    const auto red = [&](LONG x, LONG y) {
+        std::array<BYTE, 4> pixel{};
+        WICRect sample{x, y, 1, 1};
+        return SUCCEEDED(window_bitmap_->CopyPixels(&sample, 4, 4, pixel.data())) &&
+            pixel == std::array<BYTE, 4>{0x25, 0x1A, 0xD5, 255};
+    };
+    int moves = 0;
+    const auto controls = scroll_controls();
+    for (const auto& control : controls) {
+        const auto& bar = control.bar;
+        if (IsRectEmpty(&bar))  continue;
+        const auto& button = control.button;
+        const POINT center{(button.left + button.right) / 2, (button.top + button.bottom) / 2};
+        if (!red(bar.left, bar.top) || !red(bar.right - 1, bar.bottom - 1) ||
+                scroll_at(center) != control.edge || icon_at(center) || tab_at(center) ||
+                blank_panel_point(center))  return fail("stripe endpoints or control ownership");
+        const auto before = placement_.origin;
+        const auto previous = render_offset_px_;
+        click(center);
+        const auto dx = placement_.origin.x - before.x, dy = placement_.origin.y - before.y;
+        const bool horizontal = control.edge == Edge::left || control.edge == Edge::right;
+        const bool forwards = control.edge == Edge::right || control.edge == Edge::bottom;
+        const auto extent = horizontal ? original.expanded.right - original.expanded.left :
+            original.expanded.bottom - original.expanded.top;
+        const auto start = horizontal ? before.x : before.y;
+        const auto limit = horizontal ? original.limit.x : original.limit.y;
+        const int step = pixels(drawn_icon_size_dip_, dpi_) + effective_.icon_gap_px;
+        const auto moved = (horizontal ? dx : dy) * (forwards ? 1 : -1);
+        const auto remaining = forwards ? limit - start : start;
+        if ((horizontal ? dy : dx) != 0 || moved <= 0 || moved > step ||
+                (step + pixels(48, dpi_) <= extent && moved != std::min(step, remaining)) ||
+                render_offset_px_.x - previous.x != dx ||
+                render_offset_px_.y - previous.y != dy || frame.Get() != window_bitmap_.Get() ||
+                !verify_native_state(DockState::expanded) || FAILED(verify_icon_tooltips(true))) {
+            return fail("button did not translate the existing viewport and tooltip rectangles");
+        }
+        ++moves;
+    }
+    if (!moves || launches != smoke_launch_count_ || chirps != smoke_chirp_count_ ||
+            active_tab_ != tab || pressed_icon_ || drag_)  return fail("unexpected action");
+    // Visit the opposite corner directly, including the unlabelled stretch
+    // beyond the final tab. Retraction must restore a reachable tab head.
+    placement_.origin = {placement_.limit.x - original.origin.x, placement_.limit.y - original.origin.y};
+    position_dock_frame(1);
+    const auto expanded = peek_;
+    peek_ = PeekController(true);
+    apply_state(true);
+    const auto& head = tabs_[tab].logical_bounds;
+    const auto point = layout_to_view_dip_point((head.left + head.right) / 2, (head.top + head.bottom) / 2);
+    const POINT handle{pixels(point.x, dpi_) - render_offset_px_.x, pixels(point.y, dpi_) - render_offset_px_.y};
+    RECT client{};
+    if (!GetClientRect(window_, &client) || !PtInRect(&client, handle) || tab_at(handle) != tab ||
+            scroll_at(handle) || !verify_native_state(DockState::collapsed))  return fail("lost collapsed handle");
+    placement_ = original;
+    peek_ = expanded;
+    apply_state(true);
+    log_.write("Smoke scroll passed: requested size, continuous bars, screen-axis buttons, tooltip translation, tab recovery.");
+    return S_OK;
 }
 
 HRESULT Window::Impl::verify_dock_motion()
@@ -313,27 +395,25 @@ HRESULT Window::Impl::verify_prism_frame()
     if ((GetWindowLongPtrW(window_, GWL_EXSTYLE) & WS_EX_LAYERED) == 0) { return E_FAIL; }
     // Probe a straight visible page wall, away from tabs, corners and their
     // shadows. Its opaque pixels must stop at the snapped extrusion width.
-    const auto page = D2D1::RectF(panel_bounds_.left * fit_scale_, panel_bounds_.top * fit_scale_,
-        panel_bounds_.right * fit_scale_, panel_bounds_.bottom * fit_scale_);
-    const LONG edge = vertical() ? pixels(page.bottom, dpi_) - render_offset_px_.y
+    const auto page = panel_bounds_;
+    const int edge = vertical() ? pixels(page.bottom, dpi_) - render_offset_px_.y
         : pixels(page.right, dpi_) - render_offset_px_.x;
-    const LONG middle = vertical() ? pixels((page.left + page.right) * 0.5F, dpi_) - render_offset_px_.x
+    const int middle = vertical() ? pixels((page.left + page.right) * 0.5F, dpi_) - render_offset_px_.x
         : pixels((page.top + page.bottom) * 0.5F, dpi_) - render_offset_px_.y;
-    const LONG thickness = sheet_thickness_pixels();
+    const int thickness = sheet_thickness_pixels();
     UINT width = 0;
     UINT height = 0;
     HRESULT result = window_bitmap_->GetSize(&width, &height);
     if (FAILED(result)) { return result; }
-    const LONG end = static_cast<LONG>(vertical() ? height : width);
     // A dock filling the monitor can legitimately meet the work-area clip.
-    if (edge < 0 || middle < 0 || edge + thickness >= end ||
-            middle >= static_cast<LONG>(vertical() ? width : height)) { return S_OK; }
+    if (edge < 0 || middle < 0 || std::cmp_greater_equal(edge + thickness, vertical() ? height : width) ||
+            std::cmp_greater_equal(middle, vertical() ? width : height)) { return S_OK; }
     HRGN region = CreateRectRgn(0, 0, 0, 0);
     if (!region) { return E_OUTOFMEMORY; }
     if (GetWindowRgn(window_, region) == ERROR) { DeleteObject(region); return E_FAIL; }
-    for (LONG offset = 0; offset <= thickness; ++offset) {
-        const LONG x = vertical() ? middle : edge + offset;
-        const LONG y = vertical() ? edge + offset : middle;
+    for (int offset = 0; offset <= thickness; ++offset) {
+        const int x = vertical() ? middle : edge + offset;
+        const int y = vertical() ? edge + offset : middle;
         WICRect sample{x, y, 1, 1};
         std::array<BYTE, 4> pixel{};
         result = window_bitmap_->CopyPixels(&sample, 4, 4, pixel.data());
@@ -482,7 +562,7 @@ HRESULT Window::Impl::verify_thickness_dialog()
             return false;
         }
         const double value = candidate.thickness_dip.value_or(-1);
-        const double physical = sheet_thickness_dip() * fit_scale_ * static_cast<float>(dpi_) / 96.0F;
+        const double physical = sheet_thickness_dip() * static_cast<float>(dpi_) / 96.0F;
         if (std::abs(physical - std::round(value * static_cast<double>(dpi_) / 96.0)) > 0.001) {
             failed = true;
         }
@@ -523,8 +603,7 @@ HRESULT Window::Impl::verify_thickness_dialog()
             log_.write("Smoke failed: icon size tracking label disagrees with the profile.");
             failed = true;
         }
-        const bool icon_clamped = pixels(drawn_icon_size_dip_ * fit_scale_, dpi_) < pixels(effective_.icon_size_dip, dpi_);
-        if (description.contains(L"% to fit on this monitor.") != icon_clamped) { failed = true; }
+        if (description.contains(L"red arrows") != (placement_.limit != PixelOffset{})) { failed = true; }
         if (test_dialog) {
             if (checked_dpi != GetDpiForWindow(test_dialog)) {
                 checked_dpi = GetDpiForWindow(test_dialog);
@@ -684,8 +763,9 @@ HRESULT Window::Impl::verify_window_icons()
         ICONINFO information{};
         if (icon == nullptr || !GetIconInfo(icon, &information)) { return E_FAIL; }
         BITMAP bitmap{};
+        constexpr int bitmap_bytes = sizeof(bitmap);
         const bool valid = information.hbmColor != nullptr &&
-            GetObjectW(information.hbmColor, static_cast<int>(sizeof(bitmap)), &bitmap) == static_cast<int>(sizeof(bitmap)) &&
+            GetObjectW(information.hbmColor, bitmap_bytes, &bitmap) == bitmap_bytes &&
             bitmap.bmWidth == GetSystemMetricsForDpi(use_small ? SM_CXSMICON : SM_CXICON, dpi_) &&
             bitmap.bmHeight == GetSystemMetricsForDpi(use_small ? SM_CYSMICON : SM_CYICON, dpi_);
         if (information.hbmColor != nullptr) { DeleteObject(information.hbmColor); }
@@ -747,7 +827,7 @@ bool Window::Impl::verify_native_state(launcher::DockState expected)
 
 HRESULT Window::Impl::verify_grid_spacing()
 {
-    const double to_pixels = static_cast<double>(dpi_) * fit_scale_ / 96.0;
+    const double to_pixels = static_cast<double>(dpi_) / 96.0;
     const double expected_gap = std::round(effective_.icon_spacing_dip * dpi_ / 96.0);
     const auto cell = [&](std::size_t column, std::size_t row) {
         return grid_cell_view_dip_bounds(column, row);
@@ -801,7 +881,7 @@ HRESULT Window::Impl::verify_grid_spacing()
     }
     log_.write("Smoke pixel spacing: gap-px=", std::to_string(effective_.icon_gap_px),
         "; gap-dip=", std::to_string(effective_.icon_spacing_dip),
-        "; dpi=", std::to_string(dpi_), "; fit-scale=", std::to_string(fit_scale_),
+        "; dpi=", std::to_string(dpi_), "; scroll-x=", std::to_string(placement_.origin.x), "; scroll-y=", std::to_string(placement_.origin.y),
         "; maximum-error-px=", std::to_string(maximum_error), ".");
     if (maximum_error > 0.01 || icon_index != icons_.size()) {
         log_.write("Smoke pixel spacing failed: cell/edge gaps or native pixel alignment differ.");
@@ -813,7 +893,7 @@ HRESULT Window::Impl::verify_grid_spacing()
 HRESULT Window::Impl::verify_grid_screen_order()
 {
     if (!vertical()) { return S_OK; }
-    const double to_pixels = static_cast<double>(dpi_) * fit_scale_ / 96.0;
+    const double to_pixels = static_cast<double>(dpi_) / 96.0;
     const float step = drawn_icon_size_dip_ + icon_gap_dip_;
     const auto& items = configuration_.tabs[active_tab_].items;
     std::vector<std::optional<std::pair<std::size_t, float>>> previous(layout_.rows);
@@ -848,10 +928,10 @@ HRESULT Window::Impl::verify_grid_screen_order()
         }
         preceding = std::pair{placement.column, center_y};
         if (peek_.state() == launcher::DockState::expanded) {
-            const POINT center{pixels(center_x * fit_scale_, dpi_) - render_offset_px_.x,
-                pixels(center_y * fit_scale_, dpi_) - render_offset_px_.y};
+            const POINT center{pixels(center_x, dpi_) - render_offset_px_.x,
+                pixels(center_y, dpi_) - render_offset_px_.y};
             const auto hit = icon_at(center);
-            if (!hit || icons_[*hit].item_index != placement.item_index) {
+            if (hit.has_value() != drawer_point(center) || (hit && icons_[*hit].item_index != placement.item_index)) {
                 log_.write("Smoke vertical grid order failed: native icon center selected a different item.");
                 return E_FAIL;
             }
@@ -936,10 +1016,10 @@ HRESULT Window::Impl::verify_tab_metrics()
     const float padding = kTabVerticalPaddingEm * effective_.text_size_dip + baseline_inset;
     const float nominal_depth = line_height + padding;
     const float active_rise = kTabActiveRiseEm * effective_.text_size_dip;
-    const double to_pixels = static_cast<double>(dpi_) * fit_scale_ / 96.0;
+    const double to_pixels = static_cast<double>(dpi_) / 96.0;
     // Only the panel-facing row gains the fractional pixel needed to
     // align the strip boundary. Every label must retain its line box and
-    // font-relative breathing room through DPI changes and grid fitting.
+    // font-relative breathing room through DPI changes.
     const float snap_allowance = 1.0F / static_cast<float>(to_pixels);
     float minimum_cap_gap = std::numeric_limits<float>::infinity();
     float minimum_descender_gap = std::numeric_limits<float>::infinity();
@@ -1041,7 +1121,7 @@ HRESULT Window::Impl::verify_tab_metrics()
         "; nominal-row-px=", std::to_string(nominal_depth * to_pixels),
         "; first-tab-px=", std::to_string((first.bottom - first.top) * to_pixels),
         "; dpi=", std::to_string(dpi_),
-        "; fit-scale=", std::to_string(fit_scale_), ".");
+        "; scroll-x=", std::to_string(placement_.origin.x), "; scroll-y=", std::to_string(placement_.origin.y), ".");
     return S_OK;
 }
 
@@ -1074,8 +1154,8 @@ HRESULT Window::Impl::verify_drawing_recovery()
         result = render();
         if (FAILED(result)) { return result; }
         const auto repaired = drawing_target_->GetPixelSize();
-        if (repaired.width != static_cast<UINT32>(client.right - client.left) ||
-                repaired.height != static_cast<UINT32>(client.bottom - client.top)) {
+        if (!std::cmp_equal(repaired.width, client.right - client.left) ||
+                !std::cmp_equal(repaired.height, client.bottom - client.top)) {
             log_.write("Smoke drawing recovery failed: stale backbuffer did not match the native client.");
             return E_FAIL;
         }
@@ -1241,8 +1321,8 @@ HRESULT Window::Impl::verify_snapshot_copy()
     result = snapshot->GetSize(&width, &height);
     if (FAILED(result)) { return result; }
     RECT client{};
-    if (!GetClientRect(window_, &client) || width != static_cast<UINT>(client.right) ||
-            height != static_cast<UINT>(client.bottom) || !width || height > UINT_MAX / 4 / width) { return E_FAIL; }
+    if (!GetClientRect(window_, &client) || !std::cmp_equal(width, client.right) ||
+            !std::cmp_equal(height, client.bottom) || !width || height > UINT_MAX / 4 / width) { return E_FAIL; }
     const UINT size = width * height * 4;
     std::vector<BYTE> copied(size);
     std::vector<BYTE> expected(size);
@@ -1253,7 +1333,7 @@ HRESULT Window::Impl::verify_snapshot_copy()
             : window_bitmap_->CopyPixels(nullptr, width * 4, size, expected.data());
     }
     if (effective_.outer_shadow_scale > 0 && expansion_ > 0) {
-        const int intensity = static_cast<int>(std::lround(expansion_ * 255));
+        const int intensity = std::lround(expansion_ * 255);
         for (UINT y = 0; y < height; ++y) {
             for (UINT x = 0; x < width; ++x) {
                 auto& a = expected[(y * width + x) * 4 + 3];

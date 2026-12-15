@@ -17,6 +17,7 @@ import std;
 
 #include <algorithm>
 #include <format>
+#include <iterator>
 #include <stdexcept>
 #include <tuple>
 
@@ -161,7 +162,7 @@ std::optional<Monitor> Window::Impl::select_monitor(bool initial, bool allow_fal
     const SettingsDisplay* numbered_display = nullptr;
     std::wstring requested;
     if (requested_number) {
-        if (*requested_number > 0 && static_cast<std::uint64_t>(*requested_number) <= displays.size()) {
+        if (*requested_number > 0 && *requested_number <= std::ssize(displays)) {
             numbered_display = &displays[static_cast<std::size_t>(*requested_number - 1)];
             requested = numbered_display->source_name;
         }
@@ -213,25 +214,29 @@ std::optional<Monitor> Window::Impl::select_monitor(bool initial, bool allow_fal
     return *selected;
 }
 
-void Window::Impl::update_placement(bool strict_fit, bool log_placement)
+void Window::Impl::update_placement(bool log_placement)
 {
-    const RECT work = monitor_.information.rcWork;
-    if (strict_fit && fit_scale_ < 0.999F) {
-        throw launcher::ConfigError("The configured grid and tabs do not fit the selected "
-            "display at its current DPI. Reduce the grid dimensions or icon size.");
-    }
-    const int parallel = std::max(1, pixels(parallel_span_dip_ * fit_scale_, dpi_));
-    int panel_depth = std::max(1, pixels(panel_depth_dip_ * fit_scale_, dpi_));
-    const int tab_depth = std::max(1, pixels(tab_depth_dip_ * fit_scale_, dpi_));
-    const int available_depth_pixels = vertical()
-        ? work.right - work.left : work.bottom - work.top;
-    panel_depth = std::min(panel_depth, available_depth_pixels - tab_depth);
-    placement_ = launcher::place_dock(configuration_.dock.edge, pixel_rect(work),
+    const auto work = pixel_rect(monitor_.information.rcWork);
+    const int parallel = std::max(1, pixels(parallel_span_dip_, dpi_));
+    const int panel_depth = std::max(1, pixels(panel_depth_dip_, dpi_));
+    const int tab_depth = std::max(1, pixels(tab_depth_dip_, dpi_));
+    auto next = launcher::place_dock(configuration_.dock.edge, work,
         parallel, panel_depth, tab_depth, effective_.edge_position);
+    // Keep the visible stretch of the tab strip when switching tabs. On
+    // the left edge tab order starts at the bottom, so preserve that distance.
+    if (configuration_.dock.edge == launcher::Edge::left) {
+        next.scroll_by(0, placement_.origin.y - placement_.limit.y);
+    } else if (vertical()) {
+        next.scroll_by(0, placement_.origin.y);
+    } else {
+        next.scroll_by(placement_.origin.x, 0);
+    }
+    placement_ = next;
+    reveal_active_tab();
     if (log_placement) {
         log_.write("Dock placement: display=", utf8(monitor_.information.szDevice),
             "; edge=", edge_name(configuration_.dock.edge), "; dpi=",
-            std::to_string(dpi_), "; fit-scale=", std::to_string(fit_scale_),
+            std::to_string(dpi_), std::format("; scroll range={} x {} px", placement_.limit.x, placement_.limit.y),
             std::format("; icon spacing={} DIP ({} px).", effective_.icon_spacing_dip, effective_.icon_gap_px));
     }
 }
@@ -247,15 +252,15 @@ void Window::Impl::cancel_motion() noexcept
 void Window::Impl::cache_motion_frame()
 {
     if (motion_frame_) { return; }
-    // Draw the full sheet once. Animation only crops and transfers these
-    // pixels, so icon decoding and Direct2D shading stay off the timer path.
+    // Cache one expanded viewport. Motion crops this bounded image even
+    // when the full drawer is much larger than the monitor.
     discard_device_resources();
     const auto saved_offset = render_offset_px_;
     const int padding = prism_frame_padding_px();
-    render_offset_px_ = {-padding, -padding};
-    const UINT width = static_cast<UINT>(placement_.expanded.right - placement_.expanded.left + 2 * padding);
-    const UINT height = static_cast<UINT>(placement_.expanded.bottom - placement_.expanded.top + 2 * padding);
-    HRESULT result = wic_factory_->CreateBitmap(width, height, GUID_WICPixelFormat32bppPBGRA,
+    render_offset_px_ = {placement_.origin.x - padding, placement_.origin.y - padding};
+    const auto& frame = placement_.expanded;
+    const auto size = bitmap_size(frame.right - frame.left, frame.bottom - frame.top, padding);
+    HRESULT result = wic_factory_->CreateBitmap(size.width, size.height, GUID_WICPixelFormat32bppPBGRA,
         WICBitmapCacheOnLoad, preview_bitmap_.ReleaseAndGetAddressOf());
     if (SUCCEEDED(result)) { result = render(); }
     if (SUCCEEDED(result) && effective_.outer_shadow_scale > 0) {
@@ -276,9 +281,11 @@ void Window::Impl::position_dock_frame(double expansion)
     const auto canvas = launcher::dock_canvas(placement_, expansion);
     const auto destination = launcher::dock_viewport(canvas,
         pixel_rect(monitor_.information.rcWork), prism_frame_padding_px());
-    render_offset_px_ = {destination.left - canvas.left, destination.top - canvas.top};
+    const auto dx = destination.left - canvas.left;
+    const auto dy = destination.top - canvas.top;
+    render_offset_px_ = {placement_.origin.x + dx, placement_.origin.y + dy};
     const int padding = prism_frame_padding_px();
-    motion_crop_ = {render_offset_px_.x + padding, render_offset_px_.y + padding,
+    motion_crop_ = {dx + padding, dy + padding,
         destination.right - destination.left, destination.bottom - destination.top};
     // Every intermediate viewport stays inside the selected display's work area.
     arranging_ = true;
@@ -339,6 +346,7 @@ void Window::Impl::apply_state(bool force)
         ShowWindow(window_, SW_HIDE);
     } else {
         const bool expanded = state == launcher::DockState::expanded;
+        if (!expanded)  reveal_active_tab();
         const auto duration = expanded ? configuration_.dock.reveal_duration_ms : configuration_.dock.hide_duration_ms;
         const bool animate = changed && !force && !smoke_mode_ && !restart_pending_ &&
             !interaction_hold_ && !menu_active_ && applied_state_ &&
@@ -920,27 +928,17 @@ void Window::Impl::refresh_display()
             effective_ = launcher::resolve_effective_settings(configuration_, runtime_, baseline.size_dip, dpi_);
         }
         calculate_layout();
-        update_placement(false);
+        update_placement();
     } catch (const launcher::ConfigError& error) {
-        // A valid fixed gap may become impossible after losing a display or
-        // receiving a smaller work area. Explain this before closing rather
-        // than silently exiting or reducing the requested spacing.
         display_layout_failed_ = true;
         cancel_timer();
         cancel_pointer_tracking();
         remove_hooks();
-        log_.write("Display layout cannot fit; showing restart guidance: ", error.what());
+        log_.write("Display layout failed: ", error.what());
         if (!smoke_mode_ && window_ != nullptr) {
-            const std::wstring text = L"The launcher cannot fit on the selected display after "
-                L"the display or work area changed.\n\nIcon and panel-edge spacing is fixed at " +
-                std::format(L"{} DIPs ({} pixels).\n", effective_.icon_spacing_dip, effective_.icon_gap_px) +
-                utf16(error.what()) +
-                L"\n\nChoose another display or reduce the grid dimensions in:\n" +
-                config_path_.wstring() +
-                L"\n\nTo reduce spacing, edit icon_spacing_dip in the runtime adjustments "
-                L"file if it contains a saved override:\n" + runtime_path_.wstring() +
-                L"\nOtherwise edit icon_spacing_dip in the configuration above."
-                L"\n\nRestart Launcher after editing.";
+            const std::wstring text = L"Launcher could not update the display layout.\n\n" +
+                utf16(error.what()) + L"\n\nCheck the settings in:\n" + config_path_.wstring() +
+                L"\n" + runtime_path_.wstring() + L"\n\nRestart Launcher after editing.";
             // The hidden 1x1 owner is already on the selected display.
             // Activation is limited to this actual failure notification.
             MessageBoxW(window_, text.c_str(), L"Launcher display layout",

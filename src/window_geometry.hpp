@@ -6,7 +6,10 @@
 #include "launcher/windows_pch.hpp"
 #include "launcher/dock.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cassert>
+#include <climits>
 
 namespace launcher::app {
 
@@ -32,6 +35,17 @@ inline int pixels(float dip, UINT dpi) noexcept
 inline launcher::PixelRect pixel_rect(RECT rectangle) noexcept
 {
     return {rectangle.left, rectangle.top, rectangle.right, rectangle.bottom};
+}
+
+// WIC and Direct2D need a nonempty unsigned size. The content and the
+// combined border each fit in int, but their sum may need the extra bit.
+inline D2D1_SIZE_U bitmap_size(int width, int height, int padding = 0) noexcept
+{
+    assert(padding >= 0 && padding <= INT_MAX / 2);
+    const auto extent = [border = 2u * padding](int dimension) {
+        return static_cast<UINT>(std::max(1, dimension)) + border;
+    };
+    return {extent(width), extent(height)};
 }
 
 inline const char* edge_name(launcher::Edge edge) noexcept

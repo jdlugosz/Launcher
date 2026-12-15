@@ -23,8 +23,10 @@ milestone sections below record decisions from earlier implementations.
   and cell positions rotate together, while icon bitmaps remain upright within
   those cells. The bottom edge keeps upright, horizontal tab labels.
 - Rows and columns are global to all tabs, with automatic counting available.
-  Automatic dimensions normally use the largest tab. Per-tab sizing may be
-  added as an option.
+  Automatic dimensions normally use the largest tab. The future design for
+  [multiple pages per tab](multiple-pages-design.md) explores keeping that
+  shared grid while splitting a large collection across pages. It also
+  considers variable row counts as a separate option.
 - Items are sequential. A spacer consumes one cell. A break advances to the
   next row in row-major flow or next column in column-major flow. A break at
   an existing boundary is a no-op; a trailing break does not grow the grid.
@@ -67,10 +69,9 @@ milestone sections below record decisions from earlier implementations.
   factors multiply their base values. Runtime spacing overrides the base gap.
   Reset sizes restores the base gap, thickness, shadow strengths and identity
   runtime text/icon factors, preserving the position and base factors.
-  Keep the snapped gap when fitting oversized content. Reject a layout if
-  the gaps alone cannot fit. An invalid live preview restores the previous
-  valid sizes. Use the same fitting policy in native smoke tests
-  and verify inter-icon gaps plus all four outer margins.
+  Preserve the requested icon size, text size and snapped gap when the
+  drawer exceeds the work area. Scroll the whole drawer, including the tabs.
+  An invalid live preview restores the previous valid sizes.
 - Express nominal tab text as `appearance.text_size_pt`, defaulting to 9
   points. Request the generic Segoe UI Variable typographic family at weight
   600, enable automatic optical sizing, and fall back to Segoe UI when the
@@ -377,7 +378,7 @@ order unless `appearance.reverse_stacking_order` reverses it. Always paint
 the active tab last. Hit testing follows the reverse paint order, and
 the native window region uses the same complete head/body outline. Preserve
 that order and geometry when an adjustment or page update rolls back. This
-logical behavior follows the existing edge rotations and DPI fitting.
+logical behavior follows the existing edge rotations and monitor DPI.
 
 `Launcher.TabStackingSmoke` uses seven inert tabs with unequal widths and four
 partly filled rows. Native selection checks exercise every page expanded and
@@ -414,6 +415,14 @@ states. Windows chooses a window's monitor from its
 [bounding rectangle](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-monitorfromwindow);
 clipping a large window that extends onto a differently scaled neighbor would
 not reliably keep the intended DPI.
+
+The expanded window shows at most one work area of the full drawing. Keep
+the scroll origin in physical screen coordinates. Apply it to the stationary
+Direct2D drawing, its inverse hit tests and the cached reveal frame. Crop
+that frame separately for animation. A red stripe runs along each clipped
+edge with a centered arrow in client coordinates. Draw these controls last
+and hit-test them first. Retract to the active tab even when the visible part
+of a wide page has no tabs. Scrolling never changes the grid or saved position.
 
 Use cancellable hover and leave delays, pause hiding during the native menu,
 and preserve keyboard focus during pointer-driven transitions. Suppress the

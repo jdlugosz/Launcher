@@ -8,27 +8,27 @@ import std;
 #endif
 
 #include "launcher/dock.hpp"
+#include "launcher/jmd_numeric.hpp"
 
 #include <algorithm>
 #include <cstdint>
 #include <cmath>
-#include <limits>
+#include <utility>
 
 namespace launcher {
 namespace {
 
-PixelRect checked_rect(std::int64_t left, std::int64_t top,
-                       std::int64_t right, std::int64_t bottom) {
-    constexpr auto minimum = std::numeric_limits<int>::min();
-    constexpr auto maximum = std::numeric_limits<int>::max();
-    const auto fits = [](std::int64_t coordinate) {
-        return coordinate >= minimum && coordinate <= maximum;
-    };
-    if (!fits(left) || !fits(top) || !fits(right) || !fits(bottom)) {
+int checked_coordinate(std::int64_t coordinate) {
+    if (!std::in_range<int>(coordinate)) {
         throw ConfigError("dock: placement exceeds native coordinate limits");
     }
-    return {static_cast<int>(left), static_cast<int>(top),
-            static_cast<int>(right), static_cast<int>(bottom)};
+    return static_cast<int>(coordinate);
+}
+
+PixelRect checked_rect(std::int64_t left, std::int64_t top,
+                       std::int64_t right, std::int64_t bottom) {
+    return {checked_coordinate(left), checked_coordinate(top),
+            checked_coordinate(right), checked_coordinate(bottom)};
 }
 
 } // namespace
@@ -43,10 +43,9 @@ DockPlacement place_dock(Edge edge, PixelRect work_area,
     if (!horizontal && edge != Edge::left && edge != Edge::right) {
         throw ConfigError("dock: invalid display edge");
     }
-    const auto left = static_cast<std::int64_t>(work_area.left);
-    const auto top = static_cast<std::int64_t>(work_area.top);
-    const auto right = static_cast<std::int64_t>(work_area.right);
-    const auto bottom = static_cast<std::int64_t>(work_area.bottom);
+    // Two valid screen coordinates can be more than INT_MAX pixels apart.
+    const std::int64_t left = work_area.left, right = work_area.right;
+    const std::int64_t top = work_area.top, bottom = work_area.bottom;
     const auto width = right - left;
     const auto height = bottom - top;
     if (width <= 0 || height <= 0) {
@@ -55,59 +54,83 @@ DockPlacement place_dock(Edge edge, PixelRect work_area,
     if (parallel_span <= 0 || panel_depth <= 0 || tab_depth <= 0) {
         throw ConfigError("dock: parallel span, panel depth, and tab depth must be positive");
     }
-    const auto depth = static_cast<std::int64_t>(panel_depth) + tab_depth;
-    if (depth > std::numeric_limits<int>::max()) {
+    int full_depth;
+    if (jmd::ckd_add(&full_depth, panel_depth, tab_depth)) {
         throw ConfigError("dock: total depth exceeds native window-size limits");
     }
     const auto available_parallel = horizontal ? width : height;
     const auto available_depth = horizontal ? height : width;
-    if (parallel_span > available_parallel || depth > available_depth) {
-        throw ConfigError("dock: configured grid and tabs do not fit the display work area");
-    }
+    const auto span = jmd::min_extent(parallel_span, available_parallel);
+    const auto depth = jmd::min_extent(full_depth, available_depth);
+    const int across = parallel_span - span;
+    const int inward = full_depth - depth;
+    const PixelOffset limit = horizontal ? PixelOffset{across, inward} : PixelOffset{inward, across};
+    // A strip can itself be deeper than the monitor. Keep it scrollable
+    // while expanded even when there is no room for a reveal animation.
+    tab_depth = std::min(tab_depth, depth);
+    panel_depth = depth - tab_depth;
 
     const auto start = (horizontal ? left : top) + static_cast<std::int64_t>(
-        std::floor(static_cast<double>(available_parallel - parallel_span) * position));
-    const auto end = start + parallel_span;
+        std::floor(static_cast<double>(available_parallel - span) * position));
+    const auto end = start + span;
     switch (edge) {
     case Edge::top:
         return {checked_rect(start, top, end, top + depth),
                 checked_rect(start, top - panel_depth, end, top + tab_depth),
-                checked_rect(start, top, end, top + tab_depth)};
+                checked_rect(start, top, end, top + tab_depth), {0, inward}, limit};
     case Edge::bottom:
         return {checked_rect(start, bottom - depth, end, bottom),
                 checked_rect(start, bottom - tab_depth, end, bottom + panel_depth),
-                checked_rect(start, bottom - tab_depth, end, bottom)};
+                checked_rect(start, bottom - tab_depth, end, bottom), {}, limit};
     case Edge::left:
         return {checked_rect(left, start, left + depth, end),
                 checked_rect(left - panel_depth, start, left + tab_depth, end),
-                checked_rect(left, start, left + tab_depth, end)};
+                checked_rect(left, start, left + tab_depth, end), {inward, across}, limit};
     case Edge::right:
         return {checked_rect(right - depth, start, right, end),
                 checked_rect(right - tab_depth, start, right + panel_depth, end),
-                checked_rect(right - tab_depth, start, right, end)};
+                checked_rect(right - tab_depth, start, right, end), {}, limit};
     }
     throw ConfigError("dock: invalid display edge");
 }
 
+void DockPlacement::reveal_tabs(Edge edge) noexcept {
+    switch (edge) {
+    case Edge::top:    origin.y = limit.y; break;
+    case Edge::bottom: origin.y = 0; break;
+    case Edge::left:   origin.x = limit.x; break;
+    case Edge::right:  origin.x = 0; break;
+    }
+}
+
+void DockPlacement::scroll_by(int dx, int dy) noexcept {
+    origin.x += std::clamp(dx, -origin.x, limit.x - origin.x);
+    origin.y += std::clamp(dy, -origin.y, limit.y - origin.y);
+}
+
 PixelRect dock_canvas(const DockPlacement& placement, double expansion) noexcept {
-    const auto coordinate = [expansion](int collapsed, int expanded) {
-        return static_cast<int>(std::lround(std::lerp(static_cast<double>(collapsed),
-            static_cast<double>(expanded), std::clamp(expansion, 0.0, 1.0))));
+    const auto coordinate = [t = std::clamp(expansion, 0.0, 1.0)](double collapsed, double expanded) {
+        return std::lround(std::lerp(collapsed, expanded, t));
     };
     const int left = coordinate(placement.collapsed.left, placement.expanded.left);
     const int top = coordinate(placement.collapsed.top, placement.expanded.top);
     // Round the origin once. Independently rounding opposite edges can add a
     // pixel when a negative-coordinate monitor straddles a half-pixel step.
-    return {left, top,
-        static_cast<int>(static_cast<std::int64_t>(left) + placement.expanded.right - placement.expanded.left),
-        static_cast<int>(static_cast<std::int64_t>(top) + placement.expanded.bottom - placement.expanded.top)};
+    // place_dock bounds both dimensions and both endpoints of the slide.
+    const int width = placement.expanded.right - placement.expanded.left;
+    const int height = placement.expanded.bottom - placement.expanded.top;
+    return {left, top, left + width, top + height};
 }
 
 PixelRect dock_viewport(PixelRect canvas, PixelRect work_area, int padding) noexcept {
-    return {static_cast<int>(std::max<std::int64_t>(work_area.left, static_cast<std::int64_t>(canvas.left) - padding)),
-        static_cast<int>(std::max<std::int64_t>(work_area.top, static_cast<std::int64_t>(canvas.top) - padding)),
-        static_cast<int>(std::min<std::int64_t>(work_area.right, static_cast<std::int64_t>(canvas.right) + padding)),
-        static_cast<int>(std::min<std::int64_t>(work_area.bottom, static_cast<std::int64_t>(canvas.bottom) + padding))};
+    const auto start = [padding](std::int64_t edge, std::int64_t bound) {
+        return static_cast<int>(std::max(edge - padding, bound));
+    };
+    const auto end = [padding](std::int64_t edge, std::int64_t bound) {
+        return static_cast<int>(std::min(edge + padding, bound));
+    };
+    return {start(canvas.left, work_area.left), start(canvas.top, work_area.top),
+            end(canvas.right, work_area.right), end(canvas.bottom, work_area.bottom)};
 }
 
 void DockAnimation::reset(bool expanded) noexcept {

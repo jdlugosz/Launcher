@@ -24,6 +24,7 @@ struct KeyShadowMask {
 };
 
 // Edges and returned bounds use the same pixel coordinates.
-KeyShadowMask key_shadow_mask(std::span<const ShadowEdge> edges, int thickness, double strength);
+KeyShadowMask key_shadow_mask(std::span<const ShadowEdge> edges, int thickness, double strength,
+    const RECT* clip = nullptr);
 
 } // namespace launcher::app

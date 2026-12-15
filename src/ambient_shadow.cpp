@@ -10,10 +10,10 @@ import std;
 #endif
 
 #include "ambient_shadow.hpp"
+#include "launcher/jmd_numeric.hpp"
 #include "shadow_masks.hpp"
 
 #include <algorithm>
-#include <climits>
 #include <cmath>
 #include <vector>
 
@@ -58,9 +58,12 @@ HRESULT AmbientShadow::prepare(IWICBitmap* frame, UINT dpi, double strength)
     HRESULT result = frame->GetSize(&width, &height);
     if (FAILED(result)) { return result; }
     padding_ = padding(dpi);
-    const auto limit = static_cast<UINT>(INT_MAX - 2 * padding_);
-    if (width > limit || height > limit) { return E_OUTOFMEMORY; }
-    result = resize(static_cast<int>(width) + 2 * padding_, static_cast<int>(height) + 2 * padding_);
+    int padded_width, padded_height;
+    const int border = 2 * padding_;
+    if (jmd::ckd_add(&padded_width, width, border) || jmd::ckd_add(&padded_height, height, border)) {
+        return E_OUTOFMEMORY;
+    }
+    result = resize(padded_width, padded_height);
     if (FAILED(result)) { return result; }
 
     // Use the DIB as scratch space while extracting the opaque silhouette.

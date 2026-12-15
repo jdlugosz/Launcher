@@ -583,7 +583,7 @@ void read_appearance(const toml::table& document, AppearanceOptions& options) {
     }
     check_keys(*appearance, {"font_family", "font_weight", "text_size_pt", "text_size_dip",
                             "tooltip_delay_ms", "thickness",
-                            "reverse_thickness", "tab_text_direction", "tab_shadow_scale",
+                            "reverse_thickness", "sideways_text", "tab_shadow_scale",
                             "outer_shadow_scale", "reverse_stacking_order"}, "appearance");
     options.font_family = read_string(*appearance, "font_family", "appearance", options.font_family);
     if (options.font_family.empty()) {
@@ -613,15 +613,13 @@ void read_appearance(const toml::table& document, AppearanceOptions& options) {
     options.outer_shadow_scale = read_number(*appearance, "outer_shadow_scale", "appearance", 0, 0, max_adjustment_scale);
     options.reverse_thickness = read_boolean(*appearance, "reverse_thickness", "appearance", false);
     options.reverse_stacking_order = read_boolean(*appearance, "reverse_stacking_order", "appearance", false);
-    const auto direction = read_string(*appearance, "tab_text_direction", "appearance", u8"auto");
-    if (direction == u8"auto") {
-        options.tab_text_direction = TabTextDirection::automatic;
-    } else if (direction == u8"top-to-bottom") {
-        options.tab_text_direction = TabTextDirection::top_to_bottom;
-    } else if (direction == u8"bottom-to-top") {
-        options.tab_text_direction = TabTextDirection::bottom_to_top;
+    const auto sideways = read_string(*appearance, "sideways_text", "appearance", u8"like_top");
+    if (sideways == u8"like_top") {
+        options.sideways_text = SidewaysText::like_top;
+    } else if (sideways == u8"like_bottom") {
+        options.sideways_text = SidewaysText::like_bottom;
     } else {
-        invalid("appearance", "'tab_text_direction' must be 'auto', 'top-to-bottom', or 'bottom-to-top'");
+        invalid("appearance", "'sideways_text' must be 'like_top' or 'like_bottom'");
     }
     options.tooltip_delay_ms = read_delay(*appearance, "tooltip_delay_ms", "appearance", options.tooltip_delay_ms, max_tooltip_delay_ms);
 }

@@ -24,7 +24,7 @@ reverse_thickness = false
 reverse_stacking_order = false
 tab_shadow_scale = 1.0
 outer_shadow_scale = 0.0
-tab_text_direction = "auto"
+sideways_text = "like_top"
 ```
 
 Launcher uses Segoe UI when the requested family is unavailable. Font weights
@@ -70,12 +70,18 @@ Each control accepts 0–400%. Zero turns that effect off. Start with 100% for
 the tabs and 60% for the ambient shadow on a light desktop. The corresponding
 TOML settings are `tab_shadow_scale = 1.0` and `outer_shadow_scale = 0.6`.
 
-### Tab text direction
+### Sideways tab text
 
-`tab_text_direction` accepts `"auto"`, `"top-to-bottom"`, and
-`"bottom-to-top"`. Auto reads downward on the right edge and upward on the
-left edge. The explicit directions apply to the vertical edges. Labels on
-the top and bottom stay horizontal, and icons are upright on all edges.
+`sideways_text` applies only on the left and right screen edges. Imagine
+turning the drawer until the labels read horizontally from left to right.
+
+- `"like_top"` (default) places the tabs below the icons, with the text
+  baseline facing away from them. Read upward on the left, downward on the right.
+- `"like_bottom"` places the tabs above the icons, with the baseline facing
+  toward them. Read downward on the left, upward on the right.
+
+Changing this setting keeps the tabs in the same order. Labels on the top and
+bottom stay horizontal, and icons remain upright on every edge.
 
 ## Tab colors
 

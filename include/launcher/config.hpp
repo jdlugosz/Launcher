@@ -41,7 +41,7 @@ enum class Flow { row_major, column_major };
 enum class ItemKind { icon, spacer, line_break };
 inline constexpr std::uint32_t item_flag_log_icon_import = 1U; // Reserved; detailed logging is deferred.
 enum class Edge { top, bottom, left, right };
-enum class TabTextDirection { automatic, top_to_bottom, bottom_to_top };
+enum class SidewaysText { like_top, like_bottom };
 enum class LaunchShow { normal, hidden, minimized };
 
 using DockDisplay = std::variant<std::u8string, std::int64_t>;
@@ -73,7 +73,7 @@ struct AppearanceOptions {
     std::uint32_t tooltip_delay_ms = 700;
     double thickness_dip = 2.0;
     bool reverse_thickness = false;
-    TabTextDirection tab_text_direction = TabTextDirection::automatic;
+    SidewaysText sideways_text = SidewaysText::like_top;
     double tab_shadow_scale = 1.0;
     double outer_shadow_scale = 0.0;
     bool reverse_stacking_order = false;

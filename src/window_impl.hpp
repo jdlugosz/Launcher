@@ -75,6 +75,7 @@ inline constexpr std::array<DWORD, 5> kFullscreenObjectEvents{
     EVENT_OBJECT_DESTROY, EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE,
     EVENT_OBJECT_REORDER, EVENT_OBJECT_LOCATIONCHANGE};
 inline constexpr float kTabVerticalPaddingEm = 0.2F;
+inline constexpr float kTabRowOverlapEm = 0.25F;
 inline constexpr float kTabActiveRiseEm = 0.15F;
 
 struct SurfaceCache final {
@@ -350,7 +351,7 @@ private:
     // Layout, text format and coordinate transforms
     bool vertical() const noexcept;
     bool tabs_above_page() const noexcept;
-    bool reverse_tab_text() const noexcept;
+    bool baseline_toward_page() const noexcept;
     D2D1::Matrix3x2F tab_text_transform(D2D1_RECT_F head) const noexcept;
     D2D1_POINT_2F prism_view_direction() const noexcept;
     D2D1_POINT_2F view_to_canvas_vector(float x, float y) const noexcept;
@@ -361,7 +362,7 @@ private:
     D2D1_RECT_F layout_to_view_dip_rect(D2D1_RECT_F logical) const noexcept;
     std::array<D2D1_POINT_2F, 6> tab_canvas_dip_points(const TabVisual& tab) const noexcept;
     D2D1_RECT_F grid_cell_view_dip_bounds(std::size_t page_column, std::size_t page_row) const noexcept;
-    float tab_extra_baseline_padding_dip() const noexcept;
+    float tab_baseline_inset_dip() const noexcept;
     D2D1_RECT_F tab_label_bounds(D2D1_RECT_F bounds) const noexcept;
     float sheet_thickness_dip() const noexcept;
     long sheet_thickness_pixels() const noexcept;

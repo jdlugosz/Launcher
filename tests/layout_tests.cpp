@@ -1231,17 +1231,19 @@ TEST_CASE("Travel durations are independent of dwell and share a default return 
     }
 }
 
-TEST_CASE("Tab text direction and prism reversal are independent options", "[config][orientation]") {
+TEST_CASE("Sideways text is independent of thickness and stacking order", "[config][orientation]") {
     const auto parse = [](std::string settings) {
         return launcher::parse_configuration("[appearance]\n" + settings + "\n[[tabs]]\nname='Playing'\n");
     };
     REQUIRE_FALSE(parse("").appearance.reverse_thickness);
-    REQUIRE(parse("").appearance.tab_text_direction == launcher::TabTextDirection::automatic);
-    const auto configured = parse("reverse_thickness=true\ntab_text_direction='top-to-bottom'");
+    REQUIRE(parse("").appearance.sideways_text == launcher::SidewaysText::like_top);
+    REQUIRE(parse("sideways_text='like_top'").appearance.sideways_text == launcher::SidewaysText::like_top);
+    const auto configured = parse("reverse_thickness=true\nreverse_stacking_order=true\nsideways_text='like_bottom'");
     REQUIRE(configured.appearance.reverse_thickness);
-    REQUIRE(configured.appearance.tab_text_direction == launcher::TabTextDirection::top_to_bottom);
-    REQUIRE(parse("tab_text_direction='bottom-to-top'").appearance.tab_text_direction == launcher::TabTextDirection::bottom_to_top);
-    for (const auto setting : {"tab_text_direction='sideways'", "tab_text_direction=true", "reverse_thickness=1"}) {
+    REQUIRE(configured.appearance.reverse_stacking_order);
+    REQUIRE(configured.appearance.sideways_text == launcher::SidewaysText::like_bottom);
+    for (const auto setting : {"sideways_text='auto'", "sideways_text='top-to-bottom'", "sideways_text='bottom-to-top'",
+             "sideways_text=true", "tab_text_direction='auto'", "reverse_thickness=1"}) {
         REQUIRE_THROWS_AS(parse(setting), launcher::ConfigError);
     }
 }

@@ -929,7 +929,10 @@ HRESULT Window::Impl::verify_tab_metrics()
         if (FAILED(result)) { return result; }
         line_height = std::max(line_height, metrics.height);
     }
-    const float baseline_inset = tab_extra_baseline_padding_dip();
+    const auto edge = configuration_.dock.edge;
+    const bool like_bottom = configuration_.appearance.sideways_text == SidewaysText::like_bottom;
+    const bool toward_page = vertical() ? like_bottom : edge == Edge::bottom;
+    const float baseline_inset = toward_page ? kTabRowOverlapEm * effective_.text_size_dip : 0.0F;
     const float padding = kTabVerticalPaddingEm * effective_.text_size_dip + baseline_inset;
     const float nominal_depth = line_height + padding;
     const float active_rise = kTabActiveRiseEm * effective_.text_size_dip;
@@ -980,21 +983,16 @@ HRESULT Window::Impl::verify_tab_metrics()
         text_result = bounded_text->GetOverhangMetrics(&ink);
         if (FAILED(text_result)) { return text_result; }
         const float border = sheet_thickness_dip() > 0.0F ? snap_allowance * 0.5F : 0.0F;
-        float visible_top = head.top + border;
-        float visible_bottom = head.bottom - border;
+        float covered = 0.0F;
         for (const auto& front : tabs_) {
             if (front.row <= tab.row) { continue; }
-            const auto front_head = layout_to_canvas_dip_rect(front.logical_bounds);
-            if (tabs_above_page()) {
-                visible_bottom = std::min(visible_bottom, front_head.top - prism_outer_wall_dip() - border);
-            } else {
-                visible_top = std::max(visible_top, front_head.bottom + prism_outer_wall_dip() + border);
-            }
+            covered = std::max(covered, tab.logical_bounds.bottom - front.logical_bounds.top + prism_outer_wall_dip());
         }
-        const float ink_top = label.top - ink.top;
-        const float ink_bottom = label.bottom + ink.bottom;
-        const float cap_gap = (reverse_tab_text() ? head.top + head.bottom - ink_bottom : ink_top) - visible_top;
-        const float descender_gap = visible_bottom - (reverse_tab_text() ? head.top + head.bottom - ink_top : ink_bottom);
+        // In the text's own coordinates, caps are always at the top.
+        const float visible_top = head.top + border + (toward_page ? 0.0F : covered);
+        const float visible_bottom = head.bottom - border - (toward_page ? covered : 0.0F);
+        const float cap_gap = (label.top - ink.top) - visible_top;
+        const float descender_gap = visible_bottom - (label.bottom + ink.bottom);
         minimum_cap_gap = std::min(minimum_cap_gap, cap_gap);
         minimum_descender_gap = std::min(minimum_descender_gap, descender_gap);
         if (cap_gap < -0.01F || descender_gap < -0.01F) {
@@ -1012,19 +1010,22 @@ HRESULT Window::Impl::verify_tab_metrics()
             log_.write("Smoke tab metrics failed: the label line box lacks internal baseline padding.");
             return E_FAIL;
         }
-        if (tabs_above_page() || configuration_.dock.edge == launcher::Edge::left) {
-            const auto physical_head = layout_to_view_dip_rect(tab.logical_bounds);
-            const auto orientation = tab_text_transform(head) * canvas_to_view_transform();
-            const auto label_first = orientation.TransformPoint(D2D1::Point2F(label.left, label.top));
-            const auto label_last = orientation.TransformPoint(D2D1::Point2F(label.right, label.bottom));
-            const float physical_inset = configuration_.dock.edge == launcher::Edge::left
-                ? (reverse_tab_text() ? std::min(label_first.x, label_last.x) - physical_head.left
-                    : physical_head.right - std::max(label_first.x, label_last.x))
-                : physical_head.bottom - std::max(label_first.y, label_last.y);
-            if (std::abs(physical_inset - baseline_inset) > 0.001F) {
-                log_.write("Smoke tab metrics failed: rotated baseline padding is on the wrong side.");
-                return E_FAIL;
-            }
+        // Trace the bottom edge of the text box in screen order. Verify the
+        // actual reading direction as well as which side receives the inset.
+        const auto physical_head = layout_to_view_dip_rect(tab.logical_bounds);
+        const auto orientation = tab_text_transform(head) * canvas_to_view_transform();
+        const auto start = orientation.TransformPoint(D2D1::Point2F(label.left, label.bottom));
+        const auto end = orientation.TransformPoint(D2D1::Point2F(label.right, label.bottom));
+        float advance = end.x - start.x;
+        float inset = physical_head.bottom - start.y;
+        if (vertical()) {
+            const bool downward = edge == Edge::left ? like_bottom : !like_bottom;
+            advance = downward ? end.y - start.y : start.y - end.y;
+            inset = downward ? start.x - physical_head.left : physical_head.right - start.x;
+        }
+        if (std::abs(advance - (label.right - label.left)) > 0.001F || std::abs(inset - baseline_inset) > 0.001F) {
+            log_.write("Smoke tab metrics failed: incorrect label orientation or baseline inset.");
+            return E_FAIL;
         }
     }
     const auto& first = tabs_.front().logical_bounds;

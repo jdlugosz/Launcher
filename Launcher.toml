@@ -54,7 +54,9 @@ tooltip_delay_ms = 700 # Icon-label dwell, integer milliseconds from 0 through 5
 # reverse_stacking_order = false # Reverse overlaps without moving the tabs.
 # tab_shadow_scale = 1.0 # Shadows between stacked tabs. 0 turns them off.
 # outer_shadow_scale = 0.0 # Try 0.6 for an ambient shadow as the drawer opens.
-# tab_text_direction = "auto" # Vertical edges: "top-to-bottom" or "bottom-to-top".
+# On the left and right edges, "like_top" puts the baseline away from the icons.
+# Use "like_bottom" to face the baseline toward the icons.
+# sideways_text = "like_top"
 # Legacy text_size_dip is accepted, but do not specify both text-size fields.
 
 # Optional [adjustments]: text_scale and icon_scale default to 1.0.

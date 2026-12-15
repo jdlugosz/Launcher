@@ -22,7 +22,7 @@ reverse_thickness = true
 reverse_stacking_order = true
 tab_shadow_scale = 1.25
 outer_shadow_scale = 0.6
-tab_text_direction = "top-to-bottom"
+sideways_text = "like_bottom"
 
 [[tabs]]
 name = "Playing music"

@@ -17,7 +17,7 @@ icon_size_dip = 38.4
 text_size_pt = 9
 thickness = 2.4
 reverse_thickness = true
-tab_text_direction = "bottom-to-top"
+sideways_text = "like_bottom"
 
 [[tabs]]
 name = "Playing music"

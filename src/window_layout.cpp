@@ -20,12 +20,6 @@ import std;
 
 namespace launcher::app {
 
-namespace {
-
-constexpr float kTabExtraBaselinePaddingEm = 0.2F;
-
-} // namespace
-
 bool Window::Impl::vertical() const noexcept
 {
     return configuration_.dock.edge == launcher::Edge::left ||
@@ -37,18 +31,17 @@ bool Window::Impl::tabs_above_page() const noexcept
     return configuration_.dock.edge == launcher::Edge::bottom;
 }
 
-bool Window::Impl::reverse_tab_text() const noexcept
+bool Window::Impl::baseline_toward_page() const noexcept
 {
-    if (!vertical() || configuration_.appearance.tab_text_direction == launcher::TabTextDirection::automatic) { return false; }
-    const bool top_down = configuration_.appearance.tab_text_direction == launcher::TabTextDirection::top_to_bottom;
-    return top_down != (configuration_.dock.edge == launcher::Edge::right);
+    return vertical() ? configuration_.appearance.sideways_text == SidewaysText::like_bottom : tabs_above_page();
 }
 
 D2D1::Matrix3x2F Window::Impl::tab_text_transform(D2D1_RECT_F head) const noexcept
 {
-    return reverse_tab_text() ? D2D1::Matrix3x2F::Rotation(180.0F,
-        D2D1::Point2F((head.left + head.right) * 0.5F, (head.top + head.bottom) * 0.5F))
-        : D2D1::Matrix3x2F::Identity();
+    // The canvas already rotates the entire top layout on either side.
+    if (!vertical() || !baseline_toward_page()) { return D2D1::Matrix3x2F::Identity(); }
+    return D2D1::Matrix3x2F::Rotation(180.0F,
+        D2D1::Point2F((head.left + head.right) * 0.5F, (head.top + head.bottom) * 0.5F));
 }
 
 D2D1_POINT_2F Window::Impl::prism_view_direction() const noexcept
@@ -145,14 +138,11 @@ D2D1_RECT_F Window::Impl::grid_cell_view_dip_bounds(std::size_t page_column, std
         left + drawn_icon_size_dip_, top + drawn_icon_size_dip_));
 }
 
-float Window::Impl::tab_extra_baseline_padding_dip() const noexcept
+float Window::Impl::tab_baseline_inset_dip() const noexcept
 {
-    if (configuration_.dock.edge == launcher::Edge::left) {
-        // Keep the extra room at one physical pixel after DPI and fitting.
-        return 96.0F / (static_cast<float>(dpi_) * fit_scale_);
-    }
-    return tabs_above_page()
-        ? kTabExtraBaselinePaddingEm * effective_.text_size_dip : 0.0F;
+    // When the next row overlaps the descenders, reserve its strip below
+    // the horizontal line box. The label transform rotates both together.
+    return baseline_toward_page() ? kTabRowOverlapEm * effective_.text_size_dip : 0.0F;
 }
 
 D2D1_RECT_F Window::Impl::tab_label_bounds(D2D1_RECT_F bounds) const noexcept
@@ -160,7 +150,7 @@ D2D1_RECT_F Window::Impl::tab_label_bounds(D2D1_RECT_F bounds) const noexcept
     const float parallel_padding = std::min(tab_label_padding_dip_,
         (bounds.right - bounds.left) * 0.25F);
     return D2D1::RectF(bounds.left + parallel_padding, bounds.top,
-        bounds.right - parallel_padding, bounds.bottom - tab_extra_baseline_padding_dip());
+        bounds.right - parallel_padding, bounds.bottom - tab_baseline_inset_dip());
 }
 
 float Window::Impl::sheet_thickness_dip() const noexcept
@@ -341,7 +331,8 @@ void Window::Impl::calculate_layout(bool strict_fit)
         label_widths.push_back(metrics.widthIncludingTrailingWhitespace);
         line_height = std::max(line_height, metrics.height);
     }
-    const float row_overlap = 0.25F * em;
+    const float row_overlap = kTabRowOverlapEm * em;
+    const float depth = line_height + kTabVerticalPaddingEm * em + tab_baseline_inset_dip();
     const float horizontal_overlap = tab_slope_dip_;
     const float active_rise = kTabActiveRiseEm * em;
     const RECT work = monitor_.information.rcWork;
@@ -361,19 +352,12 @@ void Window::Impl::calculate_layout(bool strict_fit)
     const auto build = [&](float candidate_scale) {
         fit_scale_ = candidate_scale;
         tab_label_padding_dip_ = 0.75F * em + sheet_thickness_dip();
-        const float baseline_inset = tab_extra_baseline_padding_dip();
-        const float depth = line_height + kTabVerticalPaddingEm * em + baseline_inset;
-        // Grow the Left heads below the text, preserving the row pitch and
-        // label positions even when multiple rows overlap.
-        const float left_inset = configuration_.dock.edge == launcher::Edge::left ? baseline_inset : 0.0F;
         const float wall = prism_outer_wall_dip();
         // Later rows must not spend the earlier row's capital-letter room
         // on a visible side wall. Reserve its projection plus one pixel of
         // separation in the pitch, keeping the font and head depth intact.
         const float edge_clearance = wall > 0.0F ? wall + pixel_to_dip / candidate_scale : 0.0F;
-        // Reversing the label puts descenders on the overlapping side.
-        // Retain the full line box there instead of borrowing its cap gap.
-        const float row_step = depth - (reverse_tab_text() ? 0.0F : row_overlap + left_inset) + edge_clearance;
+        const float row_step = depth - row_overlap + edge_clearance;
         tabs_.clear();
         tab_draw_order_.clear();
         // The drawing still uses its common fit transform. Inflate the

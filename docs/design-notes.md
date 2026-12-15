@@ -400,7 +400,11 @@ The native window shrinks to the tabs when collapsed and expands inward on
 reveal. Its region follows the tab shapes, so the panel cannot leak onto an
 adjacent monitor. The drawing canvas is placed for the chosen edge. Side-edge
 layouts rotate the top layout clockwise on the right or counterclockwise on
-the left, including tab labels and cell positions. Icon bitmaps remain upright.
+the left, including tab labels and cell positions. With
+`appearance.sideways_text = "like_bottom"`, each side label turns another 180°
+about its own tab center. DirectWrite always lays out horizontal text. When
+the baseline faces the icons, the tab reserves the row overlap below the
+line box to protect descenders. Icon bitmaps remain upright.
 The top appearance stays unchanged, and bottom labels remain horizontal and
 upright. Logical tab widths, wrapping, and collapsed strip depth are shared
 across all orientations.

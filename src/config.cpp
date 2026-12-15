@@ -655,6 +655,7 @@ void read_logging(const toml::table& document, LoggingOptions& options) {
 }
 
 void read_configuration_options(const toml::table& document, Configuration& configuration) {
+    configuration.auto_reload = read_boolean(document, "auto_reload", "configuration", configuration.auto_reload);
     read_dock(document, configuration.dock);
     read_grid(document, configuration.grid);
     read_appearance(document, configuration.appearance);
@@ -893,7 +894,8 @@ std::optional<ConfigurationEditorAction> read_editor_action(const toml::table& e
 }
 
 Configuration read_configuration(const toml::table& document, const FileLookup& files) {
-    check_keys(document, {"schema_version", "colors", "paths", "dock", "grid", "appearance", "adjustments", "logging", "configuration_editor", "tabs"},
+    check_keys(document, {"schema_version", "auto_reload", "colors", "paths", "dock", "grid", "appearance",
+                          "adjustments", "logging", "configuration_editor", "tabs"},
                "configuration");
     if (const auto* version = document.get("schema_version")) {
         if (!version->is_integer() || version->value<std::int64_t>() != 1) {

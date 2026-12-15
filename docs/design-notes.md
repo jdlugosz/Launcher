@@ -446,7 +446,10 @@ initialization creates only a missing file and preserves any concurrently
 created user configuration.
 
 The native context menu opens the current configuration for editing or opens
-its containing folder. Edits apply after restart for now. Explicit configuration
+its containing folder. By default, `jmd.files.watch` watches the selected
+profile. Its worker posts a window message. The outer message loop starts
+and completes the same staged restart as **Restart / Reload**, so a nested
+dialog loop cannot replace the dock while the dialog is open. Explicit configuration
 paths support tests and portable experiments without changing the normal user
 file. Storage tests use temporary directories, and the drawing smoke test
 selects the project sample explicitly.

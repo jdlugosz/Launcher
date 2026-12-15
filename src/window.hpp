@@ -48,6 +48,7 @@ public:
     void reveal_from_launch();
     void collect_background();
     void adopt_background();
+    void process_reloads();
     void enable_snapshot_hotkey();
     HRESULT render_preview(const std::filesystem::path& path, std::size_t page);
     HRESULT smoke_test();

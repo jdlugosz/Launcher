@@ -206,7 +206,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         update_startup = arguments.update_startup;
         staged_restart = restart.parent != 0;
         suppress_dialog = suppress_dialog || arguments.smoke_test || arguments.stop || !arguments.preview.empty() || restart.parent != 0 || !arguments.scenario.empty();
-        show_color_report = !arguments.smoke_test && !arguments.stop && arguments.preview.empty() && !arguments.test_ui && arguments.scenario.empty();
+        // A staged replacement reports settings errors to the running dock.
+        // Opening Notepad here would interrupt the editor on every bad save.
+        show_color_report = !staged_restart && !arguments.smoke_test && !arguments.stop &&
+            arguments.preview.empty() && !arguments.test_ui && arguments.scenario.empty();
         ComApartment com;
         if (arguments.adobe_cc_list) {
             const auto report = launcher::adobe_cc_tab_report(launcher::scan_adobe_cc());
@@ -321,6 +324,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         const std::array waits{background.executor().completion_event(), default_drawer ? default_drawer->reveal_event() : nullptr};
         const DWORD wait_count = default_drawer ? 2 : 1;
         for (;;) {
+            // A modal loop can dispatch a file notification. Only this outer
+            // loop may act on it or close the current dock for its replacement.
+            window.process_reloads();
             const DWORD ready = MsgWaitForMultipleObjectsEx(wait_count, waits.data(), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             if (ready == WAIT_FAILED) { throw jmd::last_error("Windows message wait failed"); }
             if (ready == WAIT_OBJECT_0) { window.collect_background(); }

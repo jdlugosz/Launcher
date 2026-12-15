@@ -140,6 +140,7 @@ struct Tab {
 };
 
 struct Configuration {
+    bool auto_reload = true;
     DockOptions dock;
     GridOptions grid;
     AppearanceOptions appearance;

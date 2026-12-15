@@ -191,6 +191,16 @@ std::string changed_source(std::string source, std::string_view old_text, std::s
 
 } // namespace
 
+TEST_CASE("Automatic reload is an optional top-level Boolean enabled by default", "[settings][config]") {
+    const std::string tabs = "[[tabs]]\nname='General'\n";
+    CHECK(launcher::parse_configuration(tabs).auto_reload);
+    CHECK(launcher::parse_configuration("auto_reload = true\n" + tabs).auto_reload);
+    CHECK_FALSE(launcher::parse_configuration("auto_reload = false\n" + tabs).auto_reload);
+    CHECK_THROWS_AS(launcher::parse_configuration("auto_reload = 'false'\n" + tabs), launcher::ConfigError);
+    CHECK_THROWS_AS(launcher::parse_configuration("auto_reload = 1\n" + tabs), launcher::ConfigError);
+    CHECK_THROWS_AS(launcher::parse_configuration("[dock]\nauto_reload = false\n" + tabs), launcher::ConfigError);
+}
+
 TEST_CASE("Nominal sizing defaults follow desktop icons and compact appearance", "[settings][config]") {
     const auto base = launcher::parse_configuration("[[tabs]]\nname='General'\n");
     REQUIRE_FALSE(base.grid.icon_size_dip.has_value());

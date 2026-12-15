@@ -13,11 +13,26 @@ the file. The submenu labeled with the active filename, such as **Launcher.toml 
 contains the file's Windows commands, including **Open with** and any installed
 Git commands available for that file.
 
-Save your changes, then choose **Restart / Reload** to reload the configuration,
-palettes, and saved adjustments. The current dock stays available while the
-replacement loads. A configuration error leaves the current dock running and
-shows the error. Choose **Edit** there to open the failing file. Notepad++ can
-jump to the reported line and column. **Quit** cancels a restart in progress.
+Save the active TOML file to reload that drawer automatically. Launcher groups
+quick saves together and waits for you to close any open menu or dialog,
+including **Adjust sizes**. It then reads the latest saved version.
+
+To reload manually, put this line at the top level, before the first table.
+
+```toml
+auto_reload = false
+```
+
+The default is `true`. Saving `false` takes effect on that reload. To turn
+watching back on, remove the line or set it to `true`, save, then choose
+**Restart / Reload** once.
+
+Only the active profile triggers a reload. Use **Restart / Reload** after
+editing a separate palette, icon or runtime file. Both automatic and manual
+reloads start a replacement while the current dock stays available. A
+configuration error leaves the current dock running and shows the error.
+Choose **Edit** there to open the failing file. Notepad++ can jump to the
+reported line and column. **Quit** cancels a restart in progress.
 
 The starter has **Launcher**, **Windows**, and **Examples** tabs. They open the
 bundled tools and guides, standard Windows apps and folders, and the color demo.

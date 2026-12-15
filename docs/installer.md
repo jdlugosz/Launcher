@@ -159,7 +159,8 @@ find it, it offers to create the configuration in AppData or exit.
 
 For an independent portable trial when AppData already has your normal profile,
 copy `Launcher.default.toml` to `Launcher.toml` in the extracted folder first.
-Edit that adjacent file and choose **Restart / Reload** to reload it. Runtime
+Saving that adjacent file reloads it automatically unless you set
+`auto_reload = false`. **Restart / Reload** also works manually. Runtime
 adjustments use its sibling `Launcher.runtime.toml`. Put relative artwork under `Icon` or
 `Icons` if you want fresh setup to transfer it with the profile. The `examples`
 folder contains browsable palettes and is not searched automatically.

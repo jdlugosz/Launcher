@@ -32,8 +32,8 @@ namespace {
 
 constexpr int kSnapshotHotkey = 1;
 constexpr UINT kUpdaterRetryChangedMessage = WM_APP + 5;
+constexpr UINT kSettingsChangedMessage = WM_APP + 8;
 constexpr UINT_PTR kDiagnosticTimer = 50;
-constexpr UINT_PTR kRestartCompletionTimer = 54;
 constexpr UINT_PTR kUpdaterTimer = 56;
 constexpr std::uint64_t kLaunchRevealGraceMs = 2000;
 
@@ -138,6 +138,11 @@ void Window::collect_background()
 void Window::adopt_background()
 {
     impl_->adopt_background();
+}
+
+void Window::process_reloads()
+{
+    impl_->process_reloads();
 }
 
 void Window::enable_snapshot_hotkey()
@@ -327,6 +332,7 @@ HRESULT Window::Impl::initialize(bool smoke_test, bool test_ui, bool restart_pen
         return HRESULT_FROM_WIN32(GetLastError());
     }
     dpi_ = GetDpiForWindow(window_);
+    if (!smoke_mode_ && configuration_.auto_reload) { watch_configuration(); }
     update_window_icons();
     bool notices_enabled = !smoke_mode_ && !test_ui_mode_;
 #if LAUNCHER_VERSION_TEST_HOOKS
@@ -431,7 +437,6 @@ void Window::Impl::collect_background()
     }
     finish_version_discovery();
     finish_launch();
-    finish_restart();
     background_.reap_exited();
 }
 
@@ -658,6 +663,45 @@ void Window::Impl::configure_restart_arguments()
     restart_arguments_reply_.emplace(win32::restart_arguments_request, std::move(arguments));
 }
 
+void Window::Impl::watch_configuration()
+{
+    try {
+        settings_watcher_.emplace(config_path_, [hwnd = window_](const jmd::FileChanges& changes) {
+            // A buffer overflow also calls for rereading our one watched file.
+            // Never pass a pointer to the worker's short-lived batch.
+            const auto error = changes.reason == jmd::FileChanges::Reason::failed ? changes.error.value() : 0;
+            if (!PostMessageW(hwnd, kSettingsChangedMessage, static_cast<WPARAM>(error), 0)) {
+                OutputDebugStringW(L"Launcher: could not post configuration change.\n");
+            }
+        });
+        log_.write("Watching configuration: ", utf8(config_path_.native()));
+    } catch (const std::exception& error) {
+        log_.write("Cannot watch the configuration. Use Restart / Reload. ", error.what());
+    }
+}
+
+void Window::Impl::process_reloads()
+{
+    if (!settings_reload_pending_ && !restart_completion_) { return; }
+    if (!window_ || restart_pending_ || menu_active_ || interaction_hold_ || pressed_icon_ ||
+            launch_dialog_active_ || !IsWindowEnabled(window_)) { return; }
+    finish_restart();
+    if (!window_ || !settings_reload_pending_ || restart_worker_.joinable()) { return; }
+    settings_reload_pending_ = false;
+    try {
+        // A save can temporarily remove the name. Keep watching for its return
+        // instead of letting default-profile startup create a new starter.
+        if (!std::filesystem::exists(config_path_)) {
+            log_.write("Configuration removed. Waiting for it to return: ", utf8(config_path_.native()));
+            return;
+        }
+        log_.write("Configuration changed. Reloading ", utf8(config_path_.native()));
+        start_restart();
+    } catch (const std::exception& error) {
+        log_.write("Automatic reload could not start. Current dock retained. ", error.what());
+    }
+}
+
 void Window::Impl::start_restart()
 {
     if (restart_worker_.joinable()) { return; }
@@ -667,9 +711,6 @@ void Window::Impl::start_restart()
     // BackgroundLifetime outlives Impl, and Window joins this jthread
     // before that owner can close the shared event. No HWND crosses here.
     const HANDLE notification = background_.completion_event();
-    if (!SetTimer(window_, kRestartCompletionTimer, 100, nullptr)) {
-        throw std::runtime_error("Cannot monitor replacement Launcher startup.");
-    }
     restart_completion_ = completion;
     try {
         restart_worker_ = std::jthread([completion, executable, arguments, notification](std::stop_token stop) {
@@ -689,19 +730,24 @@ void Window::Impl::start_restart()
             }
         });
     } catch (...) {
-        KillTimer(window_, kRestartCompletionTimer);
         restart_completion_.reset();
         throw;
     }
+    settings_reload_pending_ = false;
     log_.write("Restart requested: current dock remains active until replacement initialization succeeds.");
 }
 
 void Window::Impl::finish_restart()
 {
     if (!restart_completion_ || !restart_completion_->ready.load(std::memory_order_acquire)) { return; }
-    KillTimer(window_, kRestartCompletionTimer);
     if (restart_worker_.joinable()) { restart_worker_.join(); }
     const auto completion = std::move(restart_completion_);
+    if (settings_reload_pending_) {
+        // The replacement may have read an earlier save. Leaving it uncommitted
+        // cancels that handoff before the outer loop starts a fresh one.
+        log_.write("Configuration changed again during restart. Retrying with the latest settings.");
+        return;
+    }
     const auto result = std::move(completion->result);
     if (result.success) {
         completion->committed = true;
@@ -915,10 +961,6 @@ LRESULT Window::Impl::message(UINT message, WPARAM word, LPARAM parameter)
             if (!hidden_to_taskbar_) { advance_motion(GetTickCount64()); }
             return 0;
         }
-        if (word == kRestartCompletionTimer) {
-            finish_restart();
-            return 0;
-        }
         if (word == kDisplayRefreshTimer) {
             if (display_change_at_) { refresh_display(); }
             return 0;
@@ -968,6 +1010,15 @@ LRESULT Window::Impl::message(UINT message, WPARAM word, LPARAM parameter)
         return 0;
     case kDesktopIconSizeChangedMessage:
         schedule_display_refresh();
+        return 0;
+    case kSettingsChangedMessage:
+        if (!settings_watcher_) { return 0; }
+        if (word) {
+            log_.result("Configuration watch stopped. Use Restart / Reload", HRESULT_FROM_WIN32(static_cast<DWORD>(word)));
+            settings_watcher_.reset();
+        } else {
+            settings_reload_pending_ = true;
+        }
         return 0;
     case WM_ERASEBKGND:
         return 1;
@@ -1022,7 +1073,6 @@ LRESULT Window::Impl::message(UINT message, WPARAM word, LPARAM parameter)
         context_menu(parameter);
         return 0;
     case WM_CLOSE:
-        KillTimer(window_, kRestartCompletionTimer);
         restart_worker_.request_stop();
         log_.write("Graceful close requested.");
         clear_icon_tooltips();
@@ -1033,6 +1083,7 @@ LRESULT Window::Impl::message(UINT message, WPARAM word, LPARAM parameter)
         DestroyWindow(window_);
         return 0;
     case WM_DESTROY:
+        settings_watcher_.reset();
         ambient_.hide();
         desktop_icon_events_.reset();
         filesystem_notification_.reset();
@@ -1043,7 +1094,6 @@ LRESULT Window::Impl::message(UINT message, WPARAM word, LPARAM parameter)
         cancel_motion();
         stop_display_refresh();
         restart_worker_.request_stop();
-        KillTimer(window_, kRestartCompletionTimer);
         updater_schedule_.stop();
         KillTimer(window_, kUpdaterTimer);
         background_.stop_admission();

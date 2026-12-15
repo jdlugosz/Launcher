@@ -715,6 +715,86 @@ items = [{ label = 'Folder', icon = { stock = 'folder' } }]
     REQUIRE(messages.find("Restart handoff complete:") != std::string::npos);
 }
 
+TEST_CASE("Only the active profile triggers a reload, which waits for modal UI and honors opt-out",
+        "[auto-reload][restart-process]") {
+    RestartFixture fixture;
+    const std::string profile = R"([logging]
+file = 'restart.log'
+[dock]
+auto_hide = false
+suppress_fullscreen = false
+[[tabs]]
+name = 'Watched'
+items = [{ label = 'Folder', icon = { stock = 'folder' } }]
+)";
+    fixture.write(profile);
+    RestartSession session(fixture);
+    REQUIRE(WaitForSingleObject(session.reported.value, 20000) == WAIT_OBJECT_0);
+    const auto receipt = read_receipt(fixture.receipt);
+    REQUIRE(receipt.success);
+    session.child.value = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE | PROCESS_TERMINATE,
+        FALSE, receipt.child);
+    REQUIRE(session.child.value);
+    REQUIRE(SetEvent(session.release.value));
+    REQUIRE(WaitForSingleObject(session.parent.information.hProcess, 5000) == WAIT_OBJECT_0);
+    const auto wait_for_window = [](DWORD pid, const wchar_t* name) -> HWND {
+        const auto deadline = GetTickCount64() + 5000;
+        do {
+            const HWND window = process_window(pid, name);
+            if (window && IsWindowVisible(window) && responsive(window)) { return window; }
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        } while (GetTickCount64() < deadline);
+        return nullptr;
+    };
+    constexpr auto dock = L"Launcher.DrawingPrototype.Window";
+    const HWND original = wait_for_window(receipt.child, dock);
+    REQUIRE(original);
+    std::ofstream(launcher::runtime_settings_path(fixture.configuration)) << "# saved adjustments\n";
+    const auto other = fixture.directory / L"colors-palette-fixture.toml";
+    std::ofstream(other) << "# unrelated file\n";
+    REQUIRE(WaitForSingleObject(session.child.value, 500) == WAIT_TIMEOUT);
+    REQUIRE(std::filesystem::remove(fixture.configuration));
+    REQUIRE(WaitForSingleObject(session.child.value, 350) == WAIT_TIMEOUT);
+    REQUIRE_FALSE(std::filesystem::exists(fixture.configuration));
+    REQUIRE(IsWindowEnabled(original));
+
+    // An invalid save keeps the dock alive. Its real error dialog runs a
+    // nested message loop, just like Adjustments. Save twice while it is open.
+    fixture.write("broken = [\n");
+    const HWND dialog = wait_for_window(receipt.child, L"#32770");
+    REQUIRE(dialog);
+    REQUIRE_FALSE(IsWindowEnabled(original));
+    fixture.write(profile);
+    REQUIRE(WaitForSingleObject(session.child.value, 350) == WAIT_TIMEOUT);
+    std::ofstream(other) << "auto_reload = false\n" << profile;
+    REQUIRE(MoveFileExW(other.c_str(), fixture.configuration.c_str(), MOVEFILE_REPLACE_EXISTING));
+    REQUIRE(WaitForSingleObject(session.child.value, 500) == WAIT_TIMEOUT);
+    REQUIRE(IsWindowVisible(dialog));
+    session.find_successors();
+    REQUIRE(session.successors.empty());
+    REQUIRE(PostMessageW(dialog, TDM_CLICK_BUTTON, IDCLOSE, 0));
+    const auto close_deadline = GetTickCount64() + 2000;
+    while (IsWindow(dialog) && GetTickCount64() < close_deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    REQUIRE_FALSE(IsWindow(dialog));
+    REQUIRE(WaitForSingleObject(session.child.value, 10000) == WAIT_OBJECT_0);
+    session.find_successors();
+    REQUIRE(session.successors.size() == 1);
+    const auto replacement = session.successors.front();
+    const HWND current = wait_for_window(GetProcessId(replacement), dock);
+    REQUIRE(current);
+    CHECK(win32::query_window_text(current, win32::restart_arguments_request) ==
+        L"--config " + win32::quote_command_argument(fixture.configuration.wstring()) + L" --test-ui");
+
+    // The last save disabled watching. A subsequent edit must wait for manual reload.
+    fixture.write(profile);
+    REQUIRE(WaitForSingleObject(replacement, 750) == WAIT_TIMEOUT);
+    CHECK(responsive(current));
+    REQUIRE(PostMessageW(current, WM_CLOSE, 0, 0));
+    REQUIRE(WaitForSingleObject(replacement, 5000) == WAIT_OBJECT_0);
+}
+
 TEST_CASE("Display change notifications refresh the same dock once and preserve runtime settings", "[restart][restart-process]") {
     RestartFixture fixture;
     const std::string source = R"(schema_version = 1

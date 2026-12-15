@@ -469,7 +469,7 @@ add_library(LauncherFileAccess STATIC src/file_access.cpp)
 target_include_directories(LauncherFileAccess PRIVATE include)
 target_link_libraries(LauncherFileAccess PUBLIC LauncherOptions)
 launcher_use_std_module(LauncherFileAccess)
-jmd_use_modules(LauncherFileAccess PUBLIC files)
+jmd_use_modules(LauncherFileAccess PUBLIC files files.watch)
 
 find_package(tomlplusplus CONFIG REQUIRED)
 add_library(LauncherCore STATIC

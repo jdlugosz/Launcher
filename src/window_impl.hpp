@@ -7,8 +7,10 @@
 #include "window.hpp"
 
 #if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+import jmd.files.watch;
 import launcher.icons;
 #else
+#include <jmd/file_watcher.hpp>
 #include "launcher/icons.hpp"
 #endif
 
@@ -262,6 +264,7 @@ public:
     void reveal_from_launch();
     void collect_background();
     void adopt_background();
+    void process_reloads();
     void enable_snapshot_hotkey();
     HRESULT render_preview(const std::filesystem::path& path, std::size_t page);
     HRESULT smoke_test();
@@ -338,6 +341,7 @@ private:
     void hide_to_taskbar();
     void restore_from_taskbar();
     void configure_restart_arguments();
+    void watch_configuration();
     void start_restart();
     void finish_restart();
     LRESULT message(UINT message, WPARAM word, LPARAM parameter);
@@ -622,6 +626,8 @@ private:
     bool smoke_mode_ = false;
     bool snapshot_hotkey_registered_ = false;
     bool restart_pending_ = false;
+    std::optional<jmd::FileWatcher> settings_watcher_;
+    bool settings_reload_pending_ = false;
     std::shared_ptr<RestartCompletion> restart_completion_;
     std::jthread restart_worker_;
     std::optional<win32::WindowTextReply> restart_arguments_reply_;

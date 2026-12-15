@@ -111,8 +111,9 @@ literally, in the same search locations.
 Find readable copies of the bundled palettes in `examples` beside the executable.
 Copy one to your profile's color-file search location as `colors-custom.toml`,
 edit it, and select `"custom"`. An edited copy of `basic_colors.toml` or
-`extra_colors.toml` in the same location loads automatically. Save edits and
-choose **Restart / Reload**. The log records the file or embedded resource loaded.
+`extra_colors.toml` in the same location loads when the profile loads. Choose
+**Restart / Reload** after editing a palette file alone. The log records the
+file or embedded resource loaded.
 
 ### Define and override colors
 
@@ -150,7 +151,8 @@ tab.hover = "#000000"
 An unknown tab color stops startup. Interactive Launcher opens an
 `available-colors-<pid>.txt` report with the missing name, the loaded sources,
 and the available choices. Fix the name or supply the missing definition and
-start it again.
+start it again. During a reload, the running dock shows the error and keeps
+the last working profile. Correct the name and save again.
 
 ## Icon size and spacing
 

@@ -5,6 +5,8 @@
 # Copyable item examples follow the %STOP line at the end of the active settings.
 # Pragmas start with % in column one and are processed before TOML, even in strings.
 schema_version = 1
+# Saving this file reloads the dock automatically. Set this to false for manual Restart / Reload.
+auto_reload = true
 # Fixed basic_colors.toml and extra_colors.toml load first. Optional: colors = "light" or ["dark", "custom"].
 # Relative color files follow the configuration's file-search policy.
 # Copy a supplied color file into your profile folder to customize it; partial overrides require partial = true.

@@ -464,6 +464,12 @@ target_include_directories(LauncherResources PUBLIC include)
 target_link_libraries(LauncherResources PUBLIC LauncherOptions PRIVATE LauncherFileAccess)
 launcher_use_std_module(LauncherResources)
 
+add_library(LauncherCom STATIC)
+target_include_directories(LauncherCom INTERFACE "${jmdlib_source}/include")
+target_link_libraries(LauncherCom PUBLIC LauncherOptions)
+launcher_use_std_module(LauncherCom)
+jmd_use_modules(LauncherCom PUBLIC com)
+
 add_library(LauncherFileAccess STATIC src/file_access.cpp)
 # Consumers of the public JMD modules need their declaration headers in IntelliSense.
 target_include_directories(LauncherFileAccess PRIVATE include INTERFACE "${jmdlib_source}/include")
@@ -497,7 +503,7 @@ launcher_use_std_module(WindowsMessaging)
 add_library(LauncherLaunch STATIC src/launch.cpp src/shell_context_menu.cpp src/restart.cpp src/adobe_cc.cpp src/adobe_cc_registry.cpp
     src/target_version_cache.cpp src/target_versions.cpp src/target_version_source.cpp src/version_discovery.cpp src/version_discovery_runtime.cpp src/item_version_catalog.cpp src/filesystem_error_log.cpp src/filesystem_error_notice.cpp src/app_notification.cpp)
 target_include_directories(LauncherLaunch PUBLIC include)
-target_link_libraries(LauncherLaunch PUBLIC LauncherOptions WindowsMessaging PRIVATE LauncherCore shell32 ole32 advapi32 user32 version windowsapp runtimeobject)
+target_link_libraries(LauncherLaunch PUBLIC LauncherOptions WindowsMessaging PRIVATE LauncherCom LauncherCore shell32 ole32 advapi32 user32 version windowsapp runtimeobject)
 launcher_use_windows_pch(LauncherLaunch)
 launcher_use_std_module(LauncherLaunch)
 
@@ -526,7 +532,7 @@ add_library(LauncherImages STATIC src/png.cpp src/item_presentation.cpp src/pend
     src/shadow_masks.cpp)
 target_include_directories(LauncherImages PUBLIC include)
 target_link_libraries(LauncherImages PUBLIC LauncherIconRendering LauncherFileAccess
-    PRIVATE LauncherCore LauncherResources LauncherLaunch windowscodecs shlwapi ole32 user32)
+    PRIVATE LauncherCom LauncherCore LauncherResources LauncherLaunch windowscodecs shlwapi ole32 user32)
 launcher_use_windows_pch(LauncherImages)
 launcher_use_std_module(LauncherImages)
 
@@ -564,7 +570,7 @@ launcher_resources(Launcher)
 if(updater_project_resource)
     target_sources(Launcher PRIVATE "${updater_project_resource}")
 endif()
-target_link_libraries(Launcher PRIVATE LauncherCore LauncherLaunch LauncherImages LauncherAbout LauncherMenus
+target_link_libraries(Launcher PRIVATE LauncherCom LauncherCore LauncherLaunch LauncherImages LauncherAbout LauncherMenus
     d2d1 dwrite windowscodecs shell32 ole32 user32 gdi32 advapi32 uuid dwmapi comctl32 winmm bcrypt)
 target_include_directories(Launcher PRIVATE resources "${LAUNCHER_GENERATED_RESOURCES}")
 launcher_use_windows_pch(Launcher)
@@ -698,7 +704,7 @@ set(ENV{TMPDIR} "$ENV{TEMP}")
         tests/item_presentation_tests.cpp tests/pending_overlay_tests.cpp tests/menu_icons_tests.cpp
         tests/shadow_masks_tests.cpp resources/pending_overlay.rc)
     target_include_directories(LauncherImageTests PRIVATE resources src)
-    target_link_libraries(LauncherImageTests PRIVATE LauncherImages LauncherFileAccess Catch2::Catch2WithMain)
+    target_link_libraries(LauncherImageTests PRIVATE LauncherCom LauncherImages LauncherFileAccess Catch2::Catch2WithMain)
     add_dependencies(LauncherImageTests LauncherResourceFixture)
     target_compile_definitions(LauncherImageTests PRIVATE
         "LAUNCHER_RESOURCE_FIXTURE=L\"$<TARGET_FILE:LauncherResourceFixture>\""
@@ -709,11 +715,11 @@ set(ENV{TMPDIR} "$ENV{TEMP}")
     # Explicit documentation export; no GUI, scans or personal configuration.
     add_executable(LauncherOverlayGallery EXCLUDE_FROM_ALL tools/overlay-gallery/export.cpp resources/pending_overlay.rc)
     target_include_directories(LauncherOverlayGallery PRIVATE resources)
-    target_link_libraries(LauncherOverlayGallery PRIVATE LauncherImages d2d1)
+    target_link_libraries(LauncherOverlayGallery PRIVATE LauncherCom LauncherImages d2d1)
     launcher_use_windows_pch(LauncherOverlayGallery)
     launcher_use_std_module(LauncherOverlayGallery)
     add_executable(LauncherResourceProbe tests/resource_probe.cpp)
-    target_link_libraries(LauncherResourceProbe PRIVATE LauncherIconRendering LauncherCore)
+    target_link_libraries(LauncherResourceProbe PRIVATE LauncherCom LauncherIconRendering LauncherCore)
     launcher_use_windows_pch(LauncherResourceProbe)
     launcher_use_std_module(LauncherResourceProbe)
     add_dependencies(LauncherResourceProbe LauncherResourceFixture)
@@ -759,7 +765,7 @@ set(ENV{TMPDIR} "$ENV{TEMP}")
     launcher_use_windows_pch(LauncherWindowTextReplyProbe)
     launcher_use_std_module(LauncherWindowTextReplyProbe)
     target_include_directories(LauncherLaunchTests PRIVATE include)
-    target_link_libraries(LauncherLaunchTests PRIVATE LauncherLaunch LauncherCore Catch2::Catch2WithMain shell32 ole32 advapi32 uuid)
+    target_link_libraries(LauncherLaunchTests PRIVATE LauncherCom LauncherLaunch LauncherCore Catch2::Catch2WithMain shell32 ole32 advapi32 uuid)
     launcher_use_windows_pch(LauncherLaunchTests)
     launcher_use_std_module(LauncherLaunchTests)
     add_dependencies(LauncherLaunchTests LauncherLaunchGuiProbe LauncherLaunchConsoleProbe LauncherRestartProbe LauncherWindowTextReplyProbe Launcher)
@@ -770,7 +776,7 @@ set(ENV{TMPDIR} "$ENV{TEMP}")
     # Explicit desktop acceptance helper; opens only uniquely owned fixture UI.
     # Keep it outside routine CTest so ordinary tests do not open Explorer.
     add_executable(LauncherExactFileUiProbe tests/exact-file-ui-probe.cpp)
-    target_link_libraries(LauncherExactFileUiProbe PRIVATE LauncherLaunch LauncherFileAccess uuid)
+    target_link_libraries(LauncherExactFileUiProbe PRIVATE LauncherCom LauncherLaunch LauncherFileAccess uuid)
     launcher_use_windows_pch(LauncherExactFileUiProbe)
     launcher_use_std_module(LauncherExactFileUiProbe)
     catch_discover_tests(LauncherLaunchTests TEST_PREFIX "Launcher.Launch." TEST_SPEC "~[restart-process]~[version-runtime-child]" PROPERTIES FIXTURES_REQUIRED LauncherTestRuntime)

@@ -30,6 +30,7 @@ import std;
 #include "launcher/app_notification.hpp"
 #include "launcher/config_storage.hpp"
 #include "launcher/file_lookup.hpp"
+#include "launcher/jmd_com.hpp"
 #include "launcher/jmd_files.hpp"
 #include "launcher/log.hpp"
 #include "launcher/version_discovery_runtime.hpp"
@@ -105,20 +106,6 @@ std::optional<std::filesystem::path> test_log_directory_override()
     return directory;
 }
 
-class ComApartment final {
-public:
-    ComApartment() : result_(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)) {}
-    ~ComApartment()
-    {
-        if (SUCCEEDED(result_)) {
-            CoUninitialize();
-        }
-    }
-    HRESULT result() const noexcept { return result_; }
-private:
-    HRESULT result_;
-};
-
 std::filesystem::path write_color_error_report(const launcher::UnknownColorError& error,
     const std::filesystem::path& configuration_path, const launcher::FileLookup& files) {
     const auto directory = user_data_directory();
@@ -132,7 +119,7 @@ std::filesystem::path write_color_error_report(const launcher::UnknownColorError
 
     const auto editor = jmd::system_directory() / L"notepad.exe";
     const std::wstring arguments = L"\"" + report.wstring() + L"\"";
-    ComApartment com;
+    const jmd::ComApartment com(COINIT_APARTMENTTHREADED);
     SHELLEXECUTEINFOW operation{};
     operation.cbSize = sizeof(operation);
     operation.fMask = SEE_MASK_FLAG_NO_UI;
@@ -272,7 +259,7 @@ int LauncherApplication::run_requested_mode()
     if (arguments.notification_activated) { return activate_filesystem_notification(); }
     apply_launch_options(arguments);
 
-    ComApartment com;
+    const jmd::ComApartment com(COINIT_APARTMENTTHREADED);
     if (arguments.adobe_cc_list) { return list_adobe_cc(arguments.adobe_cc_output); }
 
     const auto executable = jmd::module_filename();

@@ -15,26 +15,13 @@ import std;
 #include <system_error>
 #endif
 
+#include "launcher/jmd_com.hpp"
 #include "launcher/jmd_text.hpp"
 
 #include "launcher/shell_context_menu.hpp"
 
 namespace launcher {
 namespace {
-
-class ComApartment final {
-public:
-    ComApartment() noexcept : result_(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)) {}
-    ~ComApartment() {
-        if (SUCCEEDED(result_)) {
-            CoUninitialize();
-        }
-    }
-    bool ready() const noexcept { return SUCCEEDED(result_); }
-
-private:
-    HRESULT result_;
-};
 
 struct PidlDeleter {
     using pointer = PIDLIST_ABSOLUTE;
@@ -68,7 +55,7 @@ HRESULT ansi_text(std::wstring_view source, std::string& destination) {
 
 struct ShellContextMenu::State {
     // Declared first so all Shell interfaces are released before COM teardown.
-    ComApartment apartment;
+    jmd::ComApartment apartment{COINIT_APARTMENTTHREADED};
     std::unique_ptr<ITEMIDLIST, PidlDeleter> pidl;
     Microsoft::WRL::ComPtr<IShellFolder> parent;
     Microsoft::WRL::ComPtr<IContextMenu> context;
@@ -83,7 +70,7 @@ struct ShellContextMenu::State {
 ShellContextMenu::ShellContextMenu(HWND owner, const std::wstring& target)
     : state_(std::make_unique<State>()) {
     state_->owner = owner;
-    if (!state_->apartment.ready() || target.empty() ||
+    if (FAILED(state_->apartment.result()) || target.empty() ||
             target.find(L'\0') != std::wstring::npos) {
         return;
     }

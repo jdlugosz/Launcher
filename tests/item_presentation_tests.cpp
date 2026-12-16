@@ -26,6 +26,7 @@ import std;
 #endif
 
 #include "launcher/item_presentation.hpp"
+#include "launcher/jmd_com.hpp"
 #include "launcher/jmd_text.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -34,16 +35,6 @@ namespace {
 
 namespace fs = std::filesystem;
 using Microsoft::WRL::ComPtr;
-
-class Apartment final {
-public:
-    explicit Apartment(DWORD flags) noexcept : result_(CoInitializeEx(nullptr, flags)) {}
-    ~Apartment() { if (SUCCEEDED(result_)) { CoUninitialize(); } }
-    HRESULT result() const noexcept { return result_; }
-
-private:
-    HRESULT result_;
-};
 
 class Fixture final {
 public:
@@ -258,7 +249,7 @@ TEST_CASE("Presentation pixels remain owned after the worker apartment exits", "
     auto result = std::async(std::launch::async, [request] { return launcher::prepare_item_presentation(request); }).get();
     complete_pixels(result, request.pixel_size);
     const auto expected = result.pixels;
-    const Apartment apartment(COINIT_APARTMENTTHREADED);
+    const jmd::ComApartment apartment(COINIT_APARTMENTTHREADED);
     REQUIRE(SUCCEEDED(apartment.result()));
     {
         ComPtr<IWICImagingFactory> factory;
@@ -337,7 +328,7 @@ TEST_CASE("Presentation apartment failure does not invalidate a prepared action"
     request.item.launch = action;
     request.action = action;
     const auto result = std::async(std::launch::async, [request] {
-        const Apartment apartment(COINIT_MULTITHREADED);
+        const jmd::ComApartment apartment;
         if (FAILED(apartment.result())) { throw std::runtime_error("Cannot enter MTA fixture apartment."); }
         return launcher::prepare_item_presentation(request);
     }).get();

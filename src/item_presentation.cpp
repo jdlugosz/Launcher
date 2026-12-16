@@ -28,22 +28,13 @@ import launcher.icons;
 #include "launcher/item_presentation.hpp"
 #include "launcher/config_error.hpp"
 
+#include "launcher/jmd_com.hpp"
 #include "launcher/jmd_files.hpp"
 
 namespace launcher {
 namespace {
 
 using Microsoft::WRL::ComPtr;
-
-class ComApartment final {
-public:
-    ComApartment() noexcept : result_(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)) {}
-    ~ComApartment() { if (SUCCEEDED(result_)) { CoUninitialize(); } }
-    HRESULT result() const noexcept { return result_; }
-
-private:
-    HRESULT result_;
-};
 
 std::wstring utf16(std::u8string_view text)
 {
@@ -127,7 +118,7 @@ ItemPresentation prepare_item_presentation(const ItemPresentationRequest& reques
             GetFileAttributesW(result.launch.action->target.c_str()) != INVALID_FILE_ATTRIBUTES;
     }
 
-    const ComApartment apartment;
+    const jmd::ComApartment apartment(COINIT_APARTMENTTHREADED);
     if (FAILED(apartment.result())) {
         diagnostic(result, "Presentation requires a COM STA worker", apartment.result());
         return result;

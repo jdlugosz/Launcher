@@ -1,6 +1,8 @@
 // Launcher (icons) - include/launcher/icon_source.hpp
 // <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
 
+// Part of module launcher.icon_source. See src/launcher.icon_source.ixx for prerequisites.
+
 #pragma once
 
 #ifdef __INTELLISENSE__

@@ -1,6 +1,8 @@
 // Launcher (icons) - include/launcher/pe_resources.hpp
 // <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
 
+// Part of module launcher.icons. See src/launcher.icons.ixx for prerequisites.
+
 #pragma once
 
 #include "launcher/windows_pch.hpp"

@@ -13,6 +13,7 @@ import std;
 #include <cstdlib>
 #endif
 
+#include "launcher/jmd_com.hpp"
 #include "launcher/menu_icons.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -24,25 +25,17 @@ constexpr std::array icon_kinds{launcher::MenuIcon::edit, launcher::MenuIcon::fo
     launcher::MenuIcon::configuration_file, launcher::MenuIcon::restart, launcher::MenuIcon::bolt};
 
 class WicFixture final {
+    jmd::ComApartment apartment_{COINIT_APARTMENTTHREADED};
+
 public:
     WicFixture()
     {
-        apartment_ = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-        REQUIRE(SUCCEEDED(apartment_));
+        REQUIRE(SUCCEEDED(apartment_.result()));
         REQUIRE(SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory2, nullptr, CLSCTX_INPROC_SERVER,
             IID_PPV_ARGS(factory.GetAddressOf()))));
     }
 
-    ~WicFixture()
-    {
-        factory.Reset();
-        if (SUCCEEDED(apartment_)) { CoUninitialize(); }
-    }
-
     Microsoft::WRL::ComPtr<IWICImagingFactory> factory;
-
-private:
-    HRESULT apartment_ = E_FAIL;
 };
 
 struct OwnedMenu final {

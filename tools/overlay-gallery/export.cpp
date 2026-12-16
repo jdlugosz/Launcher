@@ -20,6 +20,7 @@ import launcher.icons;
 #include "launcher/icons.hpp"
 #endif
 
+#include "launcher/jmd_com.hpp"
 #include "launcher/pending_overlay.hpp"
 #include "launcher/png.hpp"
 
@@ -113,11 +114,9 @@ void export_gallery(const fs::path& directory)
 int wmain(int count, wchar_t** arguments)
 {
     if (count != 2) { std::cerr << "Usage: LauncherOverlayGallery new-output-directory\n"; return 2; }
-    const auto apartment = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    if (FAILED(apartment)) { std::cerr << "Cannot initialize the gallery COM apartment.\n"; return 1; }
-    int result = 0;
+    const jmd::ComApartment apartment(COINIT_APARTMENTTHREADED);
+    if (FAILED(apartment.result())) { std::cerr << "Cannot initialize the gallery COM apartment.\n"; return 1; }
     try { export_gallery(fs::absolute(arguments[1])); }
-    catch (const std::exception& error) { std::cerr << error.what() << '\n'; result = 1; }
-    CoUninitialize();
-    return result;
+    catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
+    return 0;
 }

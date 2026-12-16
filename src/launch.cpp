@@ -29,6 +29,7 @@ import std;
 #include "launcher/adobe_cc.hpp"
 #include "launcher/target_versions.hpp"
 #include "launcher/target_version_scan.hpp"
+#include "launcher/jmd_com.hpp"
 #include "launcher/jmd_files.hpp"
 #include "win32/ordinal.hpp"
 #include "win32/window_text_reply.hpp"
@@ -216,20 +217,6 @@ int show_command(LaunchShow show) {
     }
     throw LaunchError(ERROR_INVALID_PARAMETER, "Invalid launch show mode.");
 }
-
-class ComScope final {
-public:
-    ComScope() noexcept : result_(CoInitializeEx(nullptr,
-        COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)) {}
-    ~ComScope() {
-        if (SUCCEEDED(result_)) {
-            CoUninitialize();
-        }
-    }
-    HRESULT result() const noexcept { return result_; }
-private:
-    HRESULT result_;
-};
 
 fs::path lookup_executable(const NativeLaunchAction& action);
 
@@ -549,7 +536,7 @@ LaunchResult reveal_launch_target(const NativeLaunchAction& action, std::uintptr
                 return failure(error, L"The target to reveal does not exist or is unavailable: " + target + L".");
             }
         }
-        const ComScope com;
+        const jmd::ComApartment com(COINIT_APARTMENTTHREADED);
         if (FAILED(com.result())) {
             return failure(ERROR_NOT_SUPPORTED, L"Revealing a target requires a COM STA thread.");
         }
@@ -595,7 +582,7 @@ LaunchResult show_target_properties(const NativeLaunchAction& action, std::uintp
                 !fs::path(action.target).is_absolute()) {
             return failure(ERROR_INVALID_PARAMETER, L"Properties requires one concrete absolute filesystem target.");
         }
-        const ComScope com;
+        const jmd::ComApartment com(COINIT_APARTMENTTHREADED);
         if (FAILED(com.result())) { return failure(ERROR_NOT_SUPPORTED, L"Properties requires a COM STA worker."); }
         struct Pidl final {
             PIDLIST_ABSOLUTE value = nullptr;
@@ -645,7 +632,7 @@ LaunchResult launch_prepared_action(const NativeLaunchAction& resolved,
     } catch (const LaunchError& error) {
         return failure(error.code(), utf16(error.what()));
     }
-    const ComScope com;
+    const jmd::ComApartment com(COINIT_APARTMENTTHREADED);
     if (FAILED(com.result())) {
         return failure(ERROR_NOT_SUPPORTED, L"Shell launching requires a COM STA thread.");
     }

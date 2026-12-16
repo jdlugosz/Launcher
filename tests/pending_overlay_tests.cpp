@@ -14,6 +14,7 @@ import std;
 #include <vector>
 #endif
 
+#include "launcher/jmd_com.hpp"
 #include "launcher/pending_overlay.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -22,20 +23,15 @@ namespace {
 using Microsoft::WRL::ComPtr;
 
 class OverlayFixture final {
+    jmd::ComApartment apartment_{COINIT_APARTMENTTHREADED};
+
 public:
-    OverlayFixture() : apartment_(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))
+    OverlayFixture()
     {
-        REQUIRE(SUCCEEDED(apartment_));
+        REQUIRE(SUCCEEDED(apartment_.result()));
         REQUIRE(SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory2, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.GetAddressOf()))));
     }
-    ~OverlayFixture()
-    {
-        factory.Reset();
-        if (SUCCEEDED(apartment_)) { CoUninitialize(); }
-    }
     ComPtr<IWICImagingFactory> factory;
-private:
-    HRESULT apartment_;
 };
 } // namespace
 

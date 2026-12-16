@@ -20,6 +20,7 @@ import launcher.icons;
 #endif
 
 #include "launcher/config.hpp"
+#include "launcher/jmd_com.hpp"
 #include "launcher/jmd_files.hpp"
 
 // A small integration executable, linked to the production parser and images
@@ -30,9 +31,8 @@ int wmain(int count, wchar_t** arguments)
         std::cerr << "Usage: LauncherResourceProbe configuration.toml output-directory\n";
         return 2;
     }
-    const auto apartment = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    if (FAILED(apartment)) { return 1; }
-    int result = 0;
+    const jmd::ComApartment apartment(COINIT_APARTMENTTHREADED);
+    if (FAILED(apartment.result())) { return 1; }
     try {
         namespace fs = std::filesystem;
         const fs::path configuration_path = fs::absolute(arguments[1]);
@@ -72,8 +72,7 @@ int wmain(int count, wchar_t** arguments)
         if (index == 0) { throw std::runtime_error("No resource examples were exercised"); }
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
-        result = 1;
+        return 1;
     }
-    CoUninitialize();
-    return result;
+    return 0;
 }

@@ -24,6 +24,7 @@ import launcher.icons;
 #include "launcher/icons.hpp"
 #endif
 
+#include "launcher/jmd_com.hpp"
 #include "launcher/config_error.hpp"
 #include "launcher/item_presentation.hpp"
 
@@ -58,11 +59,12 @@ std::vector<BYTE> image(UINT size, BYTE blue, BYTE green, BYTE red)
 }
 
 class Fixture final {
+    jmd::ComApartment apartment_{COINIT_APARTMENTTHREADED};
+
 public:
     Fixture()
     {
-        apartment_ = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-        REQUIRE(SUCCEEDED(apartment_));
+        REQUIRE(SUCCEEDED(apartment_.result()));
         REQUIRE(SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory2, nullptr, CLSCTX_INPROC_SERVER,
             IID_PPV_ARGS(factory.GetAddressOf()))));
         cache.initialize(factory.Get());
@@ -77,7 +79,6 @@ public:
         std::error_code error;
         const auto resolved = fs::weakly_canonical(root, error);
         if (!error && resolved == root && resolved.parent_path() == parent_) { fs::remove_all(root, error); }
-        if (SUCCEEDED(apartment_)) { CoUninitialize(); }
     }
     fs::path ico(std::wstring_view name = L"colors.ico")
     {
@@ -159,7 +160,6 @@ public:
     fs::path root;
 private:
     fs::path parent_;
-    HRESULT apartment_ = E_FAIL;
 };
 
 std::array<BYTE, 4> pixel(IWICBitmapSource* bitmap, int x, int y)

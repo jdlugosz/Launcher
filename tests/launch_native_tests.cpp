@@ -25,6 +25,7 @@ import std;
 #endif
 
 #include "launcher/launch.hpp"
+#include "launcher/jmd_com.hpp"
 #include "launcher/jmd_files.hpp"
 #include "launcher/target_version_scan.hpp"
 #include "win32/ordinal.hpp"
@@ -348,9 +349,8 @@ bool path_has_directory(std::wstring_view path, std::wstring_view expected) noex
 void launch_windows_baseline(const std::wstring& executable,
     const fs::path& directory, const fs::path& receipt) {
     const std::wstring arguments = L"\"" + receipt.wstring() + L"\"";
-    const HRESULT initialized = CoInitializeEx(nullptr,
-        COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-    REQUIRE(SUCCEEDED(initialized));
+    const jmd::ComApartment apartment(COINIT_APARTMENTTHREADED);
+    REQUIRE(SUCCEEDED(apartment.result()));
     SHELLEXECUTEINFOW execute{};
     execute.cbSize = sizeof(execute);
     execute.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
@@ -363,26 +363,22 @@ void launch_windows_baseline(const std::wstring& executable,
     if (execute.hProcess != nullptr) {
         CloseHandle(execute.hProcess);
     }
-    CoUninitialize();
     REQUIRE(started != FALSE);
 }
 
 void shortcut(const fs::path& link, const fs::path& target,
     const fs::path& directory, const std::wstring& arguments) {
-    const HRESULT initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    REQUIRE(SUCCEEDED(initialized));
-    {
-        ComPtr<IShellLinkW> shell_link;
-        REQUIRE(SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER,
-            IID_PPV_ARGS(shell_link.GetAddressOf()))));
-        REQUIRE(SUCCEEDED(shell_link->SetPath(target.c_str())));
-        REQUIRE(SUCCEEDED(shell_link->SetWorkingDirectory(directory.c_str())));
-        REQUIRE(SUCCEEDED(shell_link->SetArguments(arguments.c_str())));
-        ComPtr<IPersistFile> file;
-        REQUIRE(SUCCEEDED(shell_link.As(&file)));
-        REQUIRE(SUCCEEDED(file->Save(link.c_str(), TRUE)));
-    }
-    CoUninitialize();
+    const jmd::ComApartment apartment(COINIT_APARTMENTTHREADED);
+    REQUIRE(SUCCEEDED(apartment.result()));
+    ComPtr<IShellLinkW> shell_link;
+    REQUIRE(SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER,
+        IID_PPV_ARGS(shell_link.GetAddressOf()))));
+    REQUIRE(SUCCEEDED(shell_link->SetPath(target.c_str())));
+    REQUIRE(SUCCEEDED(shell_link->SetWorkingDirectory(directory.c_str())));
+    REQUIRE(SUCCEEDED(shell_link->SetArguments(arguments.c_str())));
+    ComPtr<IPersistFile> file;
+    REQUIRE(SUCCEEDED(shell_link.As(&file)));
+    REQUIRE(SUCCEEDED(file->Save(link.c_str(), TRUE)));
 }
 
 } // namespace
@@ -828,8 +824,8 @@ TEST_CASE("Launch failure status preserves HRESULT facilities and Win32 cancella
 }
 
 TEST_CASE("Reveal retains the HRESULT from a Shell namespace parse failure", "[launch][shell-status]") {
-    REQUIRE(SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)));
-    const struct Apartment { ~Apartment() { CoUninitialize(); } } apartment;
+    const jmd::ComApartment apartment(COINIT_APARTMENTTHREADED);
+    REQUIRE(SUCCEEDED(apartment.result()));
     launcher::NativeLaunchAction action;
     action.target = L"::{00000000-0000-0000-0000-000000000000}";
     action.shell_namespace = true;

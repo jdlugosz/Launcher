@@ -22,6 +22,7 @@ import launcher.icons;
 #include "launcher/icons.hpp"
 #endif
 
+#include "launcher/jmd_com.hpp"
 #include "launcher/resource_module.hpp"
 #include "launcher/config_error.hpp"
 
@@ -44,24 +45,17 @@ std::vector<BYTE> asset(std::wstring_view name)
 }
 
 class ResourceFixture final {
+    jmd::ComApartment apartment_{COINIT_APARTMENTTHREADED};
+
 public:
     ResourceFixture()
     {
-        apartment_ = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-        REQUIRE(SUCCEEDED(apartment_));
+        REQUIRE(SUCCEEDED(apartment_.result()));
         REQUIRE(SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory2, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.GetAddressOf()))));
         images.initialize(factory.Get());
     }
-    ~ResourceFixture()
-    {
-        images.initialize(nullptr);
-        factory.Reset();
-        if (SUCCEEDED(apartment_)) { CoUninitialize(); }
-    }
     ComPtr<IWICImagingFactory> factory;
     launcher::IconImages images;
-private:
-    HRESULT apartment_ = E_FAIL;
 };
 
 std::vector<BYTE> pixels(IWICBitmapSource* image, UINT expected = 48)

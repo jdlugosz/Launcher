@@ -21,21 +21,6 @@ namespace {
 
 using Microsoft::WRL::ComPtr;
 
-class ComScope final {
-public:
-    ComScope() noexcept : result_(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)) {}
-    ~ComScope() {
-        if (SUCCEEDED(result_)) {
-            CoUninitialize();
-        }
-    }
-    bool available() const noexcept {
-        return SUCCEEDED(result_) || result_ == RPC_E_CHANGED_MODE;
-    }
-private:
-    HRESULT result_;
-};
-
 UINT desktop_dpi() noexcept {
     UINT dpi = GetDpiForWindow(GetShellWindow());
     if (dpi == 0) {
@@ -133,8 +118,6 @@ private:
 
 NativeDesktopIconSize sample_desktop_icon_size() noexcept {
     const auto fallback = metric_fallback();
-    const ComScope com;
-    if (!com.available()) { return fallback; }
 
     ComPtr<IShellView> view;
     if (FAILED(find_desktop_view(view.GetAddressOf()))) {

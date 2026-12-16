@@ -18,6 +18,7 @@ import std;
 #include <vector>
 #endif
 
+#include "launcher/jmd_com.hpp"
 #include "launcher/png.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -27,11 +28,12 @@ using Microsoft::WRL::ComPtr;
 namespace fs = std::filesystem;
 
 class PngFixture final {
+    jmd::ComApartment apartment_{COINIT_APARTMENTTHREADED};
+
 public:
     PngFixture()
     {
-        apartment_ = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-        REQUIRE(SUCCEEDED(apartment_));
+        REQUIRE(SUCCEEDED(apartment_.result()));
         REQUIRE(SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory2, nullptr, CLSCTX_INPROC_SERVER,
             IID_PPV_ARGS(factory.GetAddressOf()))));
         parent_ = fs::weakly_canonical(fs::temp_directory_path());
@@ -49,7 +51,6 @@ public:
         std::error_code error;
         const auto resolved = fs::weakly_canonical(root, error);
         if (!error && resolved == root && resolved.parent_path() == parent_) { fs::remove_all(root, error); }
-        if (SUCCEEDED(apartment_)) { CoUninitialize(); }
     }
     std::vector<char> bytes(const fs::path& path)
     {
@@ -62,7 +63,6 @@ public:
     fs::path root;
 private:
     fs::path parent_;
-    HRESULT apartment_ = E_FAIL;
 };
 } // namespace
 

@@ -26,7 +26,8 @@ struct NativeDesktopIconSize {
     bool operator==(const NativeDesktopIconSize&) const = default;
 };
 
-// Queries the desktop Shell view without changing it.
+// Queries the desktop Shell view without changing it. Call on the UI thread
+// with its COM apartment already initialized.
 // The Shell view's nominal size is used as DIPs; size_px applies its HWND's DPI.
 // Shell/COM failures fall back to the primary desktop's system icon metric.
 // That fallback returns physical pixels, which are normalized to DIPs.

@@ -24,6 +24,7 @@ import std;
 #include <vector>
 #endif
 
+#include "launcher/jmd_com.hpp"
 #include "launcher/jmd_text.hpp"
 
 #include "launcher/launch.hpp"
@@ -320,8 +321,8 @@ int wmain(int argc, wchar_t** argv) {
         if (!fs::create_directory(directory)) { throw std::runtime_error("Cannot create a unique owned fixture directory"); }
         const auto file = directory / (L"Selected version 资料 " + token + L".txt");
         { std::ofstream fixture(file, std::ios::binary); fixture << "Owned harmless Launcher exact-target UI fixture.\n"; if (!fixture) { throw std::runtime_error("Cannot write owned fixture"); } }
-        const HRESULT apartment = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-        if (FAILED(apartment)) { throw std::runtime_error("Probe requires a private COM STA"); }
+        const jmd::ComApartment apartment(COINIT_APARTMENTTHREADED);
+        if (FAILED(apartment.result())) { throw std::runtime_error("Probe requires a private COM STA"); }
         const auto property = properties(file, token);
         const auto explorer = property.stuck_worker ? RevealEvidence{} : reveal(file);
         const auto evidence = report_json(file, property, explorer);
@@ -329,7 +330,6 @@ int wmain(int argc, wchar_t** argv) {
         std::cout << evidence << std::flush;
         const int exit_code = property.passed && explorer.passed ? 0 : 1;
         if (property.stuck_worker) { TerminateProcess(GetCurrentProcess(), static_cast<UINT>(exit_code)); }
-        CoUninitialize();
         return exit_code;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

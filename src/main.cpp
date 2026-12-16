@@ -156,14 +156,14 @@ public:
         if (!executor_) { executor_ = std::make_unique<launcher::NativeBackgroundExecutor>(); }
         return *executor_;
     }
-    void remember_exit_code(int code) noexcept { exit_code_ = static_cast<unsigned int>(code); }
+    void remember_exit_code(int code) noexcept { exit_code_ = code; }
     ~BackgroundLifetime() noexcept
     {
         if (executor_) { executor_->finish_process_if_busy(exit_code_); }
     }
 private:
     std::unique_ptr<launcher::NativeBackgroundExecutor> executor_;
-    unsigned int exit_code_ = 1;
+    int exit_code_ = 1;
 };
 
 int list_adobe_cc(const std::filesystem::path& output)

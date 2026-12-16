@@ -139,7 +139,7 @@ bool NativeBackgroundExecutor::shutdown_ready() {
     return impl_->workers.empty();
 }
 
-void NativeBackgroundExecutor::finish_process_if_busy(unsigned int exit_code) noexcept {
+void NativeBackgroundExecutor::finish_process_if_busy(int exit_code) noexcept {
     stop_admission();
     try {
         if (shutdown_ready()) { return; }
@@ -147,7 +147,7 @@ void NativeBackgroundExecutor::finish_process_if_busy(unsigned int exit_code) no
         ::OutputDebugStringW(L"Launcher: background worker exit observation failed.\n");
         end_process(0xE0000002U);
     }
-    end_process(exit_code);
+    end_process(static_cast<UINT>(exit_code));
 }
 
 } // namespace launcher

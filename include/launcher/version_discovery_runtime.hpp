@@ -64,7 +64,7 @@ public:
     // promise bounded kernel/provider reaping. Returns only when none remain;
     // an exit-observation failure uses a distinct emergency exit code. Safe to
     // call from the application's final noexcept scope guard.
-    void finish_process_if_busy(unsigned int exit_code) noexcept;
+    void finish_process_if_busy(int exit_code) noexcept;
 
 private:
     struct Impl;

@@ -14,7 +14,6 @@ import std;
 #endif
 
 #include "window_impl.hpp"
-#include "application_reports.hpp"
 #include "application_text.hpp"
 #include "launcher/jmd_files.hpp"
 #include "launcher_resource.h"
@@ -218,11 +217,10 @@ void Window::Impl::open_filesystem_error_log(const std::filesystem::path& journa
     if (!launcher::AppNotification::valid_journal_path(journal)) { return; }
     auto completion = std::make_shared<LaunchCompletion>();
     completion->label = L"Filesystem error log";
-    auto target = filesystem_log_action(journal);
     launch_completions_.push_back(completion);
     try {
-        background_.start([completion, target = std::move(target)] {
-            try { completion->result = launcher::launch_prepared_action(target); }
+        background_.start([completion, journal, editor = configuration_.configuration_editor, directory = config_directory_] {
+            try { completion->result = launcher::open_in_editor(editor, directory, journal); }
             catch (...) { completion->result = {false, ERROR_GEN_FAILURE, L"Windows could not open the filesystem error log."}; }
             completion->ready.store(true, std::memory_order_release);
         });

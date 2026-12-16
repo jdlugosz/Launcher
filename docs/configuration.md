@@ -6,8 +6,8 @@
 ## Edit the current profile
 
 Right-click a tab or an empty part of the panel and choose **Edit configuration**.
-Launcher opens the active TOML file directly in registered Notepad++ or Windows
-Notepad. Notepad++ has built-in syntax highlighting for `.toml` files.
+Launcher opens the active TOML file in your [preferred editor](#choose-a-preferred-editor).
+By default it tries registered Notepad++, then Windows Notepad.
 **Open configuration folder** opens the same file's parent in Explorer and selects
 the file. The submenu labeled with the active filename, such as **Launcher.toml file**,
 contains the file's Windows commands, including **Open with** and any installed
@@ -41,7 +41,8 @@ button to restore it on the same tab.
 
 ### Choose a preferred editor
 
-Add one or both optional editor actions to the active profile. This example uses
+Uncomment the editor example near the top of the starter profile, or add one
+or both tables below to an existing profile above `%STOP`. This example uses
 Visual Studio Code. If `Code.exe` does not resolve, give `target` its full path.
 
 ```toml
@@ -53,6 +54,13 @@ arguments = ['--reuse-window', '{file}']
 target = 'Code.exe'
 arguments = ['--reuse-window', '--goto', '{file}:{line}:{column}']
 ```
+
+`edit` opens configuration files, available-color reports, Adobe CC lists and
+filesystem error logs. The running dock uses its active profile. A startup
+error about an unknown color uses the editor from the profile being loaded.
+The standalone `--adobe-cc-list` command and a notification opened after
+Launcher exits look for the editor in the existing default `Launcher.toml`.
+If that profile is absent or unreadable, Launcher uses the built-in choices.
 
 `edit_at` applies when Reload reports a line and column. If that action is
 omitted or there are no coordinates, Launcher uses `edit` when configured.

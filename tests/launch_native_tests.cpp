@@ -970,12 +970,18 @@ TEST_CASE("Configuration edit launches the selected action with exact file and p
         launcher::ConfigurationEditorAction{target, {receipt_text, u8"plain edit", u8"{file}"}},
         launcher::ConfigurationEditorAction{target, {receipt_text, u8"--goto", u8"{file}:{line}:{col0}", u8"{{line}}"}}};
     SECTION("ordinary edit") {
-        REQUIRE(launcher::edit_configuration_file(editor, fixture.directory(), config, 0, 0).success);
+        REQUIRE(launcher::open_in_editor(editor, fixture.directory(), config).success);
         const auto report = read_receipt(receipt);
         CHECK(report.arguments == std::vector<std::wstring>{probe.native(), receipt.native(), L"plain edit", config.native()});
     }
+    SECTION("reports use ordinary edit even when a positioned action is available") {
+        const auto journal = fixture.file(L"Report 资料 {line}.filesystem-errors.log");
+        REQUIRE(launcher::open_in_editor(editor, fixture.directory(), journal).success);
+        const auto report = read_receipt(receipt);
+        CHECK(report.arguments == std::vector<std::wstring>{probe.native(), receipt.native(), L"plain edit", journal.native()});
+    }
     SECTION("positioned edit") {
-        REQUIRE(launcher::edit_configuration_file(editor, fixture.directory(), config, 42, 7).success);
+        REQUIRE(launcher::open_in_editor(editor, fixture.directory(), config, 42, 7).success);
         const auto report = read_receipt(receipt);
         CHECK(report.arguments == std::vector<std::wstring>{probe.native(), receipt.native(), L"--goto",
             config.native() + L":42:6", L"{line}"});

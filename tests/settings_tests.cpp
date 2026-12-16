@@ -133,6 +133,49 @@ std::string read(const fs::path& path) {
     return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
 }
 
+TEST_CASE("Standalone reports read the editor independently of dock settings", "[config][configuration-editor]") {
+    const Fixture fixture;
+    const auto profile = fixture.path("Launcher.toml");
+    const launcher::FileLookup files(fixture.path("Launcher.exe"), fixture.directory());
+    write(profile, R"(
+colors = ["not-installed"]
+[paths]
+Tools = 'D:\Report Tools'
+[configuration_editor.edit]
+target = '$Tools\Editor.exe'
+arguments = ['--open', '{file}']
+%STOP
+unfinished example
+)");
+    const auto editor = launcher::read_configuration_editor(files.read_text(profile), files);
+    REQUIRE(editor.edit);
+    CHECK(editor.edit->target == u8R"(D:\Report Tools\Editor.exe)");
+    CHECK(editor.edit->arguments == std::vector<std::u8string>{u8"--open", u8"{file}"});
+    CHECK_FALSE(editor.edit_at);
+}
+
+TEST_CASE("The color report keeps the failing profile's editor", "[config][configuration-editor]") {
+    const Fixture fixture;
+    const auto profile = fixture.path("Custom.toml");
+    const launcher::FileLookup files(fixture.path("Launcher.exe"), fixture.directory());
+    write(profile, R"(
+[configuration_editor.edit]
+target = 'MyEditor.exe'
+[[tabs]]
+name = 'Workspace'
+color = 'no-such-color-for-editor-test'
+items = [{target = 'tool.exe'}]
+)");
+    try {
+        (void)launcher::load_configuration_files(profile, files);
+        FAIL("Expected an unknown color");
+    } catch (const launcher::UnknownColorError& error) {
+        REQUIRE(error.editor.edit);
+        CHECK(error.editor.edit->target == u8"MyEditor.exe");
+        CHECK(error.source_file == profile);
+    }
+}
+
 void no_staging(const fs::path& directory) {
     for (const auto& entry : fs::directory_iterator(directory)) {
         REQUIRE_FALSE(entry.path().filename().wstring().starts_with(L".launcher-runtime-"));

@@ -91,10 +91,10 @@ LaunchResult launch_action(const LaunchAction& action,
     const std::filesystem::path& configuration_directory,
     std::uintptr_t owner_window = 0, std::u8string_view verb = {});
 
-// Opens a settings file in the configured editor or the built-in editor.
+// Opens a text file in the profile's editor or the built-in choices.
 // On fallback after a configured editor fails, a successful result carries a notice.
-LaunchResult edit_configuration_file(const ConfigurationEditor& editor,
+LaunchResult open_in_editor(const ConfigurationEditor& editor,
     const std::filesystem::path& configuration_directory, const std::filesystem::path& file,
-    std::uint32_t line, std::uint32_t column, std::uintptr_t owner_window = 0);
+    std::uint32_t line = 0, std::uint32_t column = 0, std::uintptr_t owner_window = 0);
 
 } // namespace launcher

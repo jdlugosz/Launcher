@@ -13,7 +13,6 @@ import std;
 #include <format>
 #include <memory>
 #include <optional>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -32,6 +31,7 @@ import std;
 #include "launcher/file_lookup.hpp"
 #include "launcher/jmd_com.hpp"
 #include "launcher/jmd_files.hpp"
+#include "launcher/launch.hpp"
 #include "launcher/log.hpp"
 #include "launcher/version_discovery_runtime.hpp"
 #include "launcher_version.h"
@@ -45,19 +45,44 @@ namespace {
 using launcher::Log;
 using launcher::app::Arguments;
 using launcher::app::Window;
-using launcher::app::filesystem_log_action;
 using launcher::app::parse_arguments;
 using launcher::app::utf16;
 using launcher::app::utf8;
 using launcher::app::write_adobe_cc_report;
+using launcher::app::write_color_error_report;
 
 constexpr UINT kUpdateStartupReadyMessage = WM_APP + 6;
 constexpr bool kScenarioBuild = LAUNCHER_VERSION_TEST_HOOKS != 0;
 
+const std::filesystem::path& user_data_directory()
+{
+    static const std::filesystem::path directory = [] {
+        return jmd::known_folder(FOLDERID_LocalAppData, KF_FLAG_CREATE) / L"D\u0142ugosz" / L"Launcher";
+    }();
+    return directory;
+}
+
+launcher::LaunchResult open_standalone_report(const std::filesystem::path& report)
+{
+    // No dock owns this request. Consult only an existing default profile,
+    // never a configuration beside a journal supplied by a notification.
+    launcher::ConfigurationEditor editor;
+    std::filesystem::path directory;
+    try {
+        const launcher::FileLookup files(jmd::module_filename(), user_data_directory());
+        if (auto profile = files.read_optional_text(L"Launcher.toml")) {
+            directory = profile->source.file_path()->parent_path();
+            editor = launcher::read_configuration_editor(std::move(*profile), files);
+        }
+    } catch (const std::exception&) {
+        // Reports remain available even if the profile cannot be read.
+    }
+    return launcher::open_in_editor(editor, directory, report);
+}
+
 int activate_filesystem_notification()
 {
-    // COM launches this small mode after the dock has exited. Do not load any
-    // configuration or create a second dock just to open the retained journal.
+    // Register immediately. Only look up the editor once COM delivers a journal.
     launcher::AppNotification notification;
     const auto registered = notification.register_server(jmd::module_filename(), kScenarioBuild);
     if (FAILED(registered)) { return 1; }
@@ -65,7 +90,7 @@ int activate_filesystem_notification()
     const auto deadline = GetTickCount64() + 30000;
     for (;;) {
         if (const auto journal = notification.take_activation()) {
-            return launcher::launch_prepared_action(filesystem_log_action(*journal)).success ? 0 : 1;
+            return open_standalone_report(*journal).success ? 0 : 1;
         }
         const auto now = GetTickCount64();
         if (now >= deadline) { return 1; }
@@ -78,14 +103,6 @@ int activate_filesystem_notification()
             DispatchMessageW(&message);
         }
     }
-}
-
-const std::filesystem::path& user_data_directory()
-{
-    static const std::filesystem::path directory = [] {
-        return jmd::known_folder(FOLDERID_LocalAppData, KF_FLAG_CREATE) / L"D\u0142ugosz" / L"Launcher";
-    }();
-    return directory;
 }
 
 std::optional<std::filesystem::path> test_log_directory_override()
@@ -104,33 +121,6 @@ std::optional<std::filesystem::path> test_log_directory_override()
         throw std::runtime_error("LAUNCHER_TEST_LOG_DIRECTORY must be an absolute path.");
     }
     return directory;
-}
-
-std::filesystem::path write_color_error_report(const launcher::UnknownColorError& error,
-    const std::filesystem::path& configuration_path, const launcher::FileLookup& files) {
-    const auto directory = user_data_directory();
-    std::filesystem::create_directories(directory);
-    const auto report = directory / (L"available-colors-" + std::to_wstring(GetCurrentProcessId()) + L".txt");
-    std::ostringstream output;
-    output << "\xEF\xBB\xBF" << error.what() << "\nSettings: " << jmd::operator+(utf8(configuration_path.wstring())) << "\n\nLoaded color definitions:\n";
-    for (const auto& source : error.sources) { output << "  " << jmd::operator+(source) << '\n'; }
-    output << '\n' << launcher::color_library_report(error.name, error.sources);
-    files.write_text(report, output.view());
-
-    const auto editor = jmd::system_directory() / L"notepad.exe";
-    const std::wstring arguments = L"\"" + report.wstring() + L"\"";
-    const jmd::ComApartment com(COINIT_APARTMENTTHREADED);
-    SHELLEXECUTEINFOW operation{};
-    operation.cbSize = sizeof(operation);
-    operation.fMask = SEE_MASK_FLAG_NO_UI;
-    operation.lpVerb = L"open";
-    operation.lpFile = editor.c_str();
-    operation.lpParameters = arguments.c_str();
-    operation.nShow = SW_SHOWNORMAL;
-    if (!ShellExecuteExW(&operation)) {
-        throw std::runtime_error(std::format("Notepad could not open {}.", jmd::operator+(utf8(report.wstring()))));
-    }
-    return report;
 }
 
 // This owner is constructed before logging/COM/UI and destroyed after their
@@ -158,8 +148,11 @@ int list_adobe_cc(const std::filesystem::path& output)
     const auto report = launcher::adobe_cc_tab_report(launcher::scan_adobe_cc());
     const auto path = write_adobe_cc_report(report, output);
     if (output.empty()) {
-        const auto result = launcher::launch_prepared_action(filesystem_log_action(path));
-        if (!result.success) { throw std::runtime_error("Cannot open the AdobeCC report in Notepad."); }
+        const auto result = open_standalone_report(path);
+        if (!result.success) {
+            throw std::runtime_error(std::format("Cannot open the AdobeCC report '{}': {}",
+                jmd::operator+(utf8(path.native())), jmd::operator+(utf8(result.message))));
+        }
     }
     return 0;
 }
@@ -294,7 +287,7 @@ void LauncherApplication::apply_launch_options(const Arguments& arguments)
     staged_restart_ = restart_.parent != 0;
 
     // A staged replacement reports settings errors to the running dock.
-    // Opening Notepad here would interrupt the editor on every bad save.
+    // Opening a report here would interrupt the editor on every bad save.
     const bool unattended = staged_restart_ || arguments.smoke_test || arguments.stop ||
         !arguments.preview.empty() || !arguments.scenario.empty();
     suppress_dialog_ = suppress_dialog_ || unattended;
@@ -522,9 +515,16 @@ void LauncherApplication::show_fatal_error(const std::exception& error, bool mon
     const auto* color_error = dynamic_cast<const launcher::UnknownColorError*>(&error);
     if (color_error && show_color_report_ && !monitored) {
         try {
-            const auto report = write_color_error_report(*color_error, configuration_path_,
-                file_context_.value_or(launcher::FileLookup({}, {})));
+            const auto& profile = color_error->source_file.empty() ? configuration_path_ : color_error->source_file;
+            const auto report = user_data_directory() / std::format(L"available-colors-{}.txt", GetCurrentProcessId());
+            write_color_error_report(*color_error, profile, report, file_context_.value_or(launcher::FileLookup({}, {})));
             if (startup_log_) { startup_log_->write("Available colors report: ", utf8(report.wstring())); }
+            const auto result = launcher::open_in_editor(color_error->editor, profile.parent_path(), report);
+            if (!result.success) {
+                throw std::runtime_error(std::format("'{}': {}", jmd::operator+(utf8(report.native())),
+                    jmd::operator+(utf8(result.message))));
+            }
+            if (startup_log_ && !result.message.empty()) { startup_log_->write("Editor: ", utf8(result.message)); }
             return;
         } catch (const std::exception& report_error) {
             message += "\nCould not open the color report: " + std::string(report_error.what());

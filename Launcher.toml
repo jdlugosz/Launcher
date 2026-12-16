@@ -24,6 +24,18 @@ auto_reload = true
 # Values are not rescanned. In those three item fields, $$ gives a literal $;
 # other unescaped dollar uses are invalid/reserved. Other fields are unchanged.
 
+# Preferred editor for configuration files, reports and filesystem error logs.
+# By default Launcher tries registered Notepad++, then Windows Notepad.
+# To use VS Code, uncomment the six settings lines below. Give target the full
+# path to Code.exe if needed. The optional edit_at action jumps to an error.
+# [configuration_editor.edit]
+# target = 'Code.exe'
+# arguments = ['--reuse-window', '{file}']
+#
+# [configuration_editor.edit_at]
+# target = 'Code.exe'
+# arguments = ['--reuse-window', '--goto', '{file}:{line}:{column}']
+
 [dock]
 edge = "top" # choose "right", "top", "bottom", or "left".
 display = "primary" # Or a Windows Settings display number (e.g. 1) or a device name ('\\.\DISPLAY2').
@@ -111,17 +123,6 @@ items = [
 # Copy an item line, including its comma, into a tab's items = [ ... ] ABOVE it.
 # Replace example paths with your own. Single quotes keep backslashes literal.
 # You can also copy a whole [[tabs]] section above the marker to add a new tab.
-
-# Optional preferred editor. Without these settings Launcher uses registered
-# Notepad++ or Windows Notepad. Copy both tables above %STOP to use VS Code.
-# Set target to the full path to Code.exe if the bare name does not resolve.
-[configuration_editor.edit]
-target = 'Code.exe'
-arguments = ['--reuse-window', '{file}']
-
-[configuration_editor.edit_at]
-target = 'Code.exe'
-arguments = ['--reuse-window', '--goto', '{file}:{line}:{column}']
 
 [[tabs]]
 name = "Item examples"

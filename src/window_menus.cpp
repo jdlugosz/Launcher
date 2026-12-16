@@ -253,7 +253,7 @@ std::optional<std::size_t> Window::Impl::version_menu_row(HMENU menu, UINT posit
 
 void Window::Impl::edit_configuration(const std::filesystem::path& file, std::uint32_t line, std::uint32_t column)
 {
-    const auto result = launcher::edit_configuration_file(configuration_.configuration_editor,
+    const auto result = launcher::open_in_editor(configuration_.configuration_editor,
         config_directory_, file, line, column, reinterpret_cast<std::uintptr_t>(window_));
     if (result.success) { log_.write("Opened configuration in editor: ", utf8(file.native()), "."); }
     else { log_.result("Opening configuration failed", result.as_hresult()); }

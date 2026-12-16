@@ -1262,16 +1262,19 @@ disables its inbox without clearing notification history.
 COM activation validates the app identity and journal argument, then stores the
 path in an owned, bounded inbox. It retains no Window pointer and signals its
 activation event plus the duplicated shared completion event while the dock is
-running. Collection opens the journal through fixed Windows Notepad on a
+running. Collection opens the journal in the active profile's editor on a
 registered STA worker. Cold `--notification-activated` startup handles COM's
 appended `-Embedding` argument and registers/pumps its activator before loading
-configuration or requiring any scenario fixture. It opens the validated journal
-without creating a dock. Native menu loops defer UI collection/notification
+configuration or requiring any scenario fixture. Once a validated journal arrives,
+it reads editor settings from the existing default profile when available.
+The journal path never selects the profile. No dock is created.
+Native menu loops defer UI collection/notification
 until they return, while worker-side journal writes proceed immediately.
 Ordinary smoke and `--test-ui` runs do not register or display notifications;
 instrumented scenarios require explicit opt-in.
 
-Normal and instrumented Release builds pass. Focused app-notification,
+The following checks predate preferred-editor support for journals.
+Normal and instrumented Release builds passed. Focused app-notification,
 per-search notice and native-runtime checks pass 22 cases (172 assertions),
 and Drawing smoke/cleanup passes. The earlier eight scenario cases (143
 assertions) and native core smoke remain passing evidence. Native `Show` and

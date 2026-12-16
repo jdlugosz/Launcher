@@ -41,9 +41,10 @@ a separate dock with its own settings.
 
 ## Configure Launcher
 
-Choose **Edit configuration** to open the active TOML file in Notepad++ when
-registered, or Windows Notepad otherwise. Notepad++ has built-in syntax
-highlighting for `.toml` files. Saving the active profile reloads it automatically.
+Choose **Edit configuration** to open the active TOML file in your
+[preferred editor](docs/configuration.md#choose-a-preferred-editor). By default
+Launcher tries registered Notepad++, then Windows Notepad. The same setting
+opens reports and filesystem error logs. Saving the active profile reloads it automatically.
 Set `auto_reload = false` before the first table to use **Restart / Reload**
 manually. The [starter configuration](Launcher.toml)
 contains examples below its `%STOP` line. Copy an example into the active

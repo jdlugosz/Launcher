@@ -20,6 +20,7 @@ import launcher.icon_source;
 #endif
 
 #include "launcher/colors.hpp"
+#include "launcher/configuration_editor.hpp"
 
 namespace launcher {
 
@@ -87,16 +88,6 @@ struct AdjustmentFactors {
 struct LoggingOptions {
     // Omitted: the normal AppData log. Relative filenames are based on the configuration directory.
     std::optional<std::filesystem::path> file;
-};
-
-struct ConfigurationEditorAction {
-    std::u8string target;
-    std::vector<std::u8string> arguments{u8"{file}"};
-};
-
-struct ConfigurationEditor {
-    std::optional<ConfigurationEditorAction> edit;
-    std::optional<ConfigurationEditorAction> edit_at;
 };
 
 std::u8string expand_editor_argument(std::u8string_view text, std::u8string_view file,
@@ -173,6 +164,10 @@ struct Layout {
 Configuration parse_configuration(std::string_view source);
 Configuration parse_configuration(std::u8string_view source);
 Configuration load_configuration(const std::filesystem::path& path);
+
+// Standalone reports need the editor and its path substitutions without
+// loading palettes, resolving icons or requiring a usable dock.
+ConfigurationEditor read_configuration_editor(FileText profile, const FileLookup& files);
 
 struct ConfigurationFiles {
     Configuration configuration;

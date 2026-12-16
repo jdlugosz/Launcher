@@ -12,6 +12,8 @@
 #include <vector>
 #endif
 
+#include "launcher/configuration_editor.hpp"
+
 namespace launcher {
 
 class ConfigError : public std::runtime_error {
@@ -32,6 +34,8 @@ public:
 
     std::string name;
     std::vector<std::u8string> sources;
+    // Keep the editor from the same profile snapshot that failed to load.
+    ConfigurationEditor editor;
 };
 
 } // namespace launcher

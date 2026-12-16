@@ -613,7 +613,7 @@ LaunchResult launch_prepared_action(const NativeLaunchAction& resolved,
     std::uintptr_t owner_window, std::u8string_view verb, const ConfigurationEditor* editor) {
     if (resolved.use_configuration_editor) {
         if (!verb.empty()) { return failure(ERROR_NOT_SUPPORTED, L"Editor actions do not support Shell verbs."); }
-        return edit_configuration_file(editor ? *editor : ConfigurationEditor{}, resolved.working_directory,
+        return open_in_editor(editor ? *editor : ConfigurationEditor{}, resolved.working_directory,
             resolved.target, 0, 0, owner_window);
     }
     std::wstring native_verb;
@@ -666,11 +666,11 @@ LaunchResult launch_action(const LaunchAction& action,
     return launch_prepared_action(*prepared.action, owner_window, verb);
 }
 
-LaunchResult edit_configuration_file(const ConfigurationEditor& editor,
+LaunchResult open_in_editor(const ConfigurationEditor& editor,
     const fs::path& configuration_directory, const fs::path& file,
     std::uint32_t line, std::uint32_t column, std::uintptr_t owner_window) {
     if (!file.is_absolute() || !existing_file(file)) {
-        return failure(ERROR_FILE_NOT_FOUND, L"Cannot open the configuration file " + file.wstring() + L".");
+        return failure(ERROR_FILE_NOT_FOUND, L"Cannot open the file " + file.wstring() + L".");
     }
     const auto start = [&](const fs::path& executable, std::wstring arguments) {
         return launch_prepared_action({executable.native(), std::move(arguments), configuration_directory.wstring()}, owner_window);

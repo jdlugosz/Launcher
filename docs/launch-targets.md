@@ -356,11 +356,11 @@ A product name ending in `(Beta)` selects that family. Adobe icons and
 tooltips follow the selected installation. Use `label = ""` to hide the tooltip
 including its version text.
 
-After a successful scan, an unmatched product name opens a Notepad list of
-available product families once per name in a Launcher session. To request
-the automatic catalog without opening a dock, use either command below.
-The first opens the ready-to-paste tab in Notepad. The second writes it to a
-file.
+After a successful scan, an unmatched product name opens a list of available
+product families in the dock's [preferred editor](configuration.md#choose-a-preferred-editor)
+once per name in a Launcher session. To request the catalog without opening
+a dock, use either command below. The first opens the ready-to-paste tab in
+the default profile's editor. The second writes it to a file without opening it.
 
 ```cmd
 Launcher.exe --adobe-cc-list

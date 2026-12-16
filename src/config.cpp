@@ -884,6 +884,16 @@ std::optional<ConfigurationEditorAction> read_editor_action(const toml::table& e
     return action;
 }
 
+ConfigurationEditor read_editor(const toml::table& document, const PathVariables& paths) {
+    const auto* editor = document.get("configuration_editor");
+    if (!editor) { return {}; }
+    const auto* table = editor->as_table();
+    if (!table) { invalid("configuration_editor", "must be a table"); }
+    check_keys(*table, {"edit", "edit_at"}, "configuration_editor");
+    return {read_editor_action(*table, "edit", paths, false),
+            read_editor_action(*table, "edit_at", paths, true)};
+}
+
 Configuration read_configuration(const toml::table& document, const FileLookup& files) {
     check_keys(document, {"schema_version", "auto_reload", "colors", "paths", "dock", "grid", "appearance",
                           "adjustments", "logging", "configuration_editor", "tabs"},
@@ -897,14 +907,13 @@ Configuration read_configuration(const toml::table& document, const FileLookup& 
     const auto paths = read_paths(document, files);
     Configuration configuration;
     read_configuration_options(document, configuration);
-    if (const auto* editor = document.get("configuration_editor")) {
-        const auto* table = editor->as_table();
-        if (!table) { invalid("configuration_editor", "must be a table"); }
-        check_keys(*table, {"edit", "edit_at"}, "configuration_editor");
-        configuration.configuration_editor = {read_editor_action(*table, "edit", paths, false),
-            read_editor_action(*table, "edit_at", paths, true)};
+    configuration.configuration_editor = read_editor(document, paths);
+    try {
+        configuration.tabs = read_tabs(document, paths);
+    } catch (UnknownColorError& error) {
+        error.editor = std::move(configuration.configuration_editor);
+        throw;
     }
-    configuration.tabs = read_tabs(document, paths);
     return configuration;
 }
 
@@ -989,6 +998,11 @@ ConfigurationFiles read_configuration_files(const toml::table& document, const F
 }
 
 } // namespace
+
+ConfigurationEditor read_configuration_editor(FileText profile, const FileLookup& files) {
+    const auto document = config_text_builder::from_text(std::move(profile.text), profile.source.source_name()).parse();
+    return read_editor(document, read_paths(document, files));
+}
 
 Configuration parse_configuration(string_view source) {
     return read_configuration_files(config_text_builder::from_text(source).parse(), FileLookup({}, {}), false).configuration;

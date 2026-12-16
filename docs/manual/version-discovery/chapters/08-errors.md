@@ -54,9 +54,9 @@ Multiple newly observed faults in one collection batch share one notification re
 
 `AppNotification` uses Windows SDK ABI interfaces and WRL to create a silent `ToastGeneric` notification. Normal and instrumented applications have distinct AUMIDs and COM activation CLSIDs. Per-user registration records the display identity, custom activator and a quoted local-server command. The adapter does not clear notification history merely because the application exits.
 
-Activation validates the application identity and an absolute filesystem-journal path, then stores that path in an owned bounded inbox. It signals its activation Event and, while the dock runs, a duplicated completion Event. The callback retains no Window pointer. The UI drains the inbox and opens the validated journal through the fixed Windows Notepad executable on owned worker work.
+Activation validates the application identity and an absolute filesystem-journal path, then stores that path in an owned bounded inbox. It signals its activation Event and, while the dock runs, a duplicated completion Event. The callback retains no Window pointer. The UI drains the inbox. A worker opens the journal using its own copy of the active profile's editor settings and configuration directory.
 
-After Launcher exits, COM can start the executable with `--notification-activated` and its appended `-Embedding` argument. This small startup mode registers and pumps its activator before loading any personal configuration or scenario fixture. It opens the journal without creating another dock. The callback payload supplies the path through COM rather than through a loosely interpreted command line.
+After Launcher exits, COM can start the executable with `--notification-activated` and its appended `-Embedding` argument. This startup mode registers and pumps its activator immediately. Once COM supplies a validated journal path, Launcher checks the existing default profile for an editor. It can open the journal without a usable profile, a scenario fixture or another dock.
 
 @source src/app_notification.cpp | HRESULT AppNotification::register_server(
 @source src/app_notification.cpp | HRESULT AppNotification::show(

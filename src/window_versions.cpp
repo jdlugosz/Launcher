@@ -357,17 +357,17 @@ void Window::Impl::report_unmatched_adobe_targets(const launcher::VersionSearchK
     completion->label = L"Available AdobeCC applications";
     launch_completions_.push_back(completion);
     try {
-        background_.start([completion, report] {
+        background_.start([completion, report, editor = configuration_.configuration_editor, directory = config_directory_] {
             try {
                 const auto path = write_adobe_cc_report(report);
-                completion->result = launcher::launch_prepared_action(filesystem_log_action(path));
+                completion->result = launcher::open_in_editor(editor, directory, path);
             } catch (const std::exception& error) {
                 completion->result = {false, ERROR_GEN_FAILURE, utf16(error.what())};
             }
             completion->ready.store(true, std::memory_order_release);
         });
         for (const auto& target : unmatched) { reported_adobe_targets_.emplace_back(key, target); }
-        log_.write("Unmatched AdobeCC targets; opening the complete installed-applications tab in Notepad.");
+        log_.write("Unmatched AdobeCC targets; opening the complete installed-applications tab in the editor.");
     } catch (...) {
         completion->result = {false, ERROR_NOT_ENOUGH_MEMORY, L"Cannot start the AdobeCC report worker."};
         completion->ready.store(true, std::memory_order_release);

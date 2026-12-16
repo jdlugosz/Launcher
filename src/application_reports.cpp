@@ -9,19 +9,27 @@ import std;
 #else
 #include <array>
 #include <fstream>
+#include <sstream>
 #endif
 
 #include "application_reports.hpp"
+#include "application_text.hpp"
+#include "launcher/colors.hpp"
 #include "launcher/jmd_files.hpp"
 
 namespace launcher::app {
 
-launcher::NativeLaunchAction filesystem_log_action(const std::filesystem::path& journal)
+void write_color_error_report(const UnknownColorError& error, const std::filesystem::path& profile,
+    const std::filesystem::path& destination, const FileLookup& files)
 {
-    launcher::NativeLaunchAction action;
-    action.target = (jmd::system_directory() / L"notepad.exe").native();
-    action.arguments = L"\"" + journal.native() + L"\"";
-    return action;
+    std::filesystem::create_directories(destination.parent_path());
+    std::ostringstream output;
+    output << "\xEF\xBB\xBF" << error.what() << '\n';
+    if (!profile.empty()) { output << "Settings: " << jmd::operator+(utf8(profile.native())) << '\n'; }
+    output << "\nLoaded color definitions:\n";
+    for (const auto& source : error.sources) { output << "  " << jmd::operator+(source) << '\n'; }
+    output << '\n' << color_library_report(error.name, error.sources);
+    files.write_text(destination, output.view());
 }
 
 std::filesystem::path write_adobe_cc_report(std::u8string_view text, std::filesystem::path destination)

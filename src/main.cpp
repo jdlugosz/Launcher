@@ -156,7 +156,7 @@ public:
         if (!executor_) { executor_ = std::make_unique<launcher::NativeVersionDiscoveryExecutor>(); }
         return *executor_;
     }
-    int result(int code) noexcept { exit_code_ = static_cast<unsigned int>(code); return code; }
+    void remember_exit_code(int code) noexcept { exit_code_ = static_cast<unsigned int>(code); }
     ~BackgroundLifetime() noexcept
     {
         if (executor_) { executor_->finish_process_if_busy(exit_code_); }
@@ -256,12 +256,14 @@ LauncherApplication::~LauncherApplication() noexcept
 
 int LauncherApplication::run()
 {
+    int exit_code = 1;
     try {
-        return background_.result(run_requested_mode());
+        exit_code = run_requested_mode();
     } catch (const std::exception& error) {
         report_fatal_error(error);
-        return background_.result(1);
     }
+    background_.remember_exit_code(exit_code);
+    return exit_code;
 }
 
 int LauncherApplication::run_requested_mode()

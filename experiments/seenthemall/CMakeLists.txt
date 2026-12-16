@@ -29,11 +29,28 @@ set(LAUNCHER_DEPENDENCY_INCLUDE
 if(NOT EXISTS "${LAUNCHER_DEPENDENCY_INCLUDE}/toml++/toml.hpp")
     message(FATAL_ERROR "Install the Launcher manifest dependencies first.")
 endif()
+# Generate the adapter for the probe's compiler without changing the source tree.
+find_program(PROBE_POWERSHELL NAMES pwsh powershell REQUIRED)
+get_filename_component(MSVC_BIN "${CMAKE_CXX_COMPILER}" DIRECTORY)
+execute_process(
+    COMMAND "${PROBE_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
+        -File "${LAUNCHER_ROOT}/tools/generate-seenthemall.ps1"
+        -StlInclude "${MSVC_BIN}/../../../include"
+        -DependencyInclude "${LAUNCHER_DEPENDENCY_INCLUDE}"
+        -OutputDirectory "${CMAKE_CURRENT_BINARY_DIR}/generated/launcher"
+        -IncludeTests
+    COMMAND_ERROR_IS_FATAL ANY)
+
 add_executable(SeenThemAllProbe probe.cpp)
+# The configuration types in dock.hpp import launcher.icon_source.
+set(ICON_SOURCE "${LAUNCHER_ROOT}/src/launcher.icon_source.ixx")
+target_sources(SeenThemAllProbe PRIVATE FILE_SET CXX_MODULES
+    BASE_DIRS "${LAUNCHER_ROOT}/src" FILES "${ICON_SOURCE}")
+set_source_files_properties("${ICON_SOURCE}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 target_compile_options(SeenThemAllProbe PRIVATE /W4 /WX /Zi)
 target_compile_definitions(SeenThemAllProbe PRIVATE
     NOMINMAX UNICODE _UNICODE WIN32_LEAN_AND_MEAN WINVER=0x0A00 _WIN32_WINNT=0x0A00)
-target_include_directories(SeenThemAllProbe PRIVATE "${LAUNCHER_ROOT}/include")
+target_include_directories(SeenThemAllProbe PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated" "${LAUNCHER_ROOT}/include")
 target_include_directories(SeenThemAllProbe SYSTEM PRIVATE "${LAUNCHER_DEPENDENCY_INCLUDE}")
 set_property(TARGET SeenThemAllProbe PROPERTY CXX_MODULE_STD ON)
 target_precompile_headers(SeenThemAllProbe PRIVATE "${LAUNCHER_ROOT}/include/launcher/windows_pch.hpp")

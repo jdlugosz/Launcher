@@ -3,18 +3,11 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
 #include "launcher/seenthemall.hh"
-#endif
-
-#include "launcher/target_version_scan.hpp"
-#include "launcher/target_version_cache.hpp"
-
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/matchers/catch_matchers.hpp>
-
+#else
 #include <atomic>
 #include <chrono>
 #include <deque>
@@ -33,6 +26,13 @@ import std;
 #include <utility>
 #include <variant>
 #include <vector>
+#endif
+
+#include "launcher/target_version_scan.hpp"
+#include "launcher/target_version_cache.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
 
 namespace {
 

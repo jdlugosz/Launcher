@@ -3,24 +3,20 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
-#endif
-
-#if LAUNCHER_USE_JMD_MODULES && !defined(__INTELLISENSE__)
 import jmd.log;
 #else
-#include <jmd/log.hpp>
-#endif
-
-#include "launcher/log.hpp"
-
 #include <algorithm>
 #include <array>
 #include <format>
 #include <utility>
+
+#include <jmd/log.hpp>
+#endif
+
+#include "launcher/log.hpp"
 
 namespace launcher {
 namespace {

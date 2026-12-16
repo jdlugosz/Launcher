@@ -3,22 +3,22 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
-#endif
-
-#include "win32/window_text_reply.hpp"
-
+#else
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cwchar>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
+#endif
+
+#include "win32/window_text_reply.hpp"
 
 namespace {
 

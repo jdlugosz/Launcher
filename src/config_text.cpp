@@ -1,20 +1,19 @@
 // Launcher - src/config_text.cpp
 // <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
+#else
+#include <ranges>
+#include <sstream>
+#include <stdexcept>
+#include <utility>
 #endif
 
 #include "launcher/config_text.hpp"
 #include "launcher/config.hpp"
 #include "launcher/file_lookup.hpp"
-
-#include <ranges>
-#include <sstream>
-#include <stdexcept>
-#include <utility>
 
 namespace launcher {
 

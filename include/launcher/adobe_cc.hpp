@@ -3,14 +3,16 @@
 
 #pragma once
 
-#include "launcher/target_version_scan.hpp"
-
+#ifdef __INTELLISENSE__
 #include <filesystem>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
+#endif
+
+#include "launcher/target_version_scan.hpp"
 
 namespace launcher {
 

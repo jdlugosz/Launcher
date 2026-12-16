@@ -3,7 +3,7 @@
 
 #pragma once
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 import jmd.text;
 #else
 #include <jmd/text.hpp>

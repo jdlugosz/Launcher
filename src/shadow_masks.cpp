@@ -3,18 +3,19 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
-#endif
-
-#include "shadow_masks.hpp"
-
+#else
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <cstddef>
 #include <numbers>
+#include <ranges>
+#endif
+
+#include "shadow_masks.hpp"
 
 namespace launcher::app {
 namespace {

@@ -3,22 +3,11 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
-#endif
-
-#include "launcher/jmd_text.hpp"
-
-#if LAUNCHER_USE_JMD_MODULES && !defined(__INTELLISENSE__)
 import jmd.log;
 #else
-#include <jmd/log.hpp>
-#endif
-
-#include "launcher/filesystem_error_log.hpp"
-
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
@@ -31,6 +20,13 @@ import jmd.log;
 #include <string_view>
 #include <system_error>
 #include <utility>
+
+#include <jmd/log.hpp>
+#endif
+
+#include "launcher/jmd_text.hpp"
+
+#include "launcher/filesystem_error_log.hpp"
 
 namespace launcher {
 bool is_external_filesystem_error(const TargetScanDiagnostic& diagnostic) noexcept {

@@ -4,9 +4,12 @@
 #pragma once
 
 #include "launcher/windows_pch.hpp"
-#include "launcher/file_lookup.hpp"
 
+#ifdef __INTELLISENSE__
 #include <filesystem>
+#endif
+
+#include "launcher/file_lookup.hpp"
 
 namespace launcher {
 

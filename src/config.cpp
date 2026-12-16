@@ -4,10 +4,25 @@
 #include <windows.h>
 #include <shlobj.h>
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
+#else
+#include <algorithm>
+#include <climits>
+#include <cmath>
+#include <format>
+#include <functional>
+#include <initializer_list>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <ranges>
+#include <sstream>
+#include <system_error>
+#include <type_traits>
+#include <utility>
+#include <variant>
 #endif
 
 #include "launcher/config.hpp"
@@ -16,20 +31,6 @@ import std;
 #include "launcher/file_lookup.hpp"
 #include "config_integer.hpp"
 #include "win32/ordinal.hpp"
-
-#include <algorithm>
-#include <climits>
-#include <cmath>
-#include <format>
-#include <initializer_list>
-#include <map>
-#include <memory>
-#include <mutex>
-#include <sstream>
-#include <system_error>
-#include <type_traits>
-#include <utility>
-#include <variant>
 
 #include "launcher/jmd_files.hpp"
 

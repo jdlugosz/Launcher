@@ -3,10 +3,21 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
+#else
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <filesystem>
+#include <format>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <system_error>
 #endif
 
 #include "launcher/jmd_text.hpp"
@@ -18,15 +29,6 @@ import std;
 #include <windows.data.xml.dom.h>
 #include <windows.ui.notifications.h>
 #include <wrl/wrappers/corewrappers.h>
-
-#include <cstdint>
-#include <filesystem>
-#include <format>
-#include <iostream>
-#include <limits>
-#include <stdexcept>
-#include <string>
-#include <string_view>
 
 namespace {
 

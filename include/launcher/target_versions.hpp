@@ -3,6 +3,7 @@
 
 #pragma once
 
+#ifdef __INTELLISENSE__
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -11,6 +12,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#endif
 
 namespace launcher {
 

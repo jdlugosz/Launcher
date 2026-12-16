@@ -3,9 +3,11 @@
 
 #pragma once
 
-#include "launcher/jmd_files.hpp"
-
+#ifdef __INTELLISENSE__
 #include <string_view>
+#endif
+
+#include "launcher/jmd_files.hpp"
 
 namespace launcher {
 

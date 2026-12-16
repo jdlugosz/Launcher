@@ -3,8 +3,7 @@
 
 #pragma once
 
-#include "launcher/target_versions.hpp"
-
+#ifdef __INTELLISENSE__
 #include <cstddef>
 #include <expected>
 #include <filesystem>
@@ -13,6 +12,9 @@
 #include <string>
 #include <system_error>
 #include <vector>
+#endif
+
+#include "launcher/target_versions.hpp"
 
 namespace launcher {
 

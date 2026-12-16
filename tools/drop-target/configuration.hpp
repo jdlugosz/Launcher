@@ -3,11 +3,13 @@
 
 #pragma once
 
-#include "launcher/config_storage.hpp"
-#include "launcher/file_lookup.hpp"
-
+#ifdef __INTELLISENSE__
 #include <filesystem>
 #include <system_error>
+#endif
+
+#include "launcher/config_storage.hpp"
+#include "launcher/file_lookup.hpp"
 
 namespace launcher::drop {
 

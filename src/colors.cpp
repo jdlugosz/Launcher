@@ -1,25 +1,26 @@
 // Launcher - src/colors.cpp
 // <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
+#else
+#include <algorithm>
+#include <cmath>
+#include <exception>
+#include <format>
+#include <functional>
+#include <initializer_list>
+#include <optional>
+#include <ranges>
+#include <set>
+#include <utility>
 #endif
 
 #include "launcher/color_resources.hpp"
 #include "launcher/colors.hpp"
 #include "launcher/config_text.hpp"
 #include "launcher/file_lookup.hpp"
-
-#include <algorithm>
-#include <cmath>
-#include <exception>
-#include <format>
-#include <initializer_list>
-#include <optional>
-#include <set>
-#include <utility>
 
 namespace launcher {
 

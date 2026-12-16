@@ -1,17 +1,11 @@
 // Launcher (testing) - tests/config_text_tests.cpp
 // <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
 #include "launcher/seenthemall.hh"
-#endif
-
-#include "launcher/config_text.hpp"
-#include "launcher/config.hpp"
-
-#include <catch2/catch_test_macros.hpp>
-
+#else
 #include <atomic>
 #include <chrono>
 #include <filesystem>
@@ -20,6 +14,12 @@ import std;
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#endif
+
+#include "launcher/config_text.hpp"
+#include "launcher/config.hpp"
+
+#include <catch2/catch_test_macros.hpp>
 
 namespace {
 

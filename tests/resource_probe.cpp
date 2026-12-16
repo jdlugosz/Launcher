@@ -3,26 +3,24 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
-#endif
-
-#include "launcher/config.hpp"
-#include "launcher/jmd_files.hpp"
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
 import launcher.icons;
 #else
-#include "launcher/icons.hpp"
-#endif
-
 #include <algorithm>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <vector>
+
+#include "launcher/icons.hpp"
+#endif
+
+#include "launcher/config.hpp"
+#include "launcher/jmd_files.hpp"
 
 // A small integration executable, linked to the production parser and images
 // library. It has no Shell fallback: every configured resource must decode.

@@ -3,16 +3,16 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
+#else
+#include <array>
+#include <fstream>
 #endif
 
 #include "application_reports.hpp"
 #include "launcher/jmd_files.hpp"
-#include <array>
-#include <fstream>
 
 namespace launcher::app {
 

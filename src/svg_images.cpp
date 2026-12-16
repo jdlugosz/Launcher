@@ -1,32 +1,36 @@
 // Launcher (icons) - src/svg_images.cpp
 // <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
 
+#ifndef __INTELLISENSE__
 module;
+#endif
 
 #include "launcher/windows_pch.hpp"
-#include "file_access.hpp"
-
-#include <lunasvg.h>
 #include <shlwapi.h>
 #include <xmllite.h>
 
+#ifndef __INTELLISENSE__
+#include "launcher/std_header_macros.hh"
+module launcher.icons;
+import std;
+import jmd.text;
+#include "launcher/seenthemall.hh"
+#else
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <span>
 #include <string>
 
-module launcher.icons;
-
-#ifndef __INTELLISENSE__
-import jmd.text;
-#else
 #include "launcher/jmd_text.hpp"
-#endif
-
-#ifdef __INTELLISENSE__
 #include "launcher/icons.hpp"
 #endif
+
+// These declarations are shared with ordinary translation units.
+extern "C++" {
+#include "file_access.hpp"
+#include "lunasvg.h"
+}
 
 namespace launcher::inline icons {
 

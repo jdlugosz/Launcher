@@ -3,7 +3,7 @@
 
 #pragma once
 
-#if LAUNCHER_USE_JMD_MODULES && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 import jmd.numeric;
 #else
 #include <jmd/numeric.hpp>

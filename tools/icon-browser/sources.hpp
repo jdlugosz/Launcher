@@ -3,10 +3,13 @@
 
 #pragma once
 
-#include "catalog.hpp"
-
+#ifdef __INTELLISENSE__
+#include <cstddef>
 #include <optional>
 #include <span>
+#endif
+
+#include "catalog.hpp"
 
 namespace launcher::browser {
 

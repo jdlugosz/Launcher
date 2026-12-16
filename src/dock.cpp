@@ -1,19 +1,18 @@
 // Launcher - src/dock.cpp
 // <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
+#else
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <utility>
 #endif
 
 #include "launcher/dock.hpp"
 #include "launcher/jmd_numeric.hpp"
-
-#include <algorithm>
-#include <cstdint>
-#include <cmath>
-#include <utility>
 
 namespace launcher {
 namespace {

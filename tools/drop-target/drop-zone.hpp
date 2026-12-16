@@ -3,11 +3,16 @@
 
 #pragma once
 
-#include "../companion-appearance.hpp"
-
 #include <windows.h>
 #include <dwmapi.h>
+#include <objidl.h>
 #include <gdiplus.h>
+
+#ifdef __INTELLISENSE__
+#include <initializer_list>
+#endif
+
+#include "../companion-appearance.hpp"
 
 namespace launcher::drop {
 

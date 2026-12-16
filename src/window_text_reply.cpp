@@ -1,8 +1,12 @@
 // Launcher - src/window_text_reply.cpp
 // <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
 
-#include "win32/window_text_reply.hpp"
+#include <windows.h>
 
+#ifndef __INTELLISENSE__
+#include "launcher/std_header_macros.hh"
+import std;
+#else
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -13,6 +17,9 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#endif
+
+#include "win32/window_text_reply.hpp"
 
 namespace win32 {
 namespace {

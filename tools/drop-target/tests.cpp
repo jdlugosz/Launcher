@@ -5,10 +5,16 @@
 #include <shlobj.h>
 #include <wrl/client.h>
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
 #include "launcher/seenthemall.hh"
+#else
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
 #endif
 
 #include "entry.hpp"
@@ -18,12 +24,6 @@ import std;
 #include "launcher/config.hpp"
 
 #include <catch2/catch_test_macros.hpp>
-
-#include <filesystem>
-#include <fstream>
-#include <iterator>
-#include <string>
-#include <vector>
 
 namespace {
 

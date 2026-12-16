@@ -3,21 +3,21 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
-#endif
-
-#include "layered_frame.hpp"
-
+#else
 #include <algorithm>
 #include <cassert>
 #include <climits>
 #include <cstdint>
 #include <memory>
+#include <ranges>
 #include <utility>
 #include <vector>
+#endif
+
+#include "layered_frame.hpp"
 
 namespace launcher::app {
 

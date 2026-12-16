@@ -11,10 +11,12 @@
 #endif
 #include <windows.h>
 
-#include "launcher/settings.hpp"
-
+#ifdef __INTELLISENSE__
 #include <functional>
 #include <string>
+#endif
+
+#include "launcher/settings.hpp"
 
 namespace launcher {
 

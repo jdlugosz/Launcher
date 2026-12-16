@@ -4,10 +4,12 @@
 #include "launcher/windows_pch.hpp"
 #include <lmcons.h>
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
+#else
+#include <algorithm>
+#include <exception>
 #endif
 
 #include "window_impl.hpp"
@@ -23,9 +25,6 @@ import std;
 #if LAUNCHER_VERSION_TEST_HOOKS
 #include "launcher/version_scenarios.hpp"
 #endif
-
-#include <algorithm>
-#include <exception>
 
 namespace launcher::app {
 

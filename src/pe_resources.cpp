@@ -1,19 +1,27 @@
 // Launcher (icons) - src/pe_resources.cpp
 // <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
 
+#ifndef __INTELLISENSE__
 module;
+#endif
 
 #include "launcher/windows_pch.hpp"
-#include "launcher/resource_module.hpp"
-#include "file_access.hpp"
 
+#ifndef __INTELLISENSE__
+#include "launcher/std_header_macros.hh"
+module launcher.icons;
+import std;
+#else
 #include <system_error>
 
-module launcher.icons;
-
-#ifdef __INTELLISENSE__
 #include "launcher/pe_resources.hpp"
 #endif
+
+// These declarations are shared with ordinary translation units.
+extern "C++" {
+#include "launcher/resource_module.hpp"
+#include "file_access.hpp"
+}
 
 namespace launcher::inline icons {
 

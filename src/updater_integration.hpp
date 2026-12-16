@@ -4,8 +4,11 @@
 #pragma once
 
 #include <windows.h>
+
+#ifdef __INTELLISENSE__
 #include <memory>
 #include <string>
+#endif
 
 namespace launcher {
 

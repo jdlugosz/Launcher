@@ -3,21 +3,20 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
 import launcher.icons;
 #else
+#include <cmath>
+#include <string_view>
+
 #include "launcher/icons.hpp"
 #endif
 
 #include "launcher/pending_overlay.hpp"
 #include "launcher/jmd_files.hpp"
 #include "../resources/pending_overlay_resource.h"
-
-#include <cmath>
-#include <string_view>
 
 namespace launcher {
 

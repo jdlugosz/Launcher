@@ -3,11 +3,17 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
 import jmd.dialog;
-#include "launcher/seenthemall.hh"
+#else
+#include <cstddef>
+#include <exception>
+#include <system_error>
+#include <utility>
+
+#include <jmd/dialog.hpp>
 #endif
 
 #include "sources.hpp"
@@ -132,13 +138,8 @@ bool same_source_location(const Source& a, const Source& b)
 std::optional<Source> edit_source(HWND parent, std::span<const Source> sources, std::size_t selected)
 {
     SourceEdit edit{sources, selected, std::nullopt};
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
     const auto result = jmd::show_modal_dialog(parent, GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_EDIT_SOURCE),
         edit_proc, reinterpret_cast<LPARAM>(&edit), edit.active_dialog);
-#else
-    const auto result = DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_EDIT_SOURCE),
-        parent, edit_proc, reinterpret_cast<LPARAM>(&edit));
-#endif
     if (result == -1) { throw std::runtime_error("Cannot open the source editor."); }
     return std::move(edit.result);
 }

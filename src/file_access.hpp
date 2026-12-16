@@ -3,11 +3,13 @@
 
 #pragma once
 
+#ifdef __INTELLISENSE__
 #include <cstddef>
 #include <filesystem>
 #include <limits>
 #include <optional>
 #include <string>
+#endif
 
 namespace launcher::file_access {
 

@@ -3,10 +3,20 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
+#else
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <cwchar>
+#include <exception>
+#include <format>
+#include <iterator>
+#include <ranges>
+#include <stdexcept>
+#include <utility>
 #endif
 
 #include "preview-pane.hpp"
@@ -17,15 +27,6 @@ import std;
 #include "sources.hpp"
 #include "../companion-appearance.hpp"
 #include "../drop-target/entry.hpp"
-
-#include <algorithm>
-#include <cmath>
-#include <cstring>
-#include <cwchar>
-#include <format>
-#include <iterator>
-#include <stdexcept>
-#include <utility>
 
 namespace launcher::browser {
 namespace {

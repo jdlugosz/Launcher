@@ -5,7 +5,9 @@
 
 #include "launcher/windows_pch.hpp"
 
+#ifdef __INTELLISENSE__
 #include <memory>
+#endif
 
 namespace launcher {
 

@@ -3,20 +3,19 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
-#endif
-
-#include "launcher/filesystem_error_notice.hpp"
-#include "launcher/filesystem_error_log.hpp"
-
+#else
 #include <algorithm>
 #include <cstddef>
 #include <system_error>
 #include <utility>
 #include <vector>
+#endif
+
+#include "launcher/filesystem_error_notice.hpp"
+#include "launcher/filesystem_error_log.hpp"
 
 namespace launcher {
 

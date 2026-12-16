@@ -3,29 +3,26 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
+import launcher.icons;
+#else
+#include <algorithm>
+#include <format>
+#include <iterator>
+#include <limits>
+#include <ranges>
+#include <system_error>
+#include <type_traits>
+
+#include "launcher/icons.hpp"
 #endif
 
 #include "launcher/jmd_files.hpp"
 
 #include "catalog.hpp"
 #include "../drop-target/entry.hpp"
-
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
-import launcher.icons;
-#else
-#include "launcher/icons.hpp"
-#endif
-
-#include <algorithm>
-#include <format>
-#include <iterator>
-#include <limits>
-#include <system_error>
-#include <type_traits>
 
 namespace launcher::browser {
 namespace {

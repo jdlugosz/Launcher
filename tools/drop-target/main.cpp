@@ -5,10 +5,18 @@
 #include <shlobj.h>
 #include <wrl/client.h>
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
+#else
+#include <algorithm>
+#include <atomic>
+#include <exception>
+#include <iterator>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
 #endif
 
 #include "launcher/jmd_files.hpp"
@@ -22,14 +30,6 @@ import std;
 
 #include <commctrl.h>
 #include <shellapi.h>
-
-#include <algorithm>
-#include <atomic>
-#include <exception>
-#include <string>
-#include <system_error>
-#include <utility>
-#include <vector>
 
 namespace {
 

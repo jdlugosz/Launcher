@@ -3,10 +3,14 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
 #include "launcher/seenthemall.hh"
+#else
+#include <array>
+#include <string>
+#include <utility>
 #endif
 
 #include "launcher/popup_menu.hpp"
@@ -14,10 +18,6 @@ import std;
 #include <catch2/catch_test_macros.hpp>
 #include <oleacc.h>
 #include <uxtheme.h>
-
-#include <array>
-#include <string>
-#include <utility>
 
 namespace {
 

@@ -9,22 +9,21 @@
 #endif
 #include <windows.h>
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
-#endif
-
-#include "launcher/jmd_text.hpp"
-
-#include "launcher/resource_module.hpp"
-
+#else
 #include <algorithm>
 #include <exception>
 #include <limits>
 #include <string>
 #include <system_error>
 #include <utility>
+#endif
+
+#include "launcher/jmd_text.hpp"
+
+#include "launcher/resource_module.hpp"
 
 namespace launcher {
 namespace {

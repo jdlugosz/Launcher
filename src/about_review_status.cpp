@@ -3,6 +3,11 @@
 
 #include "launcher/windows_pch.hpp"
 
+#ifndef __INTELLISENSE__
+#include "launcher/std_header_macros.hh"
+import std;
+#endif
+
 #include "about_review_status.hpp"
 #include "launcher_resource.h"
 #include "updater_integration.hpp"

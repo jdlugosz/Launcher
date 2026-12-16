@@ -3,18 +3,11 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
 #include "launcher/seenthemall.hh"
-#endif
-
-#include "launcher/jmd_text.hpp"
-
-#include "launcher/filesystem_error_log.hpp"
-
-#include <catch2/catch_test_macros.hpp>
-
+#else
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -29,6 +22,13 @@ import std;
 #include <system_error>
 #include <thread>
 #include <vector>
+#endif
+
+#include "launcher/jmd_text.hpp"
+
+#include "launcher/filesystem_error_log.hpp"
+
+#include <catch2/catch_test_macros.hpp>
 
 namespace {
 

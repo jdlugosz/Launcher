@@ -3,15 +3,10 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
-#endif
-
-#include "launcher/target_version_scan.hpp"
-#include "launcher/file_lookup.hpp"
-
+#else
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -20,14 +15,19 @@ import std;
 #include <expected>
 #include <filesystem>
 #include <format>
-#include <memory>
 #include <limits>
+#include <memory>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
+#endif
+
+#include "launcher/target_version_scan.hpp"
+#include "launcher/file_lookup.hpp"
 
 namespace launcher {
 namespace {

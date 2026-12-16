@@ -2,9 +2,29 @@
 // <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
 
 #include <launcher/windows_pch.hpp>
+
+#ifndef __INTELLISENSE__
 #include <launcher/std_header_macros.hh>
 import std;
 #include <launcher/seenthemall.hh>
+#else
+#include <cassert>
+#include <climits>
+#include <cmath>
+#include <cstdint>
+#include <expected>
+#include <filesystem>
+#include <format>
+#include <iostream>
+#include <numeric>
+#include <ranges>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <vector>
+#include <version>
+#endif
+
 #include <launcher/dock.hpp>
 #include <toml++/toml.hpp>
 
@@ -22,7 +42,7 @@ static_assert(std::ranges::random_access_range<std::vector<int>>);
 int main()
 {
     launcher::Configuration configuration;
-    configuration.tabs.push_back(launcher::Tab{"General", "Gen", 0xf2a5a5, {}});
+    configuration.tabs.push_back(launcher::Tab{u8"General", u8"Gen", 0xf2a5a5, {}, {}});
     const auto parsed = toml::parse("values = [11, 13, 17]\nfinite = 1.5\n");
     std::vector<int> values;
     for (const auto& value : *parsed["values"].as_array()) {
@@ -40,9 +60,9 @@ int main()
     catch (const toml::parse_error&) { rejected = true; }
     if (!rejected) { return 4; }
     Microsoft::WRL::ComPtr<IUnknown> pointer;
-    if (pointer || configuration.tabs.size() != 1) { return 5; }
+    if (pointer || configuration.tabs.size() != 1 || configuration.tabs.front().name != u8"General") { return 5; }
     const auto path = std::filesystem::path("module-probe") / "configuration.toml";
-    std::cout << std::format("std/guards/SDK/toml++ OK: sum={}, tab={}, path={}\n",
-        *total, configuration.tabs.front().name, path.string());
+    std::cout << std::format("std/guards/SDK/toml++ OK: sum={}, tabs={}, path={}\n",
+        *total, configuration.tabs.size(), path.string());
     return 0;
 }

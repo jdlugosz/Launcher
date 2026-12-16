@@ -3,10 +3,14 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
+#else
+#include <algorithm>
+#include <cmath>
+#include <ranges>
+#include <utility>
 #endif
 
 #include "window_impl.hpp"
@@ -14,10 +18,6 @@ import std;
 #include "launcher/hover.hpp"
 #include "launcher/png.hpp"
 #include "window_geometry.hpp"
-
-#include <algorithm>
-#include <cmath>
-#include <utility>
 
 namespace launcher::app {
 

@@ -3,10 +3,13 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
+#else
+#include <algorithm>
+#include <climits>
+#include <utility>
 #endif
 
 #include "window_impl.hpp"
@@ -14,10 +17,6 @@ import std;
 #include "launcher/pending_overlay.hpp"
 #include "launcher/png.hpp"
 #include "launcher/popup_menu.hpp"
-
-#include <algorithm>
-#include <climits>
-#include <utility>
 
 namespace launcher::app {
 namespace {

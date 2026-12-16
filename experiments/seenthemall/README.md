@@ -4,11 +4,11 @@
 # MSVC standard-module guard experiment
 
 This standalone probe reproduces the adapter used by Launcher's
-standard-module build. The generated adapter prevents
-textual standard-library declarations in project and dependency headers from
-being parsed again after `import std;`.
+standard-module build. The generated adapter prevents the standard headers
+included by toml++ from redeclaring names after `import std;`. The project
+headers use textual standard-library declarations only for IntelliSense.
 
-The working order on MSVC 19.51 is:
+The compiler sees the following order after preprocessing.
 
 ```cpp
 #include <launcher/windows_pch.hpp>
@@ -29,12 +29,9 @@ The SDK/PCH goes first: MSVC `/Yu` skips source preceding its PCH boundary, and
 importing first with the PCH disabled can redefine runtime types pulled in by
 WRL. Both PCH-enabled and PCH-disabled sources should use the explicit order.
 
-Regenerate the two headers after changes to the toolset or dependencies, from
-an x64 developer PowerShell prompt at the Launcher repository root:
-
-```powershell
-./tools/generate-seenthemall.ps1 -StlInclude "$env:VCToolsInstallDir/include" -IncludeTests
-```
+The probe generates both headers in its build directory during configuration.
+Rerun configuration after changes to the toolset or dependencies. The probe
+also builds `launcher.icon_source`, which the configuration types import.
 
 The generator follows local/dependency includes from project source/header
 files and, with `-IncludeTests`, test sources. It conservatively includes

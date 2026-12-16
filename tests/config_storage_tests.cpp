@@ -10,19 +10,11 @@
 #include <windows.h>
 #include <shlobj.h>
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
 #include "launcher/seenthemall.hh"
-#endif
-
-#include "launcher/config_storage.hpp"
-#include "launcher/file_lookup.hpp"
-#include "launcher/resource_module.hpp"
-#include "launcher/settings.hpp"
-
-#include <catch2/catch_test_macros.hpp>
-
+#else
 #include <atomic>
 #include <barrier>
 #include <chrono>
@@ -35,6 +27,14 @@ import std;
 #include <string_view>
 #include <system_error>
 #include <utility>
+#endif
+
+#include "launcher/config_storage.hpp"
+#include "launcher/file_lookup.hpp"
+#include "launcher/resource_module.hpp"
+#include "launcher/settings.hpp"
+
+#include <catch2/catch_test_macros.hpp>
 
 namespace {
 

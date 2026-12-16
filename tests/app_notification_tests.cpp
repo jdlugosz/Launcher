@@ -3,20 +3,20 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
 #include "launcher/seenthemall.hh"
+#else
+#include <array>
+#include <filesystem>
+#include <string>
+#include <string_view>
 #endif
 
 #include "launcher/app_notification.hpp"
 
 #include <catch2/catch_test_macros.hpp>
-
-#include <array>
-#include <filesystem>
-#include <string>
-#include <string_view>
 
 TEST_CASE("Notification journal activation accepts absolute filesystem log paths", "[app-notification]") {
     // Validation is lexical: these tests create no identity, registry entries,

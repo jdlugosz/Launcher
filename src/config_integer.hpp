@@ -3,14 +3,18 @@
 
 #pragma once
 
-#include "launcher/jmd_numeric.hpp"
-
-#include <toml++/toml.hpp>
-
+#ifndef __INTELLISENSE__
+#include "launcher/seenthemall.hh"
+#else
 #include <cstdint>
 #include <limits>
 #include <optional>
 #include <utility>
+#endif
+
+#include "launcher/jmd_numeric.hpp"
+
+#include <toml++/toml.hpp>
 
 namespace launcher {
 

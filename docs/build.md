@@ -253,16 +253,19 @@ for journal retention and notification behavior.
 
 ## C++ modules and rendering dependencies
 
-Launcher builds import `std`, the shared JMDlib.Cpp modules, and Launcher's
-own modules. The `__INTELLISENSE__` branches give the editor equivalent
-declarations from headers.
+Launcher requires C++ modules. In each translation unit that uses the standard
+library, import `std` before project headers. Put the corresponding standard
+headers in the `#else` of `#ifndef __INTELLISENSE__`. Keep the JMD and Launcher
+module imports alongside their header equivalents for IntelliSense. Both
+paths use the same implementation.
 
 Native targets use private precompiled headers for Windows SDK declarations.
 Project code, imports, and third-party headers stay outside those PCHs.
 `std_header_macros.hh` provides required C wrappers and standard
-feature macros before import. The generated `seenthemall.hh` adapter guards
-against repeated declarations in standard headers included indirectly by
-project and third-party headers. The [standalone compiler probe](../experiments/seenthemall/README.md)
+feature macros before import. When including a third-party library such as
+toml++, Catch2 or LunaSVG, use the generated `seenthemall.hh` after the import
+to prevent the library's standard headers from redeclaring imported names.
+The [standalone compiler probe](../experiments/seenthemall/README.md)
 reproduces this combination.
 
 CMake runs the [adapter generator](../tools/generate-seenthemall.ps1) against

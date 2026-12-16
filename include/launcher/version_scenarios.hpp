@@ -7,14 +7,16 @@
 #error Version scenario controls belong only in the explicitly instrumented build.
 #endif
 
-#include "launcher/launch.hpp"
-#include "launcher/version_discovery.hpp"
-
+#ifdef __INTELLISENSE__
 #include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
 #include <string_view>
+#endif
+
+#include "launcher/launch.hpp"
+#include "launcher/version_discovery.hpp"
 
 namespace launcher {
 

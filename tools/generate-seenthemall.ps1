@@ -25,9 +25,11 @@ $stlVersion = [regex]::Match($metadata, '(?m)^#define\s+_MSVC_STL_VERSION\s+(\d+
 $stlUpdate = [regex]::Match($metadata, '(?m)^#define\s+_MSVC_STL_UPDATE\s+(\d+L)').Groups[1].Value
 if (!$stlVersion -or !$stlUpdate) { throw 'Cannot identify the selected MSVC STL.' }
 
-$roots = @(Join-Path $ProjectRoot 'include'; $DependencyInclude)
+$roots = @(Join-Path $ProjectRoot 'include'; $DependencyInclude; Join-Path $DependencyInclude 'lunasvg')
 $pending = [Collections.Generic.Queue[string]]::new()
-foreach ($directory in @('src', 'include', 'tools/icon-browser') + $(if ($IncludeTests) { @('tests') } else { @() })) {
+$sources = @('src', 'include', 'tools/icon-browser', 'tools/drop-target', 'tools/overlay-gallery')
+if ($IncludeTests) { $sources += 'tests' }
+foreach ($directory in $sources) {
     Get-ChildItem -LiteralPath (Join-Path $ProjectRoot $directory) -Recurse -File |
         Where-Object { $_.Extension -in '.cpp', '.hpp', '.h', '.hh', '.ixx' -and
             $_.Name -notin 'seenthemall.hh', 'std_header_macros.hh' } |

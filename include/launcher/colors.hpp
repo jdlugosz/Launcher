@@ -3,15 +3,18 @@
 
 #pragma once
 
-#include "launcher/config_error.hpp"
-
+#ifdef __INTELLISENSE__
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
+#endif
+
+#include "launcher/config_error.hpp"
 
 namespace launcher {
 

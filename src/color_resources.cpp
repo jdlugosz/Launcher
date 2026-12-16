@@ -9,19 +9,19 @@
 #endif
 #include <windows.h>
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
+#else
+#include <algorithm>
+#include <ranges>
+#include <string>
+#include <string_view>
 #endif
 
 #include "launcher/color_resources.hpp"
 #include "launcher/config_error.hpp"
 #include "launcher_resource.h"
-
-#include <algorithm>
-#include <string>
-#include <string_view>
 
 namespace launcher {
 jmd::TextSource color_resource_source(std::u8string_view filename) {

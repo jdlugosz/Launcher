@@ -3,8 +3,12 @@
 
 #pragma once
 
+#include <windows.h>
+
+#ifdef __INTELLISENSE__
 #include <filesystem>
 #include <memory>
+#endif
 
 namespace launcher {
 

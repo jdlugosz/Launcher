@@ -6,14 +6,10 @@
 #include <bcrypt.h>
 #include <sddl.h>
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
-#endif
-
-#include "default_drawer.hpp"
-
+#else
 #include <array>
 #include <cstddef>
 #include <cstring>
@@ -25,6 +21,9 @@ import std;
 #include <string_view>
 #include <system_error>
 #include <vector>
+#endif
+
+#include "default_drawer.hpp"
 
 #include "launcher/jmd_files.hpp"
 

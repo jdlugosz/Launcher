@@ -3,13 +3,15 @@
 
 #pragma once
 
-#include "launcher/file_lookup.hpp"
-#include "launcher/target_version_scan.hpp"
-
+#ifdef __INTELLISENSE__
 #include <cstdint>
 #include <filesystem>
 #include <mutex>
 #include <span>
+#endif
+
+#include "launcher/file_lookup.hpp"
+#include "launcher/target_version_scan.hpp"
 
 namespace launcher {
 

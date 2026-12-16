@@ -4,15 +4,29 @@
 #pragma once
 
 #include "launcher/windows_pch.hpp"
-#include "window.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 import jmd.files.watch;
 import launcher.icons;
 #else
+#include <array>
+#include <atomic>
+#include <cstdint>
+#include <initializer_list>
+#include <map>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
+#include <vector>
+
 #include <jmd/file_watcher.hpp>
 #include "launcher/icons.hpp"
 #endif
+
+#include "window.hpp"
 
 #include "ambient_shadow.hpp"
 #include "layered_frame.hpp"
@@ -33,19 +47,6 @@ import launcher.icons;
 #include "launcher/shell_context_menu.hpp"
 #include "launcher/version_discovery_runtime.hpp"
 #include "win32/window_text_reply.hpp"
-
-#include <array>
-#include <atomic>
-#include <cstdint>
-#include <initializer_list>
-#include <map>
-#include <optional>
-#include <span>
-#include <string>
-#include <string_view>
-#include <thread>
-#include <utility>
-#include <vector>
 
 namespace launcher {
 class PopupMenuDrawing;

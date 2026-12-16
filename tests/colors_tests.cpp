@@ -1,19 +1,11 @@
 // Launcher (testing) - tests/colors_tests.cpp
 // <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
 #include "launcher/seenthemall.hh"
-#endif
-
-#include "launcher/colors.hpp"
-#include "launcher/config.hpp"
-#include "launcher/file_lookup.hpp"
-#include "launcher/resource_module.hpp"
-
-#include <catch2/catch_test_macros.hpp>
-
+#else
 #include <barrier>
 #include <chrono>
 #include <filesystem>
@@ -23,6 +15,14 @@ import std;
 #include <string_view>
 #include <system_error>
 #include <vector>
+#endif
+
+#include "launcher/colors.hpp"
+#include "launcher/config.hpp"
+#include "launcher/file_lookup.hpp"
+#include "launcher/resource_module.hpp"
+
+#include <catch2/catch_test_macros.hpp>
 
 namespace {
 

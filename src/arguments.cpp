@@ -3,20 +3,21 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
-#endif
-
-#include "arguments.hpp"
-#include "application_text.hpp"
+#else
 #include <algorithm>
 #include <cstdint>
+#include <format>
 #include <limits>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#endif
+
+#include "arguments.hpp"
+#include "application_text.hpp"
 
 #ifndef LAUNCHER_VERSION_TEST_HOOKS
 #define LAUNCHER_VERSION_TEST_HOOKS 0

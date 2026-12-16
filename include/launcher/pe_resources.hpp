@@ -4,11 +4,12 @@
 #pragma once
 
 #include "launcher/windows_pch.hpp"
-#if !LAUNCHER_USE_STD_MODULE || defined(__INTELLISENSE__)
+
+#ifdef __INTELLISENSE__
+#include <vector>
+
 #include "launcher/icon_source.hpp"
 #endif
-
-#include <vector>
 
 namespace launcher::inline icons {
 

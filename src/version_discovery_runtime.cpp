@@ -3,14 +3,10 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
-#endif
-
-#include "launcher/version_discovery_runtime.hpp"
-
+#else
 #include <cstddef>
 #include <cstdlib>
 #include <exception>
@@ -24,6 +20,9 @@ import std;
 #include <thread>
 #include <utility>
 #include <vector>
+#endif
+
+#include "launcher/version_discovery_runtime.hpp"
 
 #include "launcher/jmd_files.hpp"
 

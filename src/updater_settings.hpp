@@ -4,8 +4,11 @@
 #pragma once
 
 #include <windows.h>
+
+#ifdef __INTELLISENSE__
 #include <optional>
 #include <string>
+#endif
 
 namespace launcher::updater_settings {
 

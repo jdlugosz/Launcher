@@ -6,13 +6,16 @@
 #include <windows.h>
 #include <shlobj.h>
 #include <propkey.h>
-#include <wrl/client.h>
 
+#ifdef __INTELLISENSE__
 #include <filesystem>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#endif
+
+#include <wrl/client.h>
 
 namespace launcher::drop {
 

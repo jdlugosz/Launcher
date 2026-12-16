@@ -1,13 +1,19 @@
 // Launcher (icons) - src/icon_images.cpp
 // <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
 
+#ifndef __INTELLISENSE__
 module;
+#endif
 
 #include "launcher/windows_pch.hpp"
-#include "launcher/config_error.hpp"
-#include "file_access.hpp"
 #include <shlwapi.h>
 
+#ifndef __INTELLISENSE__
+#include "launcher/std_header_macros.hh"
+module launcher.icons;
+import std;
+import jmd.files;
+#else
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -26,14 +32,15 @@ module;
 #include <variant>
 #include <vector>
 
-module launcher.icons;
-
-#ifndef __INTELLISENSE__
-import jmd.files;
-#else
 #include "launcher/icons.hpp"
 #include "launcher/jmd_files.hpp"
 #endif
+
+// These declarations are shared with ordinary translation units.
+extern "C++" {
+#include "launcher/config_error.hpp"
+#include "file_access.hpp"
+}
 
 namespace launcher::inline icons {
 namespace {

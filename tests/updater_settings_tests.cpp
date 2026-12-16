@@ -3,16 +3,18 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
 #include "launcher/seenthemall.hh"
+#else
+#include <string>
+#include <string_view>
 #endif
 
 #include "../src/updater_settings.hpp"
 
 #include <catch2/catch_test_macros.hpp>
-#include <string>
 
 namespace {
 

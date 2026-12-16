@@ -3,21 +3,21 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
 #include "launcher/seenthemall.hh"
+#else
+#include <filesystem>
+#include <fstream>
+#include <stdexcept>
+#include <string_view>
 #endif
 
 #include "../tools/icon-browser/runtime.hpp"
 #include "launcher/jmd_files.hpp"
 
 #include <catch2/catch_test_macros.hpp>
-
-#include <filesystem>
-#include <fstream>
-#include <stdexcept>
-#include <string_view>
 
 TEST_CASE("Icon Browser distinguishes absent, malformed and unreadable runtime settings", "[icon-browser-runtime]") {
     using namespace launcher::browser;

@@ -10,26 +10,24 @@
 #include <windows.h>
 #include <shlobj.h>
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
+#else
+#include <algorithm>
+#include <array>
+#include <cerrno>
+#include <format>
+#include <ranges>
+#include <string_view>
+#include <system_error>
+#include <utility>
 #endif
 
 #include "launcher/file_lookup.hpp"
 #include "launcher/config_error.hpp"
 #include "file_access.hpp"
 #include "file_access_open.hpp"
-
-#include <algorithm>
-#include <array>
-#include <cerrno>
-#include <format>
-#include <format>
-#include <ranges>
-#include <string_view>
-#include <system_error>
-#include <utility>
 
 namespace launcher {
 namespace {

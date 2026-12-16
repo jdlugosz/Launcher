@@ -3,18 +3,20 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
+#else
+#include <algorithm>
+#include <cstddef>
+#include <exception>
+#include <numeric>
+#include <ranges>
+#include <stdexcept>
+#include <utility>
 #endif
 
 #include "preview-pane.hpp"
-
-#include <algorithm>
-#include <numeric>
-#include <stdexcept>
-#include <utility>
 
 namespace launcher::browser {
 

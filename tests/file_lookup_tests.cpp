@@ -4,10 +4,15 @@
 #include <windows.h>
 #include <shlobj.h>
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
 #include "launcher/seenthemall.hh"
+#else
+#include <atomic>
+#include <filesystem>
+#include <fstream>
+#include <string>
 #endif
 
 #include "launcher/file_lookup.hpp"
@@ -15,11 +20,6 @@ import std;
 #include "launcher/config_error.hpp"
 
 #include <catch2/catch_test_macros.hpp>
-
-#include <atomic>
-#include <filesystem>
-#include <fstream>
-#include <string>
 
 namespace {
 namespace fs = std::filesystem;

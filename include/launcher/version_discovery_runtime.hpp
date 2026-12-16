@@ -3,11 +3,6 @@
 
 #pragma once
 
-#include "launcher/version_discovery.hpp"
-
-#include <cstddef>
-#include <memory>
-
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -15,6 +10,13 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+
+#ifdef __INTELLISENSE__
+#include <cstddef>
+#include <memory>
+#endif
+
+#include "launcher/version_discovery.hpp"
 
 namespace launcher {
 

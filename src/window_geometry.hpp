@@ -4,12 +4,15 @@
 #pragma once
 
 #include "launcher/windows_pch.hpp"
-#include "launcher/dock.hpp"
 
+#ifdef __INTELLISENSE__
 #include <algorithm>
 #include <array>
 #include <cassert>
 #include <climits>
+#endif
+
+#include "launcher/dock.hpp"
 
 namespace launcher::app {
 

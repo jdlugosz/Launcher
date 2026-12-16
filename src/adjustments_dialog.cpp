@@ -3,31 +3,32 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#if defined(LAUNCHER_USE_JMD_MODULES)
 import jmd.dialog;
-#endif
-#include "launcher/seenthemall.hh"
-#endif
-
-#include "launcher/jmd_text.hpp"
-
-#include "launcher/adjustments_dialog.hpp"
-#include "adjustments_resource.h"
-
+#else
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <cwchar>
 #include <cwctype>
+#include <exception>
 #include <format>
+#include <ranges>
 #include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
+
+#include <jmd/dialog.hpp>
+#endif
+
+#include "launcher/jmd_text.hpp"
+
+#include "launcher/adjustments_dialog.hpp"
+#include "adjustments_resource.h"
 
 namespace launcher {
 namespace {
@@ -542,13 +543,8 @@ INT_PTR show_adjustments_dialog(HINSTANCE instance, HWND owner,
         return -1;
     }
     DialogContext context{initial, initial, callbacks, owner};
-#if defined(LAUNCHER_USE_JMD_MODULES) && !defined(__INTELLISENSE__)
     const INT_PTR result = jmd::show_modal_dialog(owner, instance, MAKEINTRESOURCEW(IDD_ADJUSTMENTS),
         dialog_proc, reinterpret_cast<LPARAM>(&context), context.active_dialog);
-#else
-    const INT_PTR result = DialogBoxParamW(instance, MAKEINTRESOURCEW(IDD_ADJUSTMENTS),
-        owner, dialog_proc, reinterpret_cast<LPARAM>(&context));
-#endif
     if (callbacks.dialog_window) {
         callbacks.dialog_window(nullptr);
     }

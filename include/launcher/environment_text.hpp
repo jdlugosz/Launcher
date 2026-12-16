@@ -3,8 +3,10 @@
 
 #pragma once
 
+#ifdef __INTELLISENSE__
 #include <string>
 #include <string_view>
+#endif
 
 namespace launcher {
 

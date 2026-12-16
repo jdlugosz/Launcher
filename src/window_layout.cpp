@@ -3,21 +3,20 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
+#else
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
 #endif
 
 #include "window_impl.hpp"
 #include "application_text.hpp"
 #include "window_geometry.hpp"
 #include "launcher/jmd_files.hpp"
-
-#include <algorithm>
-#include <cmath>
-#include <limits>
-#include <stdexcept>
 
 namespace launcher::app {
 

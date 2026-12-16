@@ -3,22 +3,16 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
 import launcher.icons;
 #else
-#include "launcher/icons.hpp"
-#endif
-
-#include "launcher/item_presentation.hpp"
-#include "launcher/config_error.hpp"
-
 #include <algorithm>
 #include <climits>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <filesystem>
 #include <limits>
 #include <memory>
@@ -27,6 +21,12 @@ import launcher.icons;
 #include <string_view>
 #include <system_error>
 #include <utility>
+
+#include "launcher/icons.hpp"
+#endif
+
+#include "launcher/item_presentation.hpp"
+#include "launcher/config_error.hpp"
 
 #include "launcher/jmd_files.hpp"
 

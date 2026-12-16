@@ -3,26 +3,27 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
-#endif
-
-#include "launcher/restart.hpp"
-#include "win32/window_text_reply.hpp"
-
+#else
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
-#include <array>
 #include <filesystem>
+#include <ranges>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
+#endif
+
+#include "launcher/restart.hpp"
+#include "win32/window_text_reply.hpp"
 
 namespace launcher {
 namespace {

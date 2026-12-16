@@ -3,21 +3,21 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
 #include "launcher/seenthemall.hh"
+#else
+#include <cmath>
+#include <format>
+#include <fstream>
+#include <limits>
 #endif
 
 #include "runtime.hpp"
 #include "launcher/jmd_files.hpp"
 
 #include <toml++/toml.hpp>
-
-#include <cmath>
-#include <format>
-#include <fstream>
-#include <limits>
 
 namespace launcher::browser {
 namespace {

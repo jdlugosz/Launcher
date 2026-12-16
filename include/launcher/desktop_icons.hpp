@@ -10,7 +10,10 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+
+#ifdef __INTELLISENSE__
 #include <memory>
+#endif
 
 namespace launcher {
 

@@ -4,10 +4,26 @@
 #include "launcher/windows_pch.hpp"
 #include <sddl.h>
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
+#else
+#include <algorithm>
+#include <array>
+#include <cstring>
+#include <format>
+#include <fstream>
+#include <functional>
+#include <initializer_list>
+#include <map>
+#include <mutex>
+#include <ranges>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
 #endif
 
 #include "launcher/version_scenarios.hpp"
@@ -15,21 +31,6 @@ import std;
 #include "launcher/config_text.hpp"
 #include "launcher/file_lookup.hpp"
 #include "win32/ordinal.hpp"
-
-#include <algorithm>
-#include <array>
-#include <cstring>
-#include <format>
-#include <fstream>
-#include <functional>
-#include <map>
-#include <mutex>
-#include <sstream>
-#include <stdexcept>
-#include <string>
-#include <system_error>
-#include <utility>
-#include <vector>
 
 namespace launcher {
 namespace {

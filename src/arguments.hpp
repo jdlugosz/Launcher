@@ -3,11 +3,14 @@
 
 #pragma once
 
-#include "launcher/config.hpp"
-#include "launcher/restart.hpp"
+#ifdef __INTELLISENSE__
 #include <cstddef>
 #include <filesystem>
 #include <optional>
+#endif
+
+#include "launcher/config.hpp"
+#include "launcher/restart.hpp"
 
 namespace launcher::app {
 

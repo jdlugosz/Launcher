@@ -3,19 +3,20 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
 #include "launcher/seenthemall.hh"
+#else
+#include <array>
+#include <cstddef>
+#include <limits>
+#include <vector>
 #endif
 
 #include "launcher/pending_overlay.hpp"
 
 #include <catch2/catch_test_macros.hpp>
-
-#include <array>
-#include <limits>
-#include <vector>
 
 namespace {
 using Microsoft::WRL::ComPtr;

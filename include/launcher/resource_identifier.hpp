@@ -3,9 +3,11 @@
 
 #pragma once
 
+#ifdef __INTELLISENSE__
 #include <cstdint>
 #include <string>
 #include <variant>
+#endif
 
 namespace launcher {
 

@@ -3,23 +3,25 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
 #include "launcher/seenthemall.hh"
+#else
+#include <atomic>
+#include <chrono>
+#include <exception>
+#include <fstream>
+#include <future>
+#include <iterator>
+#include <optional>
+#include <thread>
 #endif
 
 #include "launcher/version_scenarios.hpp"
 #include "launcher/config_text.hpp"
 
 #include <catch2/catch_test_macros.hpp>
-
-#include <atomic>
-#include <chrono>
-#include <fstream>
-#include <future>
-#include <optional>
-#include <thread>
 
 namespace {
 

@@ -3,14 +3,10 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
-#endif
-
-#include "launcher/version_discovery.hpp"
-
+#else
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -21,6 +17,9 @@ import std;
 #include <set>
 #include <stdexcept>
 #include <utility>
+#endif
+
+#include "launcher/version_discovery.hpp"
 
 namespace launcher {
 

@@ -3,10 +3,21 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
+#else
+#include <array>
+#include <exception>
+#include <filesystem>
+#include <format>
+#include <memory>
+#include <optional>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
 #endif
 
 #include "application_reports.hpp"
@@ -27,16 +38,6 @@ import std;
 #if LAUNCHER_VERSION_TEST_HOOKS
 #include "launcher/version_scenarios.hpp"
 #endif
-
-#include <array>
-#include <filesystem>
-#include <memory>
-#include <optional>
-#include <sstream>
-#include <stdexcept>
-#include <string>
-#include <string_view>
-#include <utility>
 
 namespace {
 

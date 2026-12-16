@@ -3,8 +3,7 @@
 
 #pragma once
 
-#include "launcher/target_version_scan.hpp"
-
+#ifdef __INTELLISENSE__
 #include <compare>
 #include <cstddef>
 #include <cstdint>
@@ -14,6 +13,9 @@
 #include <span>
 #include <string>
 #include <vector>
+#endif
+
+#include "launcher/target_version_scan.hpp"
 
 namespace launcher {
 

@@ -3,9 +3,11 @@
 
 #pragma once
 
-#include "catalog.hpp"
-
+#ifdef __INTELLISENSE__
 #include <type_traits>
+#endif
+
+#include "catalog.hpp"
 
 namespace launcher::browser {
 

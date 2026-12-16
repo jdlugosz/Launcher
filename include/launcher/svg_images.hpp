@@ -5,9 +5,11 @@
 
 #include "launcher/windows_pch.hpp"
 
-#include <string>
+#ifdef __INTELLISENSE__
 #include <span>
+#include <string>
 #include <string_view>
+#endif
 
 namespace launcher::inline icons {
 

@@ -5,10 +5,12 @@
 
 #include <windows.h>
 
+#ifdef __INTELLISENSE__
 #include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
+#endif
 
 namespace win32 {
 

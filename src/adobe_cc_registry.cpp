@@ -3,22 +3,23 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
-#endif
-
-#include "launcher/adobe_cc.hpp"
-
+#else
 #include <algorithm>
 #include <array>
 #include <memory>
+#include <ranges>
 #include <stdexcept>
 #include <string>
 #include <system_error>
 #include <type_traits>
+#include <utility>
 #include <vector>
+#endif
+
+#include "launcher/adobe_cc.hpp"
 
 namespace launcher {
 namespace {

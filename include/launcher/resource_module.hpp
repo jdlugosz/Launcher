@@ -11,8 +11,7 @@
 #endif
 #include <windows.h>
 
-#include "launcher/resource_identifier.hpp"
-
+#ifdef __INTELLISENSE__
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -22,6 +21,9 @@
 #include <string_view>
 #include <type_traits>
 #include <vector>
+#endif
+
+#include "launcher/resource_identifier.hpp"
 
 namespace launcher {
 

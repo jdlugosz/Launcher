@@ -3,10 +3,13 @@
 
 #pragma once
 
-#include "bitmap.hpp"
-
+#ifdef __INTELLISENSE__
 #include <array>
+#include <cstddef>
 #include <optional>
+#endif
+
+#include "bitmap.hpp"
 
 namespace launcher::browser {
 

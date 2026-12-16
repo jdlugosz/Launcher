@@ -451,8 +451,7 @@ endfunction()
 add_library(LauncherOptions INTERFACE)
 target_compile_definitions(LauncherOptions INTERFACE
     UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
-    WINVER=0x0A00 _WIN32_WINNT=0x0A00
-    LAUNCHER_USE_STD_MODULE=1)
+    WINVER=0x0A00 _WIN32_WINNT=0x0A00)
 target_compile_options(LauncherOptions INTERFACE
     "$<$<COMPILE_LANGUAGE:CXX>:/W4;/WX>")
 target_link_options(LauncherOptions INTERFACE
@@ -466,7 +465,8 @@ target_link_libraries(LauncherResources PUBLIC LauncherOptions PRIVATE LauncherF
 launcher_use_std_module(LauncherResources)
 
 add_library(LauncherFileAccess STATIC src/file_access.cpp)
-target_include_directories(LauncherFileAccess PRIVATE include)
+# Consumers of the public JMD modules need their declaration headers in IntelliSense.
+target_include_directories(LauncherFileAccess PRIVATE include INTERFACE "${jmdlib_source}/include")
 target_link_libraries(LauncherFileAccess PUBLIC LauncherOptions)
 launcher_use_std_module(LauncherFileAccess)
 jmd_use_modules(LauncherFileAccess PUBLIC files files.watch)
@@ -481,7 +481,6 @@ add_dependencies(LauncherCore LauncherColorResources)
 target_link_libraries(LauncherCore PUBLIC LauncherOptions LauncherFileAccess tomlplusplus::tomlplusplus PRIVATE LauncherResources shell32 ole32)
 launcher_use_std_module(LauncherCore)
 jmd_use_modules(LauncherCore PUBLIC log numeric)
-target_compile_definitions(LauncherCore PRIVATE LAUNCHER_USE_JMD_MODULES=1)
 
 # Cache stable SDK declarations privately, separately for each native target and
 # configuration. Keep project/third-party headers and module imports outside it.
@@ -493,6 +492,7 @@ endfunction()
 add_library(WindowsMessaging STATIC src/window_text_reply.cpp)
 target_include_directories(WindowsMessaging PUBLIC include)
 target_link_libraries(WindowsMessaging PUBLIC LauncherOptions PRIVATE user32)
+launcher_use_std_module(WindowsMessaging)
 
 add_library(LauncherLaunch STATIC src/launch.cpp src/shell_context_menu.cpp src/restart.cpp src/adobe_cc.cpp src/adobe_cc_registry.cpp
     src/target_version_cache.cpp src/target_versions.cpp src/target_version_source.cpp src/version_discovery.cpp src/version_discovery_runtime.cpp src/item_version_catalog.cpp src/filesystem_error_log.cpp src/filesystem_error_notice.cpp src/app_notification.cpp)
@@ -500,8 +500,6 @@ target_include_directories(LauncherLaunch PUBLIC include)
 target_link_libraries(LauncherLaunch PUBLIC LauncherOptions WindowsMessaging PRIVATE LauncherCore shell32 ole32 advapi32 user32 version windowsapp runtimeobject)
 launcher_use_windows_pch(LauncherLaunch)
 launcher_use_std_module(LauncherLaunch)
-target_include_directories(LauncherLaunch PRIVATE "${jmdlib_source}/include")
-target_compile_definitions(LauncherLaunch PRIVATE LAUNCHER_USE_JMD_MODULES=1)
 
 find_package(lunasvg CONFIG REQUIRED)
 add_library(LauncherIconRendering STATIC src/icon_images.cpp src/svg_images.cpp src/pe_resources.cpp)
@@ -513,6 +511,7 @@ launcher_use_std_module(LauncherIconRendering)
 add_library(LauncherIconSource STATIC)
 target_include_directories(LauncherIconSource PRIVATE include)
 target_link_libraries(LauncherIconSource PUBLIC LauncherOptions)
+launcher_use_std_module(LauncherIconSource)
 target_sources(LauncherIconSource PUBLIC
     FILE_SET icon_source_modules TYPE CXX_MODULES FILES src/launcher.icon_source.ixx)
 target_link_libraries(LauncherCore PUBLIC LauncherIconSource)
@@ -526,11 +525,10 @@ target_sources(LauncherIconRendering PUBLIC
 add_library(LauncherImages STATIC src/png.cpp src/item_presentation.cpp src/pending_overlay.cpp src/menu_icons.cpp
     src/shadow_masks.cpp)
 target_include_directories(LauncherImages PUBLIC include)
-target_link_libraries(LauncherImages PUBLIC LauncherIconRendering
+target_link_libraries(LauncherImages PUBLIC LauncherIconRendering LauncherFileAccess
     PRIVATE LauncherCore LauncherResources LauncherLaunch windowscodecs shlwapi ole32 user32)
 launcher_use_windows_pch(LauncherImages)
 launcher_use_std_module(LauncherImages)
-target_include_directories(LauncherImages PRIVATE "${jmdlib_source}/include")
 
 add_library(LauncherAbout STATIC src/about.cpp)
 target_include_directories(LauncherAbout PUBLIC include PRIVATE resources)
@@ -538,7 +536,6 @@ target_link_libraries(LauncherAbout PUBLIC LauncherOptions PRIVATE LauncherFileA
 launcher_use_windows_pch(LauncherAbout)
 launcher_use_std_module(LauncherAbout)
 jmd_use_modules(LauncherAbout PUBLIC about)
-target_compile_definitions(LauncherAbout PRIVATE LAUNCHER_USE_JMD_MODULES=1)
 
 add_library(LauncherMenus STATIC src/popup_menu.cpp)
 target_include_directories(LauncherMenus PUBLIC include)
@@ -557,7 +554,6 @@ target_compile_definitions(Launcher PRIVATE
     LAUNCHER_UPDATER_BOOTSTRAP_ENABLED=${LAUNCHER_UPDATER_BOOTSTRAP_ENABLED}
     "LAUNCHER_UPDATER_INFO_URL=L\"${LAUNCHER_UPDATER_INFO_URL}\"")
 jmd_use_modules(Launcher updater)
-target_compile_definitions(Launcher PRIVATE LAUNCHER_USE_JMD_MODULES=1)
 if(LAUNCHER_VERSION_TEST_HOOKS)
     set_target_properties(Launcher PROPERTIES OUTPUT_NAME LauncherVersionTest)
     target_sources(Launcher PRIVATE src/version_scenarios.cpp)
@@ -969,7 +965,7 @@ message(STATUS "${LAUNCHER_ADAPTER_OUTPUT}")
 # file contents regenerate the adapter at build time. Idempotent header
 # writes preserve unrelated translation units when include usage is stable.
 set(LAUNCHER_ADAPTER_INPUTS "")
-foreach(directory IN ITEMS src include tests tools/icon-browser)
+foreach(directory IN ITEMS src include tests tools/icon-browser tools/drop-target tools/overlay-gallery)
     file(GLOB_RECURSE LAUNCHER_ADAPTER_DIRECTORY_INPUTS CONFIGURE_DEPENDS LIST_DIRECTORIES false
         "${CMAKE_CURRENT_SOURCE_DIR}/${directory}/*.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/${directory}/*.h"

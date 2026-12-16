@@ -3,8 +3,7 @@
 
 #pragma once
 
-#include "launcher/jmd_files.hpp"
-
+#ifdef __INTELLISENSE__
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -13,6 +12,9 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#endif
+
+#include "launcher/jmd_files.hpp"
 
 namespace launcher {
 

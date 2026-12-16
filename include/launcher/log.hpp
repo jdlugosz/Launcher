@@ -3,9 +3,7 @@
 
 #pragma once
 
-#include "launcher/config.hpp"
-#include "launcher/file_lookup.hpp"
-
+#ifdef __INTELLISENSE__
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -13,6 +11,10 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#endif
+
+#include "launcher/config.hpp"
+#include "launcher/file_lookup.hpp"
 
 namespace launcher {
 

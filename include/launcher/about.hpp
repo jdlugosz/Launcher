@@ -4,10 +4,13 @@
 #pragma once
 
 #include <windows.h>
+
+#ifdef __INTELLISENSE__
 #include <filesystem>
 #include <functional>
 #include <string>
 #include <string_view>
+#endif
 
 namespace launcher {
 

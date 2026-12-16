@@ -5,12 +5,14 @@
 
 #include <windows.h>
 
-#include "launcher/jmd_files.hpp"
-
+#ifdef __INTELLISENSE__
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
+#endif
+
+#include "launcher/jmd_files.hpp"
 
 namespace launcher::drop {
 

@@ -3,25 +3,25 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
 import launcher.icons;
 #else
-#include "launcher/icons.hpp"
-#endif
-
-#include "launcher/pending_overlay.hpp"
-#include "launcher/png.hpp"
-
 #include <array>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string>
 #include <system_error>
+
+#include "launcher/icons.hpp"
+#endif
+
+#include "launcher/pending_overlay.hpp"
+#include "launcher/png.hpp"
 
 namespace {
 using Microsoft::WRL::ComPtr;

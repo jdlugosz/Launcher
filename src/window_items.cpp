@@ -3,10 +3,16 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
+#else
+#include <algorithm>
+#include <cmath>
+#include <exception>
+#include <format>
+#include <type_traits>
+#include <variant>
 #endif
 
 #include "window_impl.hpp"
@@ -14,13 +20,6 @@ import std;
 #include "window_geometry.hpp"
 #include "launcher/pending_overlay.hpp"
 #include "launcher/jmd_files.hpp"
-
-#include <algorithm>
-#include <cmath>
-#include <exception>
-#include <format>
-#include <type_traits>
-#include <variant>
 
 namespace launcher::app {
 

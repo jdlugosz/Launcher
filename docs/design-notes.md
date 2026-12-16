@@ -656,13 +656,12 @@ thread's existing COM apartment and imaging factory.
 
 ## Standard-library module milestone
 
-The default build imports `std` in each project C++ translation unit. Native
-sources keep their explicit SDK/PCH include first. Process real C wrappers and
-`<version>` before import, then use the generated `seenthemall.hh` guards before
-ordinary project and dependency headers. Keep imports outside the PCH and
-public headers. The source-facing macro prelude supplies the interfaces still
-used by textual source; macros already expanded inside the compiled standard
-module do not need to be reconstructed for the caller.
+Each translation unit using the standard library imports `std`. Native sources
+keep their explicit SDK/PCH include first. Process real C wrappers and
+`<version>` before import so macros are available to the source. Put ordinary
+project headers after the import and guard their standard includes with
+`__INTELLISENSE__`. Use the generated `seenthemall.hh` after import where a
+third-party library includes standard headers.
 
 Generate the adapter for the selected compiler and installed dependency set
 into the build tree. Ordinary source/header edits trigger a small build-time

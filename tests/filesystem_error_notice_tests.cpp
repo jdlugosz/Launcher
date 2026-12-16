@@ -3,21 +3,21 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
 #include "launcher/seenthemall.hh"
-#endif
-
-#include "launcher/filesystem_error_notice.hpp"
-
-#include <catch2/catch_test_macros.hpp>
-
+#else
 #include <algorithm>
 #include <string>
 #include <system_error>
 #include <utility>
 #include <vector>
+#endif
+
+#include "launcher/filesystem_error_notice.hpp"
+
+#include <catch2/catch_test_macros.hpp>
 
 namespace {
 

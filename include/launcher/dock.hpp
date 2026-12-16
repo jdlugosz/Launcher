@@ -3,9 +3,11 @@
 
 #pragma once
 
-#include "launcher/config.hpp"
-
+#ifdef __INTELLISENSE__
 #include <cstdint>
+#endif
+
+#include "launcher/config.hpp"
 
 namespace launcher {
 

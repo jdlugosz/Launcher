@@ -5,15 +5,14 @@
 #include <shlobj.h>
 #include <wrl/client.h>
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
+#else
+#include <optional>
 #endif
 
 #include "entry.hpp"
-
-#include <optional>
 
 namespace launcher::drop {
 namespace {

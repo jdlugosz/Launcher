@@ -3,14 +3,16 @@
 
 #pragma once
 
-#include "launcher/config.hpp"
-#include "launcher/launch.hpp"
-
+#ifdef __INTELLISENSE__
 #include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
 #include <vector>
+#endif
+
+#include "launcher/config.hpp"
+#include "launcher/launch.hpp"
 
 namespace launcher {
 

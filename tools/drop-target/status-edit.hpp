@@ -5,8 +5,10 @@
 
 #include <windows.h>
 
+#ifdef __INTELLISENSE__
 #include <algorithm>
 #include <cwctype>
+#endif
 
 namespace launcher::drop {
 

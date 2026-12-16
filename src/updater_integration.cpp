@@ -3,13 +3,34 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#if defined(LAUNCHER_USE_JMD_MODULES)
 import jmd.updater;
-#endif
-#include "launcher/seenthemall.hh"
+#else
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <expected>
+#include <filesystem>
+#include <future>
+#include <iterator>
+#include <limits>
+#include <memory>
+#include <ranges>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <type_traits>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include <jmd/process.hpp>
+#include <jmd/updater.hpp>
 #endif
 
 #include "updater_integration.hpp"
@@ -20,19 +41,6 @@ import jmd.updater;
 #include "win32/ordinal.hpp"
 #include "launcher_resource.h"
 #include "win32/window_text_reply.hpp"
-
-#include <algorithm>
-#include <array>
-#include <atomic>
-#include <filesystem>
-#include <iterator>
-#include <limits>
-#include <memory>
-#include <string>
-#include <string_view>
-#include <system_error>
-#include <utility>
-#include <vector>
 
 namespace launcher {
 namespace {
@@ -165,7 +173,6 @@ bool elevated_or_unknown() noexcept {
     return !GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation), &bytes) || elevation.TokenIsElevated != 0;
 }
 
-#if defined(LAUNCHER_USE_JMD_MODULES) && !defined(__INTELLISENSE__)
 constexpr jmd::UpdaterProduct updater_product{
     .install_directory = L"Launcher",
     .publisher = L"Dlugosz",
@@ -175,7 +182,6 @@ constexpr jmd::UpdaterProduct updater_product{
     .information_page = updater_information_page,
     .open_page = open_page,
 };
-#endif
 
 constexpr wchar_t bootstrap_name[] = L"UpdaterBootstrap.ps1";
 constexpr wchar_t bootstrap_anchor_property[] = L"Dlugosz.Launcher.UpdaterBootstrapAnchor";
@@ -514,17 +520,9 @@ void AutomaticUpdateSchedule::check(HWND window, UINT_PTR timer, UINT retry_chan
     SetTimer(window, timer, normal_check_delay, nullptr);
     review_reminder_value_ = nullptr;
     if (files.portable()) { return; }
-#if defined(LAUNCHER_USE_JMD_MODULES) && !defined(__INTELLISENSE__)
     const auto updater = jmd::find_automatic_updater(files.executable(), updater_product);
     const auto machine_scope = updater.machine_scope;
     const bool updater_ready = !updater.executable.empty();
-#else
-    const auto scope = installed_scope(files.installation_scope());
-    if (scope.programs.empty() || elevated_or_unknown()) { return; }
-    const auto updater = registered_updater(scope);
-    const auto machine_scope = scope.registry == HKEY_LOCAL_MACHINE;
-    const bool updater_ready = updater.publisher_cli;
-#endif
     if (!updater_ready) {
         if (awaiting_updater_install_ || offer_automatic_bootstrap(window, files)) {
             awaiting_updater_install_ = true;
@@ -548,11 +546,7 @@ void AutomaticUpdateSchedule::check(HWND window, UINT_PTR timer, UINT retry_chan
     if (!timer_delay(feed_wake_, now)) {
         feed_wake_ = now + normal_check_ticks;
         review_retry_after_ = now + review_retry_ticks;
-#if defined(LAUNCHER_USE_JMD_MODULES) && !defined(__INTELLISENSE__)
         (void)jmd::start_automatic_update_check(updater, updater_product);
-#else
-        start_updater(updater, scope, false);
-#endif
     } else if (review_reminder_value_ && review_retry_after_ <= now) {
         const auto reminder = review_reminder(review_reminder_value_);
         if (first_check || (reminder && reminder <= now)) {
@@ -589,39 +583,16 @@ bool check_for_updates(HWND owner, const FileLookup& files) noexcept try {
             if (!updater.publisher_cli) { return offer_bootstrap_setup(owner, std::move(scope), true, !updater.executable.empty()); }
         }
     }
-#if defined(LAUNCHER_USE_JMD_MODULES) && !defined(__INTELLISENSE__)
     return jmd::update_request_handled(jmd::check_for_updates(updater_product, files.executable(), files.portable(), owner));
-#else
-    if (files.portable()) { return open_page(owner, launcher_portable_page); }
-    auto scope = installed_scope(files.installation_scope());
-    if (scope.programs.empty()) { return open_page(owner, launcher_portable_page); }
-
-    const bool elevated = elevated_or_unknown();
-    if (elevated && scope.registry == HKEY_CURRENT_USER) { return open_page(owner, updater_information_page); }
-    const auto updater = registered_updater(scope);
-    if (updater.publisher_cli) {
-        return start_updater(updater, scope, true, owner) || open_page(owner, updater_information_page);
-    }
-
-    return open_page(owner, updater_information_page);
-#endif
 } catch (...) {
     return false;
 }
 
 HANDLE start_review_status_query(const FileLookup& files) noexcept try {
     if (files.portable()) { return nullptr; }
-#if defined(LAUNCHER_USE_JMD_MODULES) && !defined(__INTELLISENSE__)
     const auto updater = jmd::find_automatic_updater(files.executable(), updater_product);
     const auto machine_scope = updater.machine_scope;
     const bool updater_ready = !updater.executable.empty();
-#else
-    const auto scope = installed_scope(files.installation_scope());
-    if (scope.programs.empty() || elevated_or_unknown()) { return nullptr; }
-    const auto updater = registered_updater(scope);
-    const auto machine_scope = scope.registry == HKEY_LOCAL_MACHINE;
-    const bool updater_ready = updater.publisher_cli;
-#endif
     if (!updater_ready) { return nullptr; }
     return start_review_command(updater.executable, machine_scope, L"--review-status").release();
 } catch (...) {

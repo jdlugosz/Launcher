@@ -3,14 +3,10 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
-#endif
-
-#include "launcher/target_version_cache.hpp"
-
+#else
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -20,6 +16,9 @@ import std;
 #include <string>
 #include <thread>
 #include <utility>
+#endif
+
+#include "launcher/target_version_cache.hpp"
 
 namespace launcher {
 

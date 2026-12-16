@@ -11,19 +11,11 @@
 #include <shellapi.h>
 #include <shlobj.h>
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
 #include "launcher/seenthemall.hh"
-#endif
-
-#include "launcher/settings.hpp"
-#include "launcher/file_lookup.hpp"
-#include "launcher/launch.hpp"
-
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/matchers/catch_matchers.hpp>
-
+#else
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -35,11 +27,20 @@ import std;
 #include <latch>
 #include <limits>
 #include <memory>
+#include <ranges>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
+#endif
+
+#include "launcher/settings.hpp"
+#include "launcher/file_lookup.hpp"
+#include "launcher/launch.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
 
 TEST_CASE("Configuration editor arguments expand named fields once", "[config][configuration-editor]") {
     constexpr auto file = u8R"(C:\Profiles\资料 {line}.toml)";

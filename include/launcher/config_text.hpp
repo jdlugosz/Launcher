@@ -3,14 +3,18 @@
 
 #pragma once
 
-#include "launcher/file_lookup.hpp"
-
-#include <toml++/toml.hpp>
-
+#ifndef __INTELLISENSE__
+#include "launcher/seenthemall.hh"
+#else
 #include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
+#endif
+
+#include "launcher/file_lookup.hpp"
+
+#include <toml++/toml.hpp>
 
 namespace launcher {
 

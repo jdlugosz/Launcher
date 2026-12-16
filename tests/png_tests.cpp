@@ -3,16 +3,11 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
 #include "launcher/seenthemall.hh"
-#endif
-
-#include "launcher/png.hpp"
-
-#include <catch2/catch_test_macros.hpp>
-
+#else
 #include <array>
 #include <cmath>
 #include <filesystem>
@@ -21,6 +16,11 @@ import std;
 #include <string>
 #include <system_error>
 #include <vector>
+#endif
+
+#include "launcher/png.hpp"
+
+#include <catch2/catch_test_macros.hpp>
 
 namespace {
 using Microsoft::WRL::ComPtr;

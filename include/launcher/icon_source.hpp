@@ -3,15 +3,18 @@
 
 #pragma once
 
-#include "launcher/resource_identifier.hpp"
-
+#ifdef __INTELLISENSE__
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <variant>
+#endif
+
+#include "launcher/resource_identifier.hpp"
 
 namespace launcher::inline icons {
 

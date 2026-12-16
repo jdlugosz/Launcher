@@ -3,12 +3,14 @@
 
 #pragma once
 
-#include "launcher/config.hpp"
-#include "launcher/file_lookup.hpp"
-
+#ifdef __INTELLISENSE__
 #include <filesystem>
 #include <functional>
 #include <optional>
+#endif
+
+#include "launcher/config.hpp"
+#include "launcher/file_lookup.hpp"
 
 namespace launcher {
 

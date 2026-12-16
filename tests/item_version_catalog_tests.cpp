@@ -3,17 +3,11 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
 #include "launcher/seenthemall.hh"
-#endif
-
-#include "launcher/item_version_catalog.hpp"
-#include "launcher/adobe_cc.hpp"
-
-#include <catch2/catch_test_macros.hpp>
-
+#else
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -23,6 +17,12 @@ import std;
 #include <string>
 #include <utility>
 #include <vector>
+#endif
+
+#include "launcher/item_version_catalog.hpp"
+#include "launcher/adobe_cc.hpp"
+
+#include <catch2/catch_test_macros.hpp>
 
 namespace {
 

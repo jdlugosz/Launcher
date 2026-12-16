@@ -3,20 +3,19 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
+#else
+#include <format>
+#include <string_view>
+#include <system_error>
+#include <utility>
 #endif
 
 #include "file_access.hpp"
 #include "file_access_open.hpp"
 #include "launcher/config_error.hpp"
-
-#include <format>
-#include <string_view>
-#include <system_error>
-#include <utility>
 
 namespace launcher::file_access {
 namespace fs = std::filesystem;

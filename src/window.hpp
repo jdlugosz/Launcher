@@ -4,9 +4,12 @@
 #pragma once
 
 #include <windows.h>
+
+#ifdef __INTELLISENSE__
 #include <cstddef>
 #include <filesystem>
 #include <memory>
+#endif
 
 #ifndef LAUNCHER_VERSION_TEST_HOOKS
 #define LAUNCHER_VERSION_TEST_HOOKS 0

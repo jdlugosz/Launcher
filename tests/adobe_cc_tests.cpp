@@ -3,10 +3,26 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
 #include "launcher/seenthemall.hh"
+#else
+#include <array>
+#include <cstdint>
+#include <expected>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <optional>
+#include <ranges>
+#include <set>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <variant>
+#include <vector>
 #endif
 
 #include "launcher/jmd_text.hpp"
@@ -18,21 +34,6 @@ import std;
 #include "launcher/version_discovery.hpp"
 
 #include <catch2/catch_test_macros.hpp>
-
-#include <array>
-#include <cstdint>
-#include <expected>
-#include <filesystem>
-#include <fstream>
-#include <map>
-#include <memory>
-#include <optional>
-#include <set>
-#include <string>
-#include <system_error>
-#include <utility>
-#include <variant>
-#include <vector>
 
 namespace {
 

@@ -3,12 +3,24 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
 import launcher.icons;
+#include "launcher/seenthemall.hh"
 #else
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <span>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <vector>
+
 #include "launcher/icons.hpp"
 #endif
 
@@ -16,18 +28,6 @@ import launcher.icons;
 #include "launcher/item_presentation.hpp"
 
 #include <catch2/catch_test_macros.hpp>
-
-#include <array>
-#include <cmath>
-#include <cstdint>
-#include <filesystem>
-#include <fstream>
-#include <format>
-#include <span>
-#include <string>
-#include <string_view>
-#include <system_error>
-#include <vector>
 
 namespace {
 using Microsoft::WRL::ComPtr;

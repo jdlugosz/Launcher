@@ -3,9 +3,12 @@
 
 #pragma once
 
-#include "launcher/launch.hpp"
+#ifdef __INTELLISENSE__
 #include <filesystem>
 #include <string_view>
+#endif
+
+#include "launcher/launch.hpp"
 
 namespace launcher::app {
 

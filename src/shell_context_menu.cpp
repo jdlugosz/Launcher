@@ -3,21 +3,21 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
+#else
+#include <array>
+#include <climits>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <system_error>
 #endif
 
 #include "launcher/jmd_text.hpp"
 
 #include "launcher/shell_context_menu.hpp"
-
-#include <array>
-#include <climits>
-#include <memory>
-#include <string>
-#include <system_error>
 
 namespace launcher {
 namespace {

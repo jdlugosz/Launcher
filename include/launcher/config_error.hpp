@@ -3,12 +3,14 @@
 
 #pragma once
 
+#ifdef __INTELLISENSE__
 #include <cstdint>
 #include <filesystem>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
+#endif
 
 namespace launcher {
 

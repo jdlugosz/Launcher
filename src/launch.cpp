@@ -3,25 +3,16 @@
 
 #include "launcher/windows_pch.hpp"
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
-#endif
-
-#include "launcher/launch.hpp"
-#include "launcher/adobe_cc.hpp"
-#include "launcher/target_versions.hpp"
-#include "launcher/target_version_scan.hpp"
-#include "launcher/jmd_files.hpp"
-#include "win32/ordinal.hpp"
-#include "win32/window_text_reply.hpp"
-
+#else
 #include <algorithm>
 #include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <format>
 #include <initializer_list>
@@ -32,6 +23,15 @@ import std;
 #include <system_error>
 #include <utility>
 #include <vector>
+#endif
+
+#include "launcher/launch.hpp"
+#include "launcher/adobe_cc.hpp"
+#include "launcher/target_versions.hpp"
+#include "launcher/target_version_scan.hpp"
+#include "launcher/jmd_files.hpp"
+#include "win32/ordinal.hpp"
+#include "win32/window_text_reply.hpp"
 
 namespace launcher {
 namespace {

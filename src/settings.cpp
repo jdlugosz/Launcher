@@ -9,16 +9,10 @@
 #endif
 #include <windows.h>
 
-#if LAUNCHER_USE_STD_MODULE && !defined(__INTELLISENSE__)
+#ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-#include "launcher/seenthemall.hh"
-#endif
-
-#include "launcher/settings.hpp"
-#include "launcher/config_text.hpp"
-#include "config_integer.hpp"
-
+#else
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -26,10 +20,16 @@ import std;
 #include <initializer_list>
 #include <limits>
 #include <locale>
+#include <ranges>
 #include <set>
 #include <sstream>
 #include <system_error>
 #include <utility>
+#endif
+
+#include "launcher/settings.hpp"
+#include "launcher/config_text.hpp"
+#include "config_integer.hpp"
 
 namespace launcher {
 namespace {

@@ -5,8 +5,10 @@
 
 #include "launcher/windows_pch.hpp"
 
+#ifdef __INTELLISENSE__
 #include <span>
 #include <vector>
+#endif
 
 namespace launcher::app {
 

@@ -13,7 +13,7 @@ A worker publishes its result before the executor's thread function finishes. Th
 
 The runtime therefore keeps every accepted `std::thread` registered. Reaping uses a zero-time native wait and joins only a thread already observed exited. It never joins live provider work on the UI thread. Scheduling counts active discovery jobs, not a strict instantaneous count of native thread handles; finished threads can briefly remain registered while their exits are observed.
 
-@source src/version_discovery_runtime.cpp | std::size_t NativeVersionDiscoveryExecutor::reap_exited()
+@source src/version_discovery_runtime.cpp | std::size_t NativeBackgroundExecutor::reap_exited()
 @source include/launcher/version_discovery_runtime.hpp | // A published job need not have exited its native thread yet.
 
 ## Explicit cleanup, then a process boundary
@@ -27,7 +27,7 @@ Closing the window first stops new admission, cancels pending launch intentions,
 
 If native work is still live, the runtime instead terminates its own entire process with `TerminateProcess`. This intentionally skips later CRT/static teardown. It neither detaches threads and hopes for the best nor forcibly terminates one worker while continuing to use its process. The explicit cleanup boundary is the reason settings and owned UI resources can still be handled before that final choice.
 
-@code src/version_discovery_runtime.cpp | void NativeVersionDiscoveryExecutor::finish_process_if_busy | 11 | The final process decision runs after explicit application-owner cleanup.
+@code src/version_discovery_runtime.cpp | void NativeBackgroundExecutor::finish_process_if_busy | 11 | The final process decision runs after explicit application-owner cleanup.
 
 Completion infrastructure failures have their own emergency exit codes. A failed `SetEvent`, for example, cannot silently leave a permanently pending icon. That emergency worker path has no promise to flush logs or execute the normal UI cleanup. Destruction of a runtime still owning live threads without first using the explicit final boundary is an invariant failure.
 

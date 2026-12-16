@@ -39,8 +39,8 @@ The following anchors are deliberately small enough to begin a targeted read. So
 @source src/version_discovery.cpp | void start(const VersionSearchKey& key
 @source src/version_discovery.cpp | void admit() noexcept
 @source src/version_discovery.cpp | std::size_t collect() noexcept
-@source src/version_discovery_runtime.cpp | void NativeVersionDiscoveryExecutor::start(
-@source src/version_discovery_runtime.cpp | void NativeVersionDiscoveryExecutor::finish_process_if_busy(
+@source src/version_discovery_runtime.cpp | void NativeBackgroundExecutor::start(
+@source src/version_discovery_runtime.cpp | void NativeBackgroundExecutor::finish_process_if_busy(
 
 ### Window, presentation and interaction
 

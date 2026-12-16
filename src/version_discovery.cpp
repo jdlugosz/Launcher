@@ -45,7 +45,7 @@ struct VersionDiscoveryService::Impl final {
     };
 
     Scanner scanner;
-    VersionDiscoveryExecutor& executor;
+    BackgroundExecutor& executor;
     VersionDiscoveryLimits limits;
     std::map<VersionSearchKey, Record> records;
     Activation current_activation = 0;
@@ -55,7 +55,7 @@ struct VersionDiscoveryService::Impl final {
     std::size_t active = 0;
     std::shared_ptr<const VersionDiscoveryAttempt> allocation_failure;
 
-    Impl(Scanner scan, VersionDiscoveryExecutor& run, VersionDiscoveryLimits capacity)
+    Impl(Scanner scan, BackgroundExecutor& run, VersionDiscoveryLimits capacity)
         : scanner(std::move(scan)), executor(run), limits(capacity) {
         if (!scanner) { throw std::invalid_argument("Version discovery requires a scanner."); }
         if (limits.active == 0 || limits.attention_reserve > limits.active) {
@@ -118,7 +118,7 @@ struct VersionDiscoveryService::Impl final {
             attempt->failure = VersionDiscoveryFailure::start;
             auto job = std::make_shared<Job>();
             job->attempt = attempt;
-            VersionDiscoveryExecutor::Work work = [job, scan = scanner, search = key]() noexcept {
+            BackgroundExecutor::Work work = [job, scan = scanner, search = key]() noexcept {
                 auto& result = *job->attempt;
                 result.failure = VersionDiscoveryFailure::scanner;
                 try {
@@ -190,7 +190,7 @@ struct VersionDiscoveryService::Impl final {
     }
 };
 
-VersionDiscoveryService::VersionDiscoveryService(Scanner scanner, VersionDiscoveryExecutor& executor, VersionDiscoveryLimits limits)
+VersionDiscoveryService::VersionDiscoveryService(Scanner scanner, BackgroundExecutor& executor, VersionDiscoveryLimits limits)
     : impl_(std::make_unique<Impl>(std::move(scanner), executor, limits)) {}
 
 VersionDiscoveryService::~VersionDiscoveryService() = default;

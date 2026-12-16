@@ -255,7 +255,7 @@ struct PendingVersionLaunch final {
 class Window::Impl final {
 public:
     Impl(HINSTANCE instance, launcher::Configuration configuration,
-        std::filesystem::path config_path, launcher::FileLookup files, Log& log, launcher::NativeVersionDiscoveryExecutor& background
+        std::filesystem::path config_path, launcher::FileLookup files, Log& log, launcher::NativeBackgroundExecutor& background
 #if LAUNCHER_VERSION_TEST_HOOKS
         , std::shared_ptr<launcher::VersionScenarios> scenario = {}, std::filesystem::path scenario_path = {}
 #endif
@@ -600,7 +600,7 @@ private:
     std::filesystem::path runtime_path_;
     std::wstring pending_runtime_error_;
     Log& log_;
-    launcher::NativeVersionDiscoveryExecutor& background_;
+    launcher::NativeBackgroundExecutor& background_;
     std::shared_ptr<FilesystemDiagnostics> filesystem_diagnostics_;
     std::unique_ptr<launcher::AppNotification> filesystem_notification_;
     std::map<launcher::VersionSearchKey, launcher::PerSearchNoticeState> filesystem_notice_states_;

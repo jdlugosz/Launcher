@@ -76,7 +76,7 @@ struct Fixture final {
     }
 };
 
-class InlineExecutor final : public launcher::VersionDiscoveryExecutor {
+class InlineExecutor final : public launcher::BackgroundExecutor {
 public:
     void start(Work work) override { work(); }
 };

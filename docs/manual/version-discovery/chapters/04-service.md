@@ -49,7 +49,7 @@ The executor is externally owned. Its `start` contract either accepts a work ite
 
 A job owns its `VersionDiscoveryAttempt`, including the scan observation and any start/scanner failure information. The worker catches scanner exceptions, preserving a failed attempt rather than allowing the exception to escape its boundary. It then stores `ready = true` with release semantics. Collection loads that flag with acquire semantics before reading the attempt. Everything read after publication is immutable.
 
-@source src/version_discovery.cpp | VersionDiscoveryExecutor::Work work = [job, scan = scanner, search = key]() noexcept {
+@source src/version_discovery.cpp | BackgroundExecutor::Work work = [job, scan = scanner, search = key]() noexcept {
 
 The attempt and catalog answer different questions: “what happened during the latest check?” and “which entries are safe to use?” A failed refresh updates the former while preserving the latter.
 

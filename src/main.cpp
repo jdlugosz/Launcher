@@ -151,9 +151,9 @@ std::filesystem::path write_color_error_report(const launcher::UnknownColorError
 // do not run CRT/static teardown concurrently with such a C++ worker.
 class BackgroundLifetime final {
 public:
-    launcher::NativeVersionDiscoveryExecutor& executor()
+    launcher::NativeBackgroundExecutor& executor()
     {
-        if (!executor_) { executor_ = std::make_unique<launcher::NativeVersionDiscoveryExecutor>(); }
+        if (!executor_) { executor_ = std::make_unique<launcher::NativeBackgroundExecutor>(); }
         return *executor_;
     }
     void remember_exit_code(int code) noexcept { exit_code_ = static_cast<unsigned int>(code); }
@@ -162,7 +162,7 @@ public:
         if (executor_) { executor_->finish_process_if_busy(exit_code_); }
     }
 private:
-    std::unique_ptr<launcher::NativeVersionDiscoveryExecutor> executor_;
+    std::unique_ptr<launcher::NativeBackgroundExecutor> executor_;
     unsigned int exit_code_ = 1;
 };
 

@@ -5,18 +5,18 @@
 
 The scanner is synchronous. Given a search and a source of filesystem information, it traverses the requested paths and returns one detailed observation. Keeping that operation synchronous makes traversal, resource ownership, and testing straightforward. The application supplies concurrency around it, where it can also decide which work deserves a thread and when a completed observation may affect the screen.
 
-Three components divide that responsibility. `VersionDiscoveryService` owns scheduling and catalog policy on the UI thread. `NativeVersionDiscoveryExecutor` owns native threads and their completion signal. A private shared job carries one attempt between those owners. The service does not know about Windows messages; the executor does not know about icons, tabs, or service records.
+Three components divide that responsibility. `VersionDiscoveryService` owns scheduling and catalog policy on the UI thread. `NativeBackgroundExecutor` owns native threads and their completion signal. A private shared job carries one attempt between those owners. The application also uses the executor for item preparation and Shell operations.
 
 @figure lifetime | The service can disappear while accepted work retains its own inputs. Native thread ownership remains with the application runtime.
 
-@source include/launcher/version_discovery.hpp | class VersionDiscoveryExecutor
-@source include/launcher/version_discovery_runtime.hpp | class NativeVersionDiscoveryExecutor final
+@source include/launcher/version_discovery.hpp | class BackgroundExecutor
+@source include/launcher/version_discovery_runtime.hpp | class NativeBackgroundExecutor final
 
 ## One owner for mutable policy
 
 A service record holds configuration membership, visibility, queued/running work, attempts and trusted catalogs. Every service method runs on one owner thread; a worker never edits that record. The scheduling rules in chapter 4 therefore remain an ordinary sequential state machine, even while providers block independently.
 
-The native adapter creates a transient thread for each admitted job. The service's 16-job limit bounds discovery admission; it is neither a permanent thread per icon nor a fixed thread pool. The runtime separately owns accepted thread handles until their native exit can be observed.
+The native executor creates a transient thread for each accepted job. The service's 16-job limit applies only to discovery. Other callers set their own limits. The executor keeps each thread handle until it observes that the thread has exited.
 
 @source src/version_discovery.cpp | struct Record final
 @source src/version_discovery.cpp | void admit() noexcept

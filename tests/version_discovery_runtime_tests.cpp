@@ -28,7 +28,7 @@ import std;
 
 namespace {
 
-using Runtime = launcher::NativeVersionDiscoveryExecutor;
+using Runtime = launcher::NativeBackgroundExecutor;
 using Service = launcher::VersionDiscoveryService;
 using namespace std::chrono_literals;
 
@@ -97,7 +97,7 @@ public:
         return value;
     }
 
-    HANDLE start(launcher::VersionDiscoveryExecutor::Work work) {
+    HANDLE start(launcher::BackgroundExecutor::Work work) {
         auto started = std::make_shared<std::promise<HANDLE>>();
         auto future = started->get_future();
         runtime.start([started, work = std::move(work)] {

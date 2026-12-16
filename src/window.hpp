@@ -20,7 +20,7 @@ namespace launcher {
 struct Configuration;
 class FileLookup;
 class Log;
-class NativeVersionDiscoveryExecutor;
+class NativeBackgroundExecutor;
 #if LAUNCHER_VERSION_TEST_HOOKS
 struct VersionScenarioCommand;
 class VersionScenarios;
@@ -33,7 +33,7 @@ namespace launcher::app {
 class Window final {
 public:
     Window(HINSTANCE instance, launcher::Configuration configuration,
-        std::filesystem::path config_path, launcher::FileLookup files, Log& log, launcher::NativeVersionDiscoveryExecutor& background
+        std::filesystem::path config_path, launcher::FileLookup files, Log& log, launcher::NativeBackgroundExecutor& background
 #if LAUNCHER_VERSION_TEST_HOOKS
         , std::shared_ptr<launcher::VersionScenarios> scenario, std::filesystem::path scenario_path
 #endif

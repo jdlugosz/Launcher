@@ -161,7 +161,7 @@ locations and semantics. The service performs no filesystem canonicalization;
 launch settings, item identity and activation are not key fields. Adobe has a
 separate typed key, not a new Adobe scanner or improved Adobe error policy.
 
-The scanner callable and externally owned `VersionDiscoveryExecutor` are injected.
+The scanner callable and externally owned `BackgroundExecutor` are injected.
 The executor must either accept work exactly once or throw before accepting it;
 it must outlive the service, and inline execution is allowed. Jobs own their
 captures and publish through shared job state. All service methods run on one
@@ -206,7 +206,7 @@ original item, options and label, follows only its search's outcome, and ends on
 both success and failure. A failed initial check is distinct from a successful
 empty catalog; retained complete data remains usable after a later failed check.
 
-`NativeVersionDiscoveryExecutor::reset_completion` runs before the service drain.
+`NativeBackgroundExecutor::reset_completion` runs before the service drain.
 `reap_exited` joins only workers observed to have exited, rather than treating
 result publication as thread exit. Final close/restart cleanup uses the explicit
 worker-lifetime boundary in section 5: `finish_process_if_busy` stops admission,

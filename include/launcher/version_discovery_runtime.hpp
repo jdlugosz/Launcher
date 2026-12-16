@@ -20,20 +20,29 @@
 
 namespace launcher {
 
-// Application-scope execution and notification boundary. Workers retain only
-// their owned Work and the shared completion event. The executor never calls
-// back into a service or window; callers must give Work independently valid
-// captures. All public methods run on the owner thread.
-class NativeVersionDiscoveryExecutor final : public VersionDiscoveryExecutor {
+// The application shares this executor across version discovery, item
+// preparation and Shell operations. All public methods run on the owner
+// thread. start() creates one std::thread per accepted job. Callers decide
+// what to queue and how many jobs to start.
+//
+// Jobs can outlive the submitting window or service. Workers retain only the
+// callable and the shared completion event. Each job must own its inputs and
+// publish its result or failure without calling back into the owner.
+//
+// The worker catches any escaping C++ exception, releases the callable and
+// its captures, then signals the manual-reset event. One signal can cover
+// several jobs. Only the native thread handle confirms that a worker exited.
+//
+// After application cleanup, call finish_process_if_busy() before destruction.
+// It joins exited workers and ends the process if any workers are still live.
+class NativeBackgroundExecutor final : public BackgroundExecutor {
 public:
-    NativeVersionDiscoveryExecutor();
-    // The application must finish_process_if_busy after its explicit cleanup
-    // and before destroying this owner. Destruction never joins live threads.
-    ~NativeVersionDiscoveryExecutor() override;
-    NativeVersionDiscoveryExecutor(const NativeVersionDiscoveryExecutor&) = delete;
-    NativeVersionDiscoveryExecutor& operator=(const NativeVersionDiscoveryExecutor&) = delete;
-    NativeVersionDiscoveryExecutor(NativeVersionDiscoveryExecutor&&) = delete;
-    NativeVersionDiscoveryExecutor& operator=(NativeVersionDiscoveryExecutor&&) = delete;
+    NativeBackgroundExecutor();
+    ~NativeBackgroundExecutor() override;
+    NativeBackgroundExecutor(const NativeBackgroundExecutor&) = delete;
+    NativeBackgroundExecutor& operator=(const NativeBackgroundExecutor&) = delete;
+    NativeBackgroundExecutor(NativeBackgroundExecutor&&) = delete;
+    NativeBackgroundExecutor& operator=(NativeBackgroundExecutor&&) = delete;
 
     void start(Work work) override;
     void stop_admission() noexcept;

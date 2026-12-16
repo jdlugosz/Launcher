@@ -37,7 +37,7 @@ namespace {
 using Key = launcher::VersionSearchKey;
 using Kind = launcher::VersionSearchKind;
 using Service = launcher::VersionDiscoveryService;
-using Executor = launcher::VersionDiscoveryExecutor;
+using Executor = launcher::BackgroundExecutor;
 using Scan = launcher::TargetVersionScanResult;
 using ScanStatus = launcher::TargetScanStatus;
 using Activity = launcher::VersionDiscoveryActivity;

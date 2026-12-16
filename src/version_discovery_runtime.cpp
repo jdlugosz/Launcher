@@ -40,14 +40,14 @@ struct CompletionSignal final {
 
     CompletionSignal() {
         handle = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        if (!handle) { throw jmd::last_error("Create version discovery completion event"); }
+        if (!handle) { throw jmd::last_error("Create background completion event"); }
     }
 
     ~CompletionSignal() { ::CloseHandle(handle); }
 
     void publish() const noexcept {
         if (!::SetEvent(handle)) {
-            ::OutputDebugStringW(L"Launcher: version discovery completion event failed.\n");
+            ::OutputDebugStringW(L"Launcher: background completion event failed.\n");
             end_process(0xE0000001U);
         }
     }
@@ -61,15 +61,15 @@ struct ThreadFilesystemErrorMode final {
 
 } // namespace
 
-struct NativeVersionDiscoveryExecutor::Impl final {
+struct NativeBackgroundExecutor::Impl final {
     std::shared_ptr<CompletionSignal> signal = std::make_shared<CompletionSignal>();
     std::vector<std::thread> workers;
     bool accepting = true;
 };
 
-NativeVersionDiscoveryExecutor::NativeVersionDiscoveryExecutor() : impl_(std::make_unique<Impl>()) {}
+NativeBackgroundExecutor::NativeBackgroundExecutor() : impl_(std::make_unique<Impl>()) {}
 
-NativeVersionDiscoveryExecutor::~NativeVersionDiscoveryExecutor() {
+NativeBackgroundExecutor::~NativeBackgroundExecutor() {
     try {
         if (shutdown_ready()) { return; }
     } catch (...) {}
@@ -78,12 +78,12 @@ NativeVersionDiscoveryExecutor::~NativeVersionDiscoveryExecutor() {
     std::terminate();
 }
 
-void NativeVersionDiscoveryExecutor::start(Work work) {
-    if (!impl_->accepting) { throw std::logic_error("Version discovery execution is stopping."); }
-    if (!work) { throw std::invalid_argument("Version discovery requires owned work."); }
+void NativeBackgroundExecutor::start(Work work) {
+    if (!impl_->accepting) { throw std::logic_error("The background executor is stopping."); }
+    if (!work) { throw std::invalid_argument("The background executor requires a nonempty job."); }
     reap_exited();
     // Complete every potentially throwing registry allocation before starting
-    // a thread. Once accepted, start must not report failure to the service.
+    // a thread. Once accepted, start must not report failure to the caller.
     impl_->workers.emplace_back();
     try {
         impl_->workers.back() = std::thread([work = std::move(work), signal = impl_->signal]() mutable noexcept {
@@ -91,8 +91,8 @@ void NativeVersionDiscoveryExecutor::start(Work work) {
             // system critical-error modal. Keep the process/UI policy unchanged.
             const ThreadFilesystemErrorMode error_mode;
             try { work(); } catch (...) {
-                // Service work reports its own exceptions as observations.
-                // This boundary also contains other application-owned work.
+                // Jobs report their own failures. Keep an unexpected exception
+                // from escaping the thread and still notify the owner below.
             }
             // Release arbitrary Work captures while the runtime is intact.
             // Notification follows their destruction, but native exit remains
@@ -106,24 +106,24 @@ void NativeVersionDiscoveryExecutor::start(Work work) {
     }
 }
 
-void NativeVersionDiscoveryExecutor::stop_admission() noexcept { impl_->accepting = false; }
+void NativeBackgroundExecutor::stop_admission() noexcept { impl_->accepting = false; }
 
-HANDLE NativeVersionDiscoveryExecutor::completion_event() const noexcept { return impl_->signal->handle; }
+HANDLE NativeBackgroundExecutor::completion_event() const noexcept { return impl_->signal->handle; }
 
-void NativeVersionDiscoveryExecutor::reset_completion() {
+void NativeBackgroundExecutor::reset_completion() {
     if (!::ResetEvent(impl_->signal->handle)) {
-        throw jmd::last_error("Reset version discovery completion event");
+        throw jmd::last_error("Reset background completion event");
     }
 }
 
-std::size_t NativeVersionDiscoveryExecutor::reap_exited() {
+std::size_t NativeBackgroundExecutor::reap_exited() {
     std::size_t count = 0;
     for (auto worker = impl_->workers.begin(); worker != impl_->workers.end();) {
         const auto status = ::WaitForSingleObject(worker->native_handle(), 0);
         if (status == WAIT_TIMEOUT) { ++worker; continue; }
         if (status != WAIT_OBJECT_0) {
             const auto error = status == WAIT_FAILED ? ::GetLastError() : ERROR_GEN_FAILURE;
-            throw std::system_error(static_cast<int>(error), std::system_category(), "Observe version discovery worker exit");
+            throw std::system_error(static_cast<int>(error), std::system_category(), "Observe background worker exit");
         }
         worker->join();
         worker = impl_->workers.erase(worker);
@@ -132,19 +132,19 @@ std::size_t NativeVersionDiscoveryExecutor::reap_exited() {
     return count;
 }
 
-std::size_t NativeVersionDiscoveryExecutor::worker_count() const noexcept { return impl_->workers.size(); }
+std::size_t NativeBackgroundExecutor::worker_count() const noexcept { return impl_->workers.size(); }
 
-bool NativeVersionDiscoveryExecutor::shutdown_ready() {
+bool NativeBackgroundExecutor::shutdown_ready() {
     reap_exited();
     return impl_->workers.empty();
 }
 
-void NativeVersionDiscoveryExecutor::finish_process_if_busy(unsigned int exit_code) noexcept {
+void NativeBackgroundExecutor::finish_process_if_busy(unsigned int exit_code) noexcept {
     stop_admission();
     try {
         if (shutdown_ready()) { return; }
     } catch (...) {
-        ::OutputDebugStringW(L"Launcher: version discovery worker exit observation failed.\n");
+        ::OutputDebugStringW(L"Launcher: background worker exit observation failed.\n");
         end_process(0xE0000002U);
     }
     end_process(exit_code);

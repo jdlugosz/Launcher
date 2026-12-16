@@ -35,16 +35,13 @@ struct VersionSearchKey {
     auto operator<=>(const VersionSearchKey&) const = default;
 };
 
-// Externally owned execution boundary. start either accepts the work exactly
-// once and returns, or throws before accepting it. Execution may be inline.
-// Accepted work owns its captures; it must never refer to a destroyed executor.
-// The executor must outlive the service. An asynchronous adapter owns and reaps
-// its threads. Destroying the service does not destroy this executor, wait for
-// work, or establish safe process exit.
-class VersionDiscoveryExecutor {
+// start() either accepts the job exactly once or throws before accepting it.
+// Execution may be inline. A job must keep its inputs alive and communicate
+// its own outcome. An asynchronous executor owns and reaps its workers.
+class BackgroundExecutor {
 public:
     using Work = std::function<void()>;
-    virtual ~VersionDiscoveryExecutor() = default;
+    virtual ~BackgroundExecutor() = default;
     virtual void start(Work work) = 0;
 };
 
@@ -79,9 +76,11 @@ struct VersionDiscoveryLimits {
     std::size_t attention_reserve = 4;
 };
 
-// All methods run on one owner/UI thread; only private job publication crosses
-// threads. The core is independent of windows, timers and notification transport;
-// the application supplies its executor and explicitly collects published work.
+// All methods run on one owner thread. Only private job state crosses threads.
+// The application supplies the executor and collects published results, so
+// the service is independent of windows, timers and notification mechanisms.
+// The executor must outlive the service. Destroying the service neither waits
+// for accepted work nor establishes safe process exit.
 class VersionDiscoveryService final {
 public:
     using Activation = std::uint64_t;
@@ -89,7 +88,7 @@ public:
     // the scan uses, and separate jobs may call their copies concurrently.
     using Scanner = std::function<TargetVersionScanResult(const VersionSearchKey&)>;
 
-    VersionDiscoveryService(Scanner scanner, VersionDiscoveryExecutor& executor, VersionDiscoveryLimits limits = {});
+    VersionDiscoveryService(Scanner scanner, BackgroundExecutor& executor, VersionDiscoveryLimits limits = {});
     ~VersionDiscoveryService();
     VersionDiscoveryService(const VersionDiscoveryService&) = delete;
     VersionDiscoveryService& operator=(const VersionDiscoveryService&) = delete;

@@ -94,7 +94,7 @@ BOOL CALLBACK find_owned_window(HWND window, LPARAM parameter)
 } // namespace
 
 Window::Window(HINSTANCE instance, launcher::Configuration configuration,
-    std::filesystem::path config_path, launcher::FileLookup files, Log& log, launcher::NativeVersionDiscoveryExecutor& background
+    std::filesystem::path config_path, launcher::FileLookup files, Log& log, launcher::NativeBackgroundExecutor& background
 #if LAUNCHER_VERSION_TEST_HOOKS
     , std::shared_ptr<launcher::VersionScenarios> scenario, std::filesystem::path scenario_path
 #endif
@@ -195,7 +195,7 @@ int Window::stop_owned_instances(const std::filesystem::path& executable, Log& l
 }
 
 Window::Impl::Impl(HINSTANCE instance, launcher::Configuration configuration,
-    std::filesystem::path config_path, launcher::FileLookup files, Log& log, launcher::NativeVersionDiscoveryExecutor& background
+    std::filesystem::path config_path, launcher::FileLookup files, Log& log, launcher::NativeBackgroundExecutor& background
 #if LAUNCHER_VERSION_TEST_HOOKS
     , std::shared_ptr<launcher::VersionScenarios> scenario, std::filesystem::path scenario_path
 #endif

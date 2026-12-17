@@ -45,7 +45,6 @@ namespace {
 using launcher::Log;
 using launcher::app::Arguments;
 using launcher::app::Window;
-using launcher::app::parse_arguments;
 using launcher::app::utf16;
 using launcher::app::utf8;
 using launcher::app::write_adobe_cc_report;
@@ -183,7 +182,7 @@ public:
     int run() noexcept;
 
 private:
-    int run_requested_mode();
+    int run_requested_mode(const Arguments& arguments);
     void apply_launch_options(const Arguments& arguments);
     StartupPaths resolve_startup_paths(const Arguments& arguments, const std::filesystem::path& executable) const;
     int run_dock(const Arguments& arguments, const StartupPaths& paths, launcher::DefaultDrawer* default_drawer);
@@ -208,8 +207,7 @@ private:
     std::shared_ptr<launcher::VersionScenarios> scenario_;
 #endif
 
-    // Even malformed command lines in the isolated build must run unattended.
-    bool suppress_dialog_ = kScenarioBuild;
+    Arguments arguments_;
     bool show_color_report_ = false;
     launcher::RestartHandles restart_;
     launcher::UpdateStartupHandles update_startup_;
@@ -238,7 +236,8 @@ int LauncherApplication::run() noexcept
 {
     int exit_code = 1;
     try {
-        exit_code = run_requested_mode();
+        arguments_.read_command_line();
+        exit_code = run_requested_mode(arguments_);
     } catch (const std::exception& error) {
         report_fatal_error(&error);
     } catch (...) {
@@ -248,9 +247,8 @@ int LauncherApplication::run() noexcept
     return exit_code;
 }
 
-int LauncherApplication::run_requested_mode()
+int LauncherApplication::run_requested_mode(const Arguments& arguments)
 {
-    const Arguments arguments = parse_arguments(suppress_dialog_);
     if (arguments.notification_activated) { return activate_filesystem_notification(); }
     apply_launch_options(arguments);
 
@@ -288,12 +286,7 @@ void LauncherApplication::apply_launch_options(const Arguments& arguments)
     update_startup_ = arguments.update_startup;
     staged_restart_ = restart_.parent != 0;
 
-    // A staged replacement reports settings errors to the running dock.
-    // Opening a report here would interrupt the editor on every bad save.
-    const bool unattended = staged_restart_ || arguments.smoke_test || arguments.stop ||
-        !arguments.preview.empty() || !arguments.scenario.empty();
-    suppress_dialog_ = suppress_dialog_ || unattended;
-    show_color_report_ = !unattended && !arguments.test_ui;
+    show_color_report_ = !arguments.test_ui;
 }
 
 StartupPaths LauncherApplication::resolve_startup_paths(
@@ -354,8 +347,8 @@ std::optional<launcher::FileText> LauncherApplication::resolve_profile_source(
         return launcher::resolve_color_demo_source(demo, initial_files);
     }
 
-    const auto offer_creation = [this](const std::filesystem::path& destination) {
-        if (suppress_dialog_) {
+    const auto offer_creation = [&arguments](const std::filesystem::path& destination) {
+        if (arguments.suppress_dialog()) {
             throw launcher::ConfigError(std::format("Cannot find Launcher.toml; supply --config or create '{}'",
                 jmd::operator+(utf8(destination.wstring()))));
         }
@@ -430,7 +423,7 @@ void LauncherApplication::finish_update_startup(Window& window)
 {
     const auto completed = launcher::complete_update_startup(std::exchange(update_startup_, {}));
     if (!completed.success) { throw std::runtime_error(std::string(jmd::operator+(utf8(completed.message)))); }
-    suppress_dialog_ = kScenarioBuild;
+    arguments_.update_startup_completed();
     window.show_pending_runtime_error();
 }
 
@@ -475,7 +468,6 @@ bool LauncherApplication::handle_scenario_command(Window& window, const MSG& mes
     const auto command = scenario_->command(message.message, message.wParam, message.lParam);
     if (!command) { return false; }
     if (command->kind == launcher::VersionScenarioCommandKind::fatal_error) {
-        suppress_dialog_ = true;
         throw std::runtime_error("Injected version scenario fatal error.");
     }
     window.scenario_control(*command);
@@ -515,11 +507,14 @@ void LauncherApplication::report_fatal_error(const std::exception* error) noexce
         if (!staged_restart_ && (!monitored || log_configured_)) { startup_log_->resume(); }
         startup_log_->write("Fatal: ", reason);
     }
+    // A staged replacement reports settings errors to the running dock.
+    // Opening a report here would interrupt the editor on every bad save.
+    if (arguments_.suppress_dialog()) { return; }
     const auto* color = dynamic_cast<const launcher::UnknownColorError*>(error);
-    if (color && show_color_report_ && !monitored) {
+    if (color && show_color_report_) {
         if (jmd::try_diagnostic([&] { show_color_error(*color); })) { return; }
     }
-    if (!suppress_dialog_) { MessageBoxW(nullptr, text, L"Launcher", MB_OK | MB_ICONERROR); }
+    MessageBoxW(nullptr, text, L"Launcher", MB_OK | MB_ICONERROR);
 }
 
 void LauncherApplication::show_color_error(const launcher::UnknownColorError& error) try

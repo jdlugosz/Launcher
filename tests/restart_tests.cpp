@@ -542,6 +542,31 @@ TEST_CASE("A canceled restart child does not wait for the parent to exit", "[res
     REQUIRE(closed(inherited.error));
 }
 
+TEST_CASE("Malformed restart options fail without waiting for a dialog", "[restart][restart-process]") {
+    const auto executable = test_directory() / L"Launcher.exe";
+    // Each switch must identify an unattended launch on its own, even when
+    // validation fails before the parser reaches it.
+    for (const auto arguments : {L"--restart-wait invalid", L"--restart-ready", L"--restart-cancel 1",
+                                 L"--unknown --restart-error 1", L"--preview-page --restart-ready 1"}) {
+        CAPTURE(arguments);
+        auto command = probe_argument(executable.native()) + L" " + arguments;
+        STARTUPINFOW startup{sizeof(STARTUPINFOW)};
+        TestProcess child;
+        REQUIRE(CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE,
+            0, nullptr, nullptr, &startup, &child.information));
+        REQUIRE(WaitForSingleObject(child.information.hProcess, 3000) == WAIT_OBJECT_0);
+        DWORD exit = 0;
+        REQUIRE(GetExitCodeProcess(child.information.hProcess, &exit));
+        CHECK(exit == 1);
+    }
+}
+
+TEST_CASE("A bad argument after the restart handles reports early child exit", "[restart][restart-process]") {
+    const auto result = launcher::restart_launcher(test_directory() / L"Launcher.exe", L"--unknown");
+    CHECK_FALSE(result.success);
+    CHECK(result.error_code == ERROR_APP_INIT_FAILURE);
+}
+
 TEST_CASE("A replacement syntax error preserves its parent process and configuration", "[restart][restart-process]") {
     RestartFixture fixture;
     const std::string source = "# Preserve the broken fixture for correction\n[[tabs]\n";

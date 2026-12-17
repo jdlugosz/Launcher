@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <string_view>
 #endif
 
@@ -18,22 +19,26 @@
 namespace launcher::app {
 
 class Arguments final {
-    using Options = std::ranges::subrange<const wchar_t* const*>;
+    using Argv = std::span<const wchar_t* const>;
+    using Options = std::ranges::subrange<Argv::iterator>;
 
     std::uintptr_t* synchronization_slot(std::wstring_view option) noexcept;
-    bool is_unattended_option(std::wstring_view option) noexcept;
+    void read_launch_mode(Options& remaining);
+    static std::wstring_view require_operand(Options& remaining, std::string_view expected);
     void parse_options(Options options);
     void validate() const;
 
-    bool configuration_supplied_ = false;
     bool embedding_ = false;
-    bool suppress_dialog_ = false;
+    bool supervised_ = false;
+    bool unattended_ = false;
 
 public:
-    // The caller can still query suppress_dialog() if parsing throws.
-    void read_command_line();
+    // argv includes the executable. Only the launch mode takes effect
+    // before validation succeeds. All retained values are owned.
+    void read_command_line(Argv argv);
+    [[nodiscard]] bool supervised() const noexcept { return supervised_; }
     [[nodiscard]] bool suppress_dialog() const noexcept;
-    void update_startup_completed() noexcept { suppress_dialog_ = false; }
+    void startup_completed() noexcept { supervised_ = unattended_ = false; }
 
     bool no_arguments = false;
     bool notification_activated = false;

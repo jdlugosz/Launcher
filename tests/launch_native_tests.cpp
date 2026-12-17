@@ -15,6 +15,7 @@ import std;
 #include <fstream>
 #include <initializer_list>
 #include <iostream>
+#include <iterator>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -382,6 +383,27 @@ void shortcut(const fs::path& link, const fs::path& target,
 }
 
 } // namespace
+
+TEST_CASE("An early failure without a supervisor pipe opens the fallback log", "[launch][native]") {
+    Fixture fixture;
+    TemporaryEnvironment logs(L"LAUNCHER_TEST_LOG_DIRECTORY", fixture.directory().native());
+    const auto executable = test_executable_directory() / L"Launcher.exe";
+    std::wstring command = L"Launcher.exe +supervised --smoke-test --adobe-cc-list-output --stop";
+    STARTUPINFOW startup{sizeof(STARTUPINFOW)};
+    PROCESS_INFORMATION process{};
+    REQUIRE(CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE,
+        0, nullptr, fixture.directory().c_str(), &startup, &process));
+    CloseHandle(process.hThread);
+    const auto wait = WaitForSingleObject(process.hProcess, 3000);
+    if (wait == WAIT_TIMEOUT)  TerminateProcess(process.hProcess, 2);
+    CloseHandle(process.hProcess);
+    REQUIRE(wait == WAIT_OBJECT_0);
+    std::ifstream input(fixture.path(L"launcher.log"), std::ios::binary);
+    REQUIRE(input);
+    const std::string text{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    CHECK(text.contains("Fatal: --adobe-cc-list-output requires an output filename."));
+    CHECK_FALSE(fs::exists(fixture.path(L"--stop")));
+}
 
 TEST_CASE("Ordinal comparisons respect view boundaries and embedded NULs", "[launch][native]") {
     using namespace std::literals;

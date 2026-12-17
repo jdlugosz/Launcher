@@ -366,19 +366,20 @@ TEST_CASE("Restart preserves quoted Unicode configuration and UI mode", "[restar
         wchar_t** arguments = CommandLineToArgvW(command.c_str(), &count);
         REQUIRE(arguments != nullptr);
         struct ArgumentOwner { wchar_t** value; ~ArgumentOwner() { LocalFree(value); } } owner{arguments};
-        REQUIRE(count == (test_ui ? 12 : 11));
+        REQUIRE(count == (test_ui ? 13 : 12));
         REQUIRE(std::wstring(arguments[0]) == executable.wstring());
-        REQUIRE(std::wstring(arguments[1]) == L"--restart-wait");
-        REQUIRE(std::wstring(arguments[2]) == L"42");
-        REQUIRE(std::wstring(arguments[3]) == L"--restart-ready");
-        REQUIRE(std::wstring(arguments[4]) == L"43");
-        REQUIRE(std::wstring(arguments[5]) == L"--restart-cancel");
-        REQUIRE(std::wstring(arguments[6]) == L"44");
-        REQUIRE(std::wstring(arguments[7]) == L"--restart-error");
-        REQUIRE(std::wstring(arguments[8]) == L"45");
-        REQUIRE(std::wstring(arguments[9]) == L"--config");
-        REQUIRE(std::wstring(arguments[10]) == configuration.wstring());
-        if (test_ui) { REQUIRE(std::wstring(arguments[11]) == L"--test-ui"); }
+        REQUIRE(std::wstring(arguments[1]) == L"+supervised");
+        REQUIRE(std::wstring(arguments[2]) == L"--restart-wait");
+        REQUIRE(std::wstring(arguments[3]) == L"42");
+        REQUIRE(std::wstring(arguments[4]) == L"--restart-ready");
+        REQUIRE(std::wstring(arguments[5]) == L"43");
+        REQUIRE(std::wstring(arguments[6]) == L"--restart-cancel");
+        REQUIRE(std::wstring(arguments[7]) == L"44");
+        REQUIRE(std::wstring(arguments[8]) == L"--restart-error");
+        REQUIRE(std::wstring(arguments[9]) == L"45");
+        REQUIRE(std::wstring(arguments[10]) == L"--config");
+        REQUIRE(std::wstring(arguments[11]) == configuration.wstring());
+        if (test_ui) { REQUIRE(std::wstring(arguments[12]) == L"--test-ui"); }
     }
 }
 
@@ -411,18 +412,19 @@ TEST_CASE("Restart preserves implicit configuration lookup without adding a conf
         wchar_t** arguments = CommandLineToArgvW(command.c_str(), &count);
         REQUIRE(arguments != nullptr);
         struct ArgumentOwner { wchar_t** value; ~ArgumentOwner() { LocalFree(value); } } owner{arguments};
-        const int offset = test_ui ? 10 : 9;
+        const int offset = test_ui ? 11 : 10;
         REQUIRE(count == offset + 2);
         REQUIRE(std::wstring(arguments[0]) == executable.wstring());
-        REQUIRE(std::wstring(arguments[1]) == L"--restart-wait");
-        REQUIRE(std::wstring(arguments[2]) == L"42");
-        REQUIRE(std::wstring(arguments[3]) == L"--restart-ready");
-        REQUIRE(std::wstring(arguments[4]) == L"43");
-        REQUIRE(std::wstring(arguments[5]) == L"--restart-cancel");
-        REQUIRE(std::wstring(arguments[6]) == L"44");
-        REQUIRE(std::wstring(arguments[7]) == L"--restart-error");
-        REQUIRE(std::wstring(arguments[8]) == L"45");
-        if (test_ui) { REQUIRE(std::wstring(arguments[9]) == L"--test-ui"); }
+        REQUIRE(std::wstring(arguments[1]) == L"+supervised");
+        REQUIRE(std::wstring(arguments[2]) == L"--restart-wait");
+        REQUIRE(std::wstring(arguments[3]) == L"42");
+        REQUIRE(std::wstring(arguments[4]) == L"--restart-ready");
+        REQUIRE(std::wstring(arguments[5]) == L"43");
+        REQUIRE(std::wstring(arguments[6]) == L"--restart-cancel");
+        REQUIRE(std::wstring(arguments[7]) == L"44");
+        REQUIRE(std::wstring(arguments[8]) == L"--restart-error");
+        REQUIRE(std::wstring(arguments[9]) == L"45");
+        if (test_ui) { REQUIRE(std::wstring(arguments[10]) == L"--test-ui"); }
         REQUIRE(std::wstring(arguments[offset]) == extra[0]);
         REQUIRE(std::wstring(arguments[offset + 1]) == extra[1]);
         for (int index = 0; index < count; ++index) { REQUIRE(std::wstring(arguments[index]) != L"--config"); }
@@ -441,8 +443,8 @@ TEST_CASE("Restart preserves synthesized argument text through Windows command-l
     wchar_t** arguments = CommandLineToArgvW(command.c_str(), &count);
     REQUIRE(arguments);
     struct ArgumentOwner { wchar_t** value; ~ArgumentOwner() { LocalFree(value); } } owner{arguments};
-    REQUIRE(static_cast<std::size_t>(count) == 11 + extra.size());
-    for (std::size_t index = 0; index < extra.size(); ++index) { CHECK(std::wstring(arguments[11 + index]) == extra[index]); }
+    REQUIRE(static_cast<std::size_t>(count) == 12 + extra.size());
+    for (std::size_t index = 0; index < extra.size(); ++index) { CHECK(std::wstring(arguments[12 + index]) == extra[index]); }
     const std::wstring invalid(L"first\0hidden", 12);
     REQUIRE_THROWS_AS(launcher::restart_command_line(executable, invalid, {}), std::invalid_argument);
     const auto rejected = launcher::restart_launcher(executable, invalid);
@@ -542,14 +544,13 @@ TEST_CASE("A canceled restart child does not wait for the parent to exit", "[res
     REQUIRE(closed(inherited.error));
 }
 
-TEST_CASE("Malformed restart options fail without waiting for a dialog", "[restart][restart-process]") {
+TEST_CASE("Supervised startup rejects malformed arguments without waiting for a dialog", "[restart][restart-process]") {
     const auto executable = test_directory() / L"Launcher.exe";
-    // Each switch must identify an unattended launch on its own, even when
-    // validation fails before the parser reaches it.
+    // The mode must work even if none of the inherited handles can be parsed.
     for (const auto arguments : {L"--restart-wait invalid", L"--restart-ready", L"--restart-cancel 1",
                                  L"--unknown --restart-error 1", L"--preview-page --restart-ready 1"}) {
         CAPTURE(arguments);
-        auto command = probe_argument(executable.native()) + L" " + arguments;
+        auto command = probe_argument(executable.native()) + L" +supervised --test-ui " + arguments;
         STARTUPINFOW startup{sizeof(STARTUPINFOW)};
         TestProcess child;
         REQUIRE(CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE,
@@ -561,10 +562,28 @@ TEST_CASE("Malformed restart options fail without waiting for a dialog", "[resta
     }
 }
 
-TEST_CASE("A bad argument after the restart handles reports early child exit", "[restart][restart-process]") {
-    const auto result = launcher::restart_launcher(test_directory() / L"Launcher.exe", L"--unknown");
+TEST_CASE("Restart supplies one pipe for both standard streams", "[restart][restart-process]") {
+    const auto result = launcher::restart_launcher(test_directory() / L"LauncherRestartProbe.exe", L"--check-stdio");
     CHECK_FALSE(result.success);
     CHECK(result.error_code == ERROR_APP_INIT_FAILURE);
+    CHECK(result.message.starts_with(L"Both streams work."));
+}
+
+TEST_CASE("A supervised parser failure reaches the parent through standard error", "[restart][restart-process]") {
+    const auto executable = test_directory() / L"Launcher.exe";
+    for (const auto& [options, expected] : {
+            std::pair{L"--unknown", L"Unknown command line option at argument 10."},
+            std::pair{L"--adobe-cc-list-output", L"--adobe-cc-list-output requires an output filename."},
+            std::pair{L"--adobe-cc-list-output --stop", L"--adobe-cc-list-output requires an output filename."},
+            std::pair{L"--config --unknown", L"--config requires a configuration filename."},
+            std::pair{L"--render-preview \"\"", L"--render-preview requires an output filename."},
+            std::pair{L"--preview-page -Embedding", L"--preview-page requires a page number."}}) {
+        CAPTURE(options);
+        const auto result = launcher::restart_launcher(executable, options);
+        CHECK_FALSE(result.success);
+        CHECK(result.error_code == ERROR_APP_INIT_FAILURE);
+        CHECK(result.message.starts_with(expected));
+    }
 }
 
 TEST_CASE("A replacement syntax error preserves its parent process and configuration", "[restart][restart-process]") {

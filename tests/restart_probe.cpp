@@ -84,6 +84,19 @@ bool receipt(const std::filesystem::path& path, const launcher::LaunchResult& re
 }
 
 int run(int count, wchar_t** arguments, HINSTANCE instance) {
+    if (count >= 3 && std::wstring_view(arguments[1]) == L"+supervised" &&
+            std::wstring_view(arguments[count - 1]) == L"--check-stdio") {
+        const auto output = GetStdHandle(STD_OUTPUT_HANDLE);
+        const auto error = GetStdHandle(STD_ERROR_HANDLE);
+        if (output != error || GetFileType(output) != FILE_TYPE_PIPE ||
+                GetFileType(GetStdHandle(STD_INPUT_HANDLE)) != FILE_TYPE_CHAR)  return 2;
+        constexpr wchar_t first[] = L"startup\nBoth ";
+        constexpr wchar_t last[] = L"streams work.";
+        DWORD written = 0;
+        WriteFile(output, first, sizeof(first) - sizeof(wchar_t), &written, nullptr);
+        WriteFile(error, last, sizeof(last) - sizeof(wchar_t), &written, nullptr);
+        return 1; // Simulate an early failure before reading any handle options.
+    }
     if (count != 7) { return 2; }
     Handle release{OpenEventW(SYNCHRONIZE, FALSE, arguments[4])};
     Handle reported{OpenEventW(EVENT_MODIFY_STATE, FALSE, arguments[5])};

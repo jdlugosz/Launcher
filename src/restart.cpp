@@ -38,6 +38,7 @@ constexpr DWORD kRestartTimeoutMs = 15000;
 constexpr DWORD kDiagnosticBytes = 4096;
 constexpr auto diagnostic_capacity = kDiagnosticBytes / sizeof(wchar_t);
 constexpr std::wstring_view settings_prefix = L"settings\n";
+constexpr std::wstring_view startup_prefix = L"startup\n";
 constexpr std::wstring_view file_prefix = L"Settings file: ";
 constexpr std::wstring_view location_prefix = L"Settings location: ";
 constexpr std::wstring_view separator = L"\n\n";
@@ -60,29 +61,38 @@ struct InheritedHandles final {
             owned[index].value = handle;
         }
     }
+
+    ~InheritedHandles() {
+        // Both protocols put the diagnostic writer last. Clear any aliases
+        // before closing it so future handle reuse cannot redirect output.
+        const auto writer = owned.back().value;
+        if (!writer)  return;
+        for (const auto stream : {STD_OUTPUT_HANDLE, STD_ERROR_HANDLE}) {
+            if (GetStdHandle(stream) == writer)  SetStdHandle(stream, nullptr);
+        }
+    }
 };
 
-void write_diagnostic(HANDLE pipe, std::wstring_view message) noexcept {
-    if (!pipe) { return; }
+bool write_diagnostic(HANDLE pipe, std::wstring_view message) noexcept {
+    if (!pipe)  return false;
     const auto bytes = static_cast<DWORD>(std::min(message.size(), diagnostic_capacity) * sizeof(wchar_t));
     DWORD written = 0;
-    WriteFile(pipe, message.data(), bytes, &written, nullptr);
+    return WriteFile(pipe, message.data(), bytes, &written, nullptr) && written == bytes;
 }
 
-void write_startup_diagnostic(HANDLE pipe, bool settings_error, std::wstring_view message,
+bool write_startup_diagnostic(HANDLE pipe, bool settings_error, std::wstring_view message,
     std::wstring_view settings_file = {}, std::uint32_t line = 0, std::uint32_t column = 0) noexcept {
-    if (!pipe || GetFileType(pipe) != FILE_TYPE_PIPE) { return; }
+    if (!pipe || pipe == INVALID_HANDLE_VALUE || GetFileType(pipe) != FILE_TYPE_PIPE)  return false;
     // A single bounded write fits in the inherited pipe even if the watchdog
     // waits for process exit before reading. Prefix the existing UTF-16 text
     // with the classification so no interpretation of error text is required.
-    const std::wstring_view prefix = settings_error ? settings_prefix : L"startup\n";
     std::array<wchar_t, diagnostic_capacity> diagnostic;
     std::span<wchar_t> room = diagnostic;
     const auto append = [&room](auto text) {
         std::ranges::copy(text, room.begin());
         room = room.subspan(text.size());
     };
-    append(prefix);
+    append(settings_error ? settings_prefix : startup_prefix);
     constexpr std::size_t minimum_message_room = 512;
     // Older monitors display the optional header as part of the diagnostic.
     // Never send a partial path or accept a line break inside it.
@@ -106,12 +116,13 @@ void write_startup_diagnostic(HANDLE pipe, bool settings_error, std::wstring_vie
             }
         }
     }
-    auto body = message.substr(0, room.size());
-    if (body.size() < message.size() && !body.empty() && body.back() >= 0xd800 && body.back() <= 0xdbff) {
-        body.remove_suffix(1);
+    auto body = message;
+    if (body.size() > room.size()) {
+        body.remove_suffix(body.size() - room.size());
+        if (!body.empty() && body.back() >= 0xd800 && body.back() <= 0xdbff)  body.remove_suffix(1);
     }
     append(body);
-    write_diagnostic(pipe, {diagnostic.data(), room.data()});
+    return write_diagnostic(pipe, {diagnostic.data(), room.data()});
 }
 
 std::wstring read_diagnostic(HANDLE pipe) {
@@ -135,6 +146,10 @@ std::uint32_t read_coordinate(std::wstring_view text) noexcept {
 }
 
 std::wstring_view read_settings_diagnostic(std::wstring_view detail, SettingsErrorLocation* output) {
+    if (detail.starts_with(startup_prefix)) {
+        detail.remove_prefix(startup_prefix.size());
+        return detail;
+    }
     if (!detail.starts_with(settings_prefix)) { return detail; }
     detail.remove_prefix(settings_prefix.size());
     const auto end = detail.find(separator);
@@ -171,9 +186,13 @@ LaunchResult failure(DWORD error, std::wstring_view message) {
 
 } // namespace
 
+bool report_supervised_failure(std::wstring_view message) noexcept {
+    return write_startup_diagnostic(GetStdHandle(STD_ERROR_HANDLE), false, message);
+}
+
 std::wstring restart_command_line(const std::filesystem::path& executable, std::wstring_view arguments, RestartHandles handles) {
     if (arguments.find(L'\0') != arguments.npos) { throw std::invalid_argument("Restart arguments cannot contain NUL."); }
-    auto command = win32::quote_command_argument(executable.wstring()) + L" --restart-wait " + std::to_wstring(handles.parent) +
+    auto command = win32::quote_command_argument(executable.wstring()) + L" +supervised --restart-wait " + std::to_wstring(handles.parent) +
         L" --restart-ready " + std::to_wstring(handles.ready) +
         L" --restart-cancel " + std::to_wstring(handles.cancel) +
         L" --restart-error " + std::to_wstring(handles.error);
@@ -192,6 +211,9 @@ LaunchResult restart_launcher(const std::filesystem::path& executable, std::wstr
     Handle parent{OpenProcess(SYNCHRONIZE, TRUE, GetCurrentProcessId())};
     if (!parent.value) { return failure(GetLastError(), L"Cannot prepare the restart handoff."); }
     SECURITY_ATTRIBUTES security{sizeof(security), nullptr, TRUE};
+    Handle input{CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        &security, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)};
+    if (input.value == INVALID_HANDLE_VALUE)  return failure(GetLastError(), L"Cannot prepare restart input.");
     Handle ready{CreateEventW(&security, TRUE, FALSE, nullptr)};
     Handle cancel{CreateEventW(&security, TRUE, FALSE, nullptr)};
     Handle error_read;
@@ -214,7 +236,7 @@ LaunchResult restart_launcher(const std::filesystem::path& executable, std::wstr
         return failure(GetLastError(), L"Cannot prepare restart inheritance.");
     }
     attributes.value = list;
-    std::array inherited{parent.value, ready.value, cancel.value, error_write.value};
+    std::array inherited{parent.value, ready.value, cancel.value, input.value, error_write.value};
     if (!UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
             inherited.data(), inherited.size() * sizeof(HANDLE), nullptr, nullptr)) {
         return failure(GetLastError(), L"Cannot restrict restart handle inheritance.");
@@ -227,6 +249,9 @@ LaunchResult restart_launcher(const std::filesystem::path& executable, std::wstr
     }
     STARTUPINFOEXW startup{};
     startup.StartupInfo.cb = sizeof(startup);
+    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    startup.StartupInfo.hStdInput = input.value;
+    startup.StartupInfo.hStdOutput = startup.StartupInfo.hStdError = error_write.value;
     startup.lpAttributeList = list;
     PROCESS_INFORMATION process{};
     if (!CreateProcessW(executable_text.c_str(), command.data(), nullptr, nullptr, TRUE,

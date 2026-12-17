@@ -215,11 +215,13 @@ for journal retention and notification behavior.
 ### Automated checks
 
 - Launcher calls its native integration checks **smoke tests**.
-  `Launcher.exe --smoke-test --config <path>` initializes and draws a dock,
+  `Launcher.exe +supervised --smoke-test --config <path>` initializes and draws a dock,
   then checks native geometry, icons, tooltips, input handling, tab selection,
   and drawing recovery. CTest runs it against dedicated or generated TOML
   fixtures and the repository's starter, examples, and color demo. These
-  checks run under CTest. The build itself compiles and links the executable.
+  checks run under CTest. The [launch mode](windows-relaunch.md#launch-mode-and-early-errors)
+  keeps malformed test invocations from opening a modal dialog. The build
+  itself compiles and links the executable.
 - `Launcher.TabStackingSmoke` checks page selection, exposed tab areas, and click
   ownership across multiple rows. Drawing recovery checks cover backbuffer
   recovery and simulate returning to the desktop from elevation.

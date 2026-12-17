@@ -6,17 +6,29 @@
 #ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
+import jmd.process;
 #else
 #include <array>
+#include <chrono>
+#include <cmath>
+#include <concepts>
 #include <exception>
+#include <expected>
 #include <filesystem>
 #include <format>
+#include <future>
+#include <limits>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
+#include <variant>
+
+#include <jmd/process.hpp>
 #endif
 
 #include "application_reports.hpp"
@@ -159,8 +171,11 @@ int list_adobe_cc(const std::filesystem::path& output)
 struct StartupPaths {
     std::filesystem::path executable;
     std::filesystem::path user_directory;
-    std::filesystem::path initial_log;
-    bool override_profile_log;
+};
+
+struct LogDestination {
+    std::filesystem::path file;
+    bool override_profile = false;
 };
 
 void log_startup(Log& log, const std::filesystem::path& profile, const launcher::FileLookup& lookup)
@@ -184,11 +199,12 @@ public:
 private:
     int run_requested_mode(const Arguments& arguments);
     void apply_launch_options(const Arguments& arguments);
-    StartupPaths resolve_startup_paths(const Arguments& arguments, const std::filesystem::path& executable) const;
+    const LogDestination& initial_log();
+    Log& log();
     int run_dock(const Arguments& arguments, const StartupPaths& paths, launcher::DefaultDrawer* default_drawer);
     std::optional<launcher::FileText> resolve_profile_source(const Arguments& arguments, const StartupPaths& paths) const;
     std::optional<launcher::Configuration> load_dock_configuration(const Arguments& arguments, const StartupPaths& paths);
-    void configure_logging(launcher::ConfigurationFiles& files, const StartupPaths& paths);
+    void configure_logging(launcher::ConfigurationFiles& files);
     void initialize_window(Window& window, const Arguments& arguments);
     void finish_restart(Window& window, launcher::DefaultDrawer* default_drawer);
     void finish_update_startup(Window& window);
@@ -202,6 +218,7 @@ private:
     // Destroy the executor last, after the log and all other application owners.
     BackgroundLifetime background_;
     HINSTANCE instance_;
+    LogDestination initial_log_;
     std::optional<Log> startup_log_;
 #if LAUNCHER_VERSION_TEST_HOOKS
     std::shared_ptr<launcher::VersionScenarios> scenario_;
@@ -236,7 +253,7 @@ int LauncherApplication::run() noexcept
 {
     int exit_code = 1;
     try {
-        arguments_.read_command_line();
+        arguments_.read_command_line(jmd::GetWindowsArgs());
         exit_code = run_requested_mode(arguments_);
     } catch (const std::exception& error) {
         report_fatal_error(&error);
@@ -264,16 +281,17 @@ int LauncherApplication::run_requested_mode(const Arguments& arguments)
         if (!staged_restart_ && !default_drawer->start(arguments.no_arguments)) { return 0; }
     }
 
-    const auto paths = resolve_startup_paths(arguments, executable);
-    Log& log = startup_log_.emplace(paths.initial_log);
     if (arguments.stop) {
-        log.resume();
-        return Window::stop_owned_instances(executable, log);
+        log().resume();
+        return Window::stop_owned_instances(executable, log());
     }
     if (FAILED(com.result())) {
-        log.result("COM initialization failed", com.result());
+        log().result("COM initialization failed", com.result());
         throw std::runtime_error("Windows COM initialization failed.");
     }
+    // Smoke tests use the same disposable directory for logs and profile
+    // lookup. Test UI can still open a real profile for interactive debugging.
+    const StartupPaths paths{executable, arguments.smoke_test ? initial_log().file.parent_path() : user_data_directory()};
     return run_dock(arguments, paths, default_drawer ? &*default_drawer : nullptr);
 }
 
@@ -289,26 +307,32 @@ void LauncherApplication::apply_launch_options(const Arguments& arguments)
     show_color_report_ = !arguments.test_ui;
 }
 
-StartupPaths LauncherApplication::resolve_startup_paths(
-    const Arguments& arguments, const std::filesystem::path& executable) const
+Log& LauncherApplication::log()
 {
-    const bool test_mode = arguments.smoke_test || arguments.test_ui;
-    const auto test_log_override = test_mode ? test_log_directory_override() : std::nullopt;
-    std::filesystem::path test_directory;
-    if (test_log_override) {
-        test_directory = *test_log_override;
-    } else if (test_mode) {
-        test_directory = jmd::temp_directory() / L"Launcher-test-logs" /
-            (std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()));
-    }
-    // Smoke-test lookups use a disposable profile fallback. Test UI can
-    // still open a real profile for interactive debugging.
-    const auto user_directory = arguments.smoke_test ? test_directory : user_data_directory();
+    if (!startup_log_)  startup_log_.emplace(initial_log().file);
+    return *startup_log_;
+}
+
+const LogDestination& LauncherApplication::initial_log()
+{
+    if (!initial_log_.file.empty())  return initial_log_;
 #if LAUNCHER_VERSION_TEST_HOOKS
-    if (scenario_) { return {executable, user_directory, scenario_->output_directory() / L"launcher.log", true}; }
+    if (scenario_) {
+        initial_log_ = {scenario_->output_directory() / L"launcher.log", true};
+        return initial_log_;
+    }
 #endif
-    return {executable, user_directory, (test_mode ? test_directory : user_directory) / L"launcher.log",
-        test_log_override.has_value()};
+    if (kScenarioBuild || arguments_.smoke_test || arguments_.test_ui) {
+        if (const auto directory = test_log_directory_override()) {
+            initial_log_ = {*directory / L"launcher.log", true};
+        } else {
+            const auto run = std::format(L"{}-{}", GetCurrentProcessId(), GetTickCount64());
+            initial_log_.file = jmd::temp_directory() / L"Launcher-test-logs" / run / L"launcher.log";
+        }
+    } else {
+        initial_log_.file = user_data_directory() / L"launcher.log";
+    }
+    return initial_log_;
 }
 
 int LauncherApplication::run_dock(
@@ -317,7 +341,7 @@ int LauncherApplication::run_dock(
     auto configuration = load_dock_configuration(arguments, paths);
     if (!configuration) { return 0; } // Starter configuration declined.
 
-    Window window(instance_, std::move(*configuration), configuration_path_, *file_context_, *startup_log_, background_.executor()
+    Window window(instance_, std::move(*configuration), configuration_path_, *file_context_, log(), background_.executor()
 #if LAUNCHER_VERSION_TEST_HOOKS
         , scenario_, arguments.scenario
 #endif
@@ -371,27 +395,28 @@ std::optional<launcher::Configuration> LauncherApplication::load_dock_configurat
     configuration_path_ = *profile->source.file_path();
     const auto& lookup = file_context_.emplace(paths.executable, paths.user_directory,
         configuration_path_.parent_path(), !arguments.config.empty() || arguments.color_demo);
-    log_startup(*startup_log_, configuration_path_, lookup);
+    log_startup(log(), configuration_path_, lookup);
 
     auto files = launcher::load_configuration_files(std::move(*profile), lookup);
     settings_phase_ = SettingsPhase::initializing_dock;
-    configure_logging(files, paths);
+    configure_logging(files);
     if (arguments.preview_edge) { files.configuration.dock.edge = *arguments.preview_edge; }
     return std::move(files.configuration);
 }
 
-void LauncherApplication::configure_logging(launcher::ConfigurationFiles& files, const StartupPaths& paths)
+void LauncherApplication::configure_logging(launcher::ConfigurationFiles& files)
 {
-    if (paths.override_profile_log) { files.configuration.logging.file = paths.initial_log; }
-    Log& log = *startup_log_;
-    log.configure(files.configuration.logging, configuration_path_.parent_path(), *file_context_);
+    const auto& destination = initial_log();
+    if (destination.override_profile)  files.configuration.logging.file = destination.file;
+    auto& logger = log();
+    logger.configure(files.configuration.logging, configuration_path_.parent_path(), *file_context_);
     log_configured_ = true;
     // A staged replacement keeps buffering until the old process has exited.
-    if (staged_restart_) { log.prepare(); }
-    else { log.resume(); }
-    for (const auto& source : files.color_sources) { log.write("Color definitions: ", source, "."); }
-    for (const auto& source : files.icon_sources) { log.write("Icon file: ", source, "."); }
-    for (const auto& warning : files.icon_warnings) { log.write("Icon unavailable; generic fallback: ", warning); }
+    if (staged_restart_) { logger.prepare(); }
+    else { logger.resume(); }
+    for (const auto& source : files.color_sources) { logger.write("Color definitions: ", source, "."); }
+    for (const auto& source : files.icon_sources) { logger.write("Icon file: ", source, "."); }
+    for (const auto& warning : files.icon_warnings) { logger.write("Icon unavailable; generic fallback: ", warning); }
 }
 
 void LauncherApplication::initialize_window(Window& window, const Arguments& arguments)
@@ -402,7 +427,7 @@ void LauncherApplication::initialize_window(Window& window, const Arguments& arg
         update_startup_.ready != 0);
     settings_phase_ = SettingsPhase::inactive;
     if (FAILED(result)) {
-        startup_log_->result("Window initialization failed", result);
+        log().result("Window initialization failed", result);
         throw std::runtime_error("The drawing window could not be initialized.");
     }
 }
@@ -414,8 +439,9 @@ void LauncherApplication::finish_restart(Window& window, launcher::DefaultDrawer
     if (!completed.success) { throw std::runtime_error(std::string(jmd::operator+(utf8(completed.message)))); }
     if (default_drawer) { default_drawer->finish_restart(); }
     staged_restart_ = false;
-    startup_log_->resume();
-    startup_log_->write("Restart handoff complete: previous Launcher exited; replacement is ready.");
+    arguments_.startup_completed();
+    log().resume();
+    log().write("Restart handoff complete: previous Launcher exited; replacement is ready.");
     window.reveal_after_restart();
 }
 
@@ -423,7 +449,7 @@ void LauncherApplication::finish_update_startup(Window& window)
 {
     const auto completed = launcher::complete_update_startup(std::exchange(update_startup_, {}));
     if (!completed.success) { throw std::runtime_error(std::string(jmd::operator+(utf8(completed.message)))); }
-    arguments_.update_startup_completed();
+    arguments_.startup_completed();
     window.show_pending_runtime_error();
 }
 
@@ -447,7 +473,7 @@ int LauncherApplication::run_message_loop(Window& window, HANDLE reveal_event)
             if (handle_scenario_command(window, message)) { continue; }
 #endif
             if (message.message == WM_QUIT) {
-                startup_log_->write("Launcher exited normally.");
+                log().write("Launcher exited normally.");
                 return static_cast<int>(message.wParam);
             }
             if (update_startup_.ready && !message.hwnd && message.message == kUpdateStartupReadyMessage) {
@@ -493,19 +519,21 @@ void LauncherApplication::report_fatal_error(const std::exception* error) noexce
     const wchar_t* text = message && !message->empty() ? message->c_str() : L"Launcher could not report the error details.";
     const auto line = settings ? settings->source_line : 0;
     const auto column = settings ? settings->source_column : 0;
+    bool reported = false;
     if (monitored) {
         launcher::report_update_startup_failure(std::exchange(update_startup_, {}), settings != nullptr,
             text, settings_file, line, column);
-    }
-    if (restart_.parent != 0) {
+    } else if (restart_.parent != 0) {
         launcher::report_restart_failure(std::exchange(restart_, {}), text, settings_file, line, column);
+    } else if (arguments_.supervised()) {
+        // The parent supplied stderr before we tried to parse the handle options.
+        reported = launcher::report_supervised_failure(text);
     }
-    if (startup_log_) {
-        // An ordinary launch logs early failures to the default log.
-        // A handoff reports them to its supervisor instead of mixing them
-        // into the default log when it has no configured destination yet.
-        if (!staged_restart_ && (!monitored || log_configured_)) { startup_log_->resume(); }
-        startup_log_->write("Fatal: ", reason);
+    if (!staged_restart_ && (log_configured_ || (!monitored && !reported))) {
+        jmd::try_diagnostic([&] {
+            log().resume();
+            log().write("Fatal: ", reason);
+        });
     }
     // A staged replacement reports settings errors to the running dock.
     // Opening a report here would interrupt the editor on every bad save.
@@ -522,15 +550,15 @@ void LauncherApplication::show_color_error(const launcher::UnknownColorError& er
     const auto& profile = error.source_file.empty() ? configuration_path_ : error.source_file;
     const auto report = user_data_directory() / std::format(L"available-colors-{}.txt", GetCurrentProcessId());
     write_color_error_report(error, profile, report, file_context_.value_or(launcher::FileLookup({}, {})));
-    if (startup_log_) { startup_log_->write("Available colors report: ", report.native()); }
+    log().write("Available colors report: ", report.native());
     const auto result = launcher::open_in_editor(error.editor, profile.parent_path(), report);
     if (!result.success) {
         throw std::runtime_error(std::format("'{}': {}", jmd::operator+(utf8(report.native())),
             jmd::operator+(utf8(result.message))));
     }
-    if (startup_log_ && !result.message.empty()) { startup_log_->write("Editor: ", result.message); }
+    if (!result.message.empty()) { log().write("Editor: ", result.message); }
 } catch (const std::exception& failure) {
-    if (startup_log_) { startup_log_->write("Could not open the color report: ", failure.what()); }
+    jmd::try_diagnostic([&] { log().write("Could not open the color report: ", failure.what()); });
     throw;
 }
 

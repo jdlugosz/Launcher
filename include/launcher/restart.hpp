@@ -55,7 +55,10 @@ LaunchResult complete_update_startup(UpdateStartupHandles handles);
 void report_update_startup_failure(UpdateStartupHandles handles, bool settings_error, std::wstring_view message,
     std::wstring_view settings_file = {}, std::uint32_t line = 0, std::uint32_t column = 0) noexcept;
 
-// Adds argv[0] and fresh synchronization handles to the supplied argument text.
+// A supervised command line can fail before the numeric handles are usable.
+bool report_supervised_failure(std::wstring_view message) noexcept;
+
+// Prefix the persistent arguments with argv[0], launch mode and fresh handles.
 std::wstring restart_command_line(const std::filesystem::path& executable, std::wstring_view arguments, RestartHandles handles);
 
 } // namespace launcher

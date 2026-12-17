@@ -64,6 +64,42 @@ adds fresh private `--restart-wait`, `--restart-ready`, `--restart-cancel` and
 the configured response, as are one-shot commands such as stop, preview and
 smoke test. Restart closes only its own instance after its replacement is ready.
 
+## Launch mode and early errors
+
+Only the first argument after the executable can select a launch mode. A
+leading `+` reserves that argument for a mode name. The only defined name is
+`supervised`. Launcher consumes `+supervised` before reading the ordinary
+arguments. The marker is local to this launch and never goes in a saved
+restart string. Use `.\+work.toml` or `--config +work.toml` for a profile
+whose name begins with a plus sign.
+
+An ordinary command line error gets a message box, even if the command
+included `--smoke-test` or another unattended operation. A required operand
+must be nonempty and cannot begin with `--` or be `-Embedding`. Use an explicit
+path such as `.\--stop` for a literal filename. Valid unattended commands
+retain their usual behavior.
+
+Restart and the Updater watchdog put `+supervised` ahead of their private
+handles. Updater checks for the `LAUNCHER_SUPERVISED` RCDATA resource in the
+target image first and omits the marker for older installations. Launcher
+still accepts a complete legacy handoff. Supervision ends when the handoff
+succeeds, so the running dock can report subsequent errors normally.
+
+Both parents supply an inheritable NUL input and point standard output and
+standard error at the same diagnostic pipe writer through `STARTUPINFOEXW`.
+Each distinct handle appears once in the inheritance list. A supervised
+parser error can write a `startup` record to standard error before any numeric
+handles have been read. Reserve the pipe for one diagnostic of at most
+4,096 bytes in UTF-16LE. The parent reads after early exit. Extra output can
+corrupt the diagnostic or block the child. Without a usable pipe Launcher
+can record a parse error in its default log without showing a dialog.
+
+Launcher creates its logger on first use. Early entries wait in memory
+until the profile selects the log file. An ordinary fatal error before that
+point flushes them to `%LOCALAPPDATA%\Długosz\Launcher\launcher.log` or the
+isolated test destination. A staged restart keeps the previous dock's log
+undisturbed until the previous process has exited.
+
 ## Installer lifecycle
 
 Before starting its file worker, the wizard pins and verifies every affected

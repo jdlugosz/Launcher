@@ -640,7 +640,7 @@ set(ENV{TMPDIR} "$ENV{TEMP}")
     set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${CMAKE_CURRENT_BINARY_DIR}/launcher-test-temp.cmake")
 
     function(add_launcher_smoke_test name timeout)
-        add_test(NAME "${name}" COMMAND Launcher --smoke-test ${ARGN})
+        add_test(NAME "${name}" COMMAND Launcher +supervised --smoke-test ${ARGN})
         set_tests_properties("${name}" PROPERTIES
             WORKING_DIRECTORY "$<TARGET_FILE_DIR:Launcher>"
             TIMEOUT "${timeout}"
@@ -750,7 +750,8 @@ set(ENV{TMPDIR} "$ENV{TEMP}")
         launcher_use_std_module(${probe})
     endforeach()
     add_dependencies(LauncherImageTests LauncherLaunchGuiProbe)
-    add_executable(LauncherLaunchTests tests/launch_native_tests.cpp tests/restart_tests.cpp tests/window_text_reply_tests.cpp tests/adobe_cc_tests.cpp tests/updater_settings_tests.cpp
+    add_executable(LauncherLaunchTests src/arguments.cpp tests/arguments_tests.cpp
+        tests/launch_native_tests.cpp tests/restart_tests.cpp tests/window_text_reply_tests.cpp tests/adobe_cc_tests.cpp tests/updater_settings_tests.cpp
         tests/adobe_cc_cache_tests.cpp tests/target_versions_tests.cpp tests/target_version_scan_tests.cpp tests/version_discovery_tests.cpp tests/version_discovery_runtime_tests.cpp tests/item_version_catalog_tests.cpp tests/filesystem_error_log_tests.cpp tests/filesystem_error_notice_tests.cpp tests/app_notification_tests.cpp)
     add_executable(LauncherAppNotificationProbe tests/app-notification-probe.cpp)
     target_link_libraries(LauncherAppNotificationProbe PRIVATE LauncherLaunch LauncherFileAccess windowsapp runtimeobject)

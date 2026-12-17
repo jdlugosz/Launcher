@@ -280,12 +280,12 @@ HRESULT Window::Impl::initialize(bool smoke_test, bool test_ui, bool restart_pen
                 desktop_icons_.size_dip, dpi_);
             runtime_ = runtime;
             active_versions_ = std::move(versions);
-            log_.write("Runtime settings: ", utf8(runtime_path_.wstring()), ".");
+            log_.write("Runtime settings: ", runtime_path_.native(), ".");
         } catch (const std::exception& error) {
             log_.write("Runtime settings could not be fully applied; file preserved: ", error.what());
             runtime_ = {};
             active_versions_.clear();
-            runtime_error = error.what();
+            jmd::try_diagnostic([&] { runtime_error = error.what(); });
         }
     }
     HRESULT result = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,
@@ -350,7 +350,7 @@ HRESULT Window::Impl::initialize(bool smoke_test, bool test_ui, bool restart_pen
         log_.write("Runtime adjustments ignored at display DPI; file preserved: ", error.what());
         runtime_ = {};
         active_versions_.clear();
-        runtime_error = error.what();
+        jmd::try_diagnostic([&] { runtime_error = error.what(); });
         effective_ = launcher::resolve_effective_settings(configuration_, runtime_,
             desktop_icons_.size_dip, dpi_);
     }
@@ -377,18 +377,20 @@ HRESULT Window::Impl::initialize(bool smoke_test, bool test_ui, bool restart_pen
     if (!smoke_mode_ && !test_ui_mode_ && !files_.portable()) {
         SetTimer(window_, kUpdaterTimer, 1000, nullptr);
     }
-    log_.write("Drawing initialized; dpi=", std::to_string(dpi_),
-        ", grid=", std::to_string(layout_.columns), "x",
-        std::to_string(layout_.rows), ", icon-count=",
-        std::to_string(icons_.size()), ".");
+    log_.write("Drawing initialized; dpi=", dpi_,
+        ", grid=", layout_.columns, "x",
+        layout_.rows, ", icon-count=",
+        icons_.size(), ".");
     configure_restart_arguments();
     if (!smoke_mode_ && !configuration_.grid.icon_size_dip) {
         taskbar_created_message_ = RegisterWindowMessageW(L"TaskbarCreated");
         connect_desktop_icon_events();
     }
     if (runtime_error && report_runtime_errors) {
-        pending_runtime_error_ = L"Could not load saved runtime settings.\n\n" + runtime_path_.wstring() +
-            L"\n\n" + utf16(*runtime_error) + L"\n\nLauncher will use the settings from its configuration. The runtime file was left unchanged.";
+        jmd::try_diagnostic([&] {
+            pending_runtime_error_ = L"Could not load saved runtime settings.\n\n" + runtime_path_.wstring() +
+                L"\n\n" + diagnostic_text(*runtime_error) + L"\n\nLauncher will use the settings from its configuration. The runtime file was left unchanged.";
+        });
     }
     if (!restart_pending_ && !monitor_startup) { show_pending_runtime_error(); }
     return S_OK;
@@ -540,33 +542,30 @@ void Window::Impl::report_diagnostics(bool closing) noexcept
         diagnostics_reported_ = true;
     }
     KillTimer(window_, kDiagnosticTimer);
-    try {
-        log_.write("UI diagnostic after-ms=", std::to_string(GetTickCount64() - diagnostics_started_),
-            "; final=", (closing ? "yes" : "no"),
-            "; paints=", std::to_string(diagnostics_.paints),
-            "; paint-failures=", std::to_string(diagnostics_.paint_failures),
-            "; mouse-moves=", std::to_string(diagnostics_.mouse_moves),
-            "; mouse-leaves=", std::to_string(diagnostics_.mouse_leaves),
-            "; timers=", std::to_string(diagnostics_.timers),
-            "; timer-starts=", std::to_string(diagnostics_.timer_starts),
-            "; sizes=", std::to_string(diagnostics_.sizes),
-            "; dpi=", std::to_string(diagnostics_.dpi_changes),
-            "; reconfigure=", std::to_string(diagnostics_.reconfigurations),
-            "; state-applications=", std::to_string(diagnostics_.state_applications),
-            "; winevents=", std::to_string(diagnostics_.winevents),
-            "; foreground=", std::to_string(diagnostics_.foreground_events),
-            "; location=", std::to_string(diagnostics_.location_events),
-            "; show=", std::to_string(diagnostics_.show_events),
-            "; hide=", std::to_string(diagnostics_.hide_events),
-            "; destroy=", std::to_string(diagnostics_.destroy_events),
-            "; reorder=", std::to_string(diagnostics_.reorder_events),
-            "; fullscreen-filtered=", std::to_string(diagnostics_.fullscreen_filtered),
-            "; fullscreen-coalesced=", std::to_string(diagnostics_.fullscreen_coalesced),
-            "; fullscreen-messages=", std::to_string(diagnostics_.fullscreen_messages),
-            "; fullscreen-scans=", std::to_string(diagnostics_.fullscreen_scans),
-            "; windows-visited=", std::to_string(diagnostics_.windows_visited), ".");
-    } catch (...) {
-    }
+    log_.write("UI diagnostic after-ms=", GetTickCount64() - diagnostics_started_,
+        "; final=", (closing ? "yes" : "no"),
+        "; paints=", diagnostics_.paints,
+        "; paint-failures=", diagnostics_.paint_failures,
+        "; mouse-moves=", diagnostics_.mouse_moves,
+        "; mouse-leaves=", diagnostics_.mouse_leaves,
+        "; timers=", diagnostics_.timers,
+        "; timer-starts=", diagnostics_.timer_starts,
+        "; sizes=", diagnostics_.sizes,
+        "; dpi=", diagnostics_.dpi_changes,
+        "; reconfigure=", diagnostics_.reconfigurations,
+        "; state-applications=", diagnostics_.state_applications,
+        "; winevents=", diagnostics_.winevents,
+        "; foreground=", diagnostics_.foreground_events,
+        "; location=", diagnostics_.location_events,
+        "; show=", diagnostics_.show_events,
+        "; hide=", diagnostics_.hide_events,
+        "; destroy=", diagnostics_.destroy_events,
+        "; reorder=", diagnostics_.reorder_events,
+        "; fullscreen-filtered=", diagnostics_.fullscreen_filtered,
+        "; fullscreen-coalesced=", diagnostics_.fullscreen_coalesced,
+        "; fullscreen-messages=", diagnostics_.fullscreen_messages,
+        "; fullscreen-scans=", diagnostics_.fullscreen_scans,
+        "; windows-visited=", diagnostics_.windows_visited, ".");
 }
 
 void Window::Impl::set_interaction_hold(bool hold)
@@ -671,7 +670,7 @@ void Window::Impl::watch_configuration()
                 OutputDebugStringW(L"Launcher: could not post configuration change.\n");
             }
         });
-        log_.write("Watching configuration: ", utf8(config_path_.native()));
+        log_.write("Watching configuration: ", config_path_.native());
     } catch (const std::exception& error) {
         log_.write("Cannot watch the configuration. Use Restart / Reload. ", error.what());
     }
@@ -689,10 +688,10 @@ void Window::Impl::process_reloads()
         // A save can temporarily remove the name. Keep watching for its return
         // instead of letting default-profile startup create a new starter.
         if (!std::filesystem::exists(config_path_)) {
-            log_.write("Configuration removed. Waiting for it to return: ", utf8(config_path_.native()));
+            log_.write("Configuration removed. Waiting for it to return: ", config_path_.native());
             return;
         }
-        log_.write("Configuration changed. Reloading ", utf8(config_path_.native()));
+        log_.write("Configuration changed. Reloading ", config_path_.native());
         start_restart();
     } catch (const std::exception& error) {
         log_.write("Automatic reload could not start. Current dock retained. ", error.what());
@@ -716,7 +715,11 @@ void Window::Impl::start_restart()
                 completion->result = launcher::restart_launcher(executable, arguments, stop, &cancellation,
                     &completion->settings_error);
             } catch (const std::exception& error) {
-                completion->result = {false, ERROR_GEN_FAILURE, utf16(error.what())};
+                completion->result.error_code = ERROR_GEN_FAILURE;
+                assign_diagnostic(completion->result.message, error);
+            } catch (...) {
+                completion->result.error_code = ERROR_GEN_FAILURE;
+                jmd::diagnostic_failure();
             }
             completion->cancel = reinterpret_cast<HANDLE>(cancellation);
             completion->ready.store(true, std::memory_order_release);
@@ -753,7 +756,7 @@ void Window::Impl::finish_restart()
         return;
     }
     log_.result("Restart failed; current dock retained", result.as_hresult());
-    log_.write("Restart failure: ", utf8(result.message));
+    log_.write("Restart failure: ", result.message);
     const auto& settings = completion->settings_error;
     if (!settings.file.empty()) {
         constexpr int edit_button = 100;

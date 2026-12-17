@@ -14,6 +14,7 @@ import launcher.icons;
 #include <cstdint>
 #include <exception>
 #include <filesystem>
+#include <format>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -25,6 +26,7 @@ import launcher.icons;
 #include "launcher/icons.hpp"
 #endif
 
+#include "launcher/diagnostics.hpp"
 #include "launcher/item_presentation.hpp"
 #include "launcher/config_error.hpp"
 
@@ -67,7 +69,9 @@ std::wstring unresolved_label(const Item& item)
 
 void diagnostic(ItemPresentation& result, const char* operation, HRESULT error)
 {
-    result.diagnostics.push_back(std::string(operation) + ": " + std::system_category().message(static_cast<int>(error)));
+    jmd::try_diagnostic([&] {
+        result.diagnostics.push_back(std::format("{}: {}", operation, std::system_category().message(static_cast<int>(error))));
+    });
 }
 
 void copy_pixels(IWICBitmapSource* image, ItemPresentation& result)
@@ -105,7 +109,7 @@ ItemPresentation prepare_item_presentation(const ItemPresentationRequest& reques
         result.launch.result = {false, ERROR_NOT_READY, L"No resolved launch target is available."};
     } else if (request.action->handler == u8"adobeCC" || version_target_pattern(*request.action, request.configuration_directory)) {
         result.launch.result = {false, ERROR_INVALID_PARAMETER, L"Presentation requires an already selected concrete version target."};
-        result.diagnostics.push_back("Rejected an unresolved version action during presentation preparation.");
+        jmd::try_diagnostic([&] { result.diagnostics.push_back("Rejected an unresolved version action during presentation preparation."); });
     } else {
         result.launch = prepare_launch_action(*request.action, request.configuration_directory);
     }
@@ -137,12 +141,12 @@ ItemPresentation prepare_item_presentation(const ItemPresentationRequest& reques
         (icon_action->handler == u8"shell" || icon_action->handler == u8"adobeCC");
     const auto* target_resource = std::get_if<TargetResourceIcon>(&request.source);
     const auto stock_fallback = [&](const std::exception& error) {
-        result.diagnostics.push_back(std::string("Presentation icon unavailable; stock fallback: ") + error.what());
+        jmd::try_diagnostic([&] { result.diagnostics.push_back(std::string("Presentation icon unavailable; stock fallback: ") + error.what()); });
         try {
             images.load(StockIcon::application, request.pixel_size, image);
             copy_pixels(image.Get(), result);
         } catch (const std::system_error& fallback) {
-            result.diagnostics.push_back(std::string("Presentation stock icon unavailable: ") + fallback.what());
+            jmd::try_diagnostic([&] { result.diagnostics.push_back(std::string("Presentation stock icon unavailable: ") + fallback.what()); });
         }
     };
     try {

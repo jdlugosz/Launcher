@@ -6,14 +6,13 @@
 #ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-import jmd.log;
 #else
 #include <algorithm>
 #include <array>
 #include <format>
+#include <ranges>
+#include <system_error>
 #include <utility>
-
-#include <jmd/log.hpp>
 #endif
 
 #include "launcher/log.hpp"
@@ -25,11 +24,35 @@ constexpr std::size_t kMessageLimit = 4096;
 constexpr std::size_t kPendingLimit = 256;
 constexpr std::string_view kTruncated = " [truncated]";
 
+// Leave space after the byte budget for a complete truncation marker.
+char* render_message(char* out, auto&& input) {
+    using jmd::operator+;
+    const auto limit = out + kMessageLimit;
+    for (std::u8string_view piece : input | jmd::sanitize) {
+        if (piece.size() > static_cast<std::size_t>(limit - out)) {
+            return std::ranges::copy(kTruncated, out).out;
+        }
+        out = std::ranges::copy(+piece, out).out;
+    }
+    return out;
+}
+
 bool writer_busy(DWORD error) noexcept {
     return error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION;
 }
 
 } // namespace
+
+std::wstring diagnostic_text(std::string_view message) {
+    std::array<char, kMessageLimit + kTruncated.size()> buffer;
+    const auto end = render_message(buffer.data(), message);
+    return jmd::cvt_UTF16{}(std::string_view(buffer.data(), end));
+}
+
+void assign_diagnostic(std::wstring& output, const std::exception& error, std::source_location where) noexcept {
+    output.clear();
+    jmd::try_diagnostic([&] { output = diagnostic_text(error.what()); }, where);
+}
 
 Log::Log(std::filesystem::path default_path) : path_(std::move(default_path)) {}
 
@@ -84,63 +107,54 @@ void Log::prepare() noexcept try {
         return;
     }
 } catch (...) {
-    // Diagnostics must never prevent Launcher from starting.
+    jmd::diagnostic_failure();
 }
 
 void Log::resume() noexcept {
     if (!deferred_) { return; }
     deferred_ = false;
     prepare();
+    if (!writer_) { jmd::diagnostic_failure(); }
     write_record({});
     for (const auto& record : pending_) { write_record(record); }
     pending_.clear();
 }
 
-void Log::write_parts(std::span<const std::string_view> parts) noexcept {
-    try {
-        if (deferred_ && pending_.size() >= kPendingLimit) { return; }
-        std::size_t length = 0;
-        bool truncated = false;
-        for (const auto part : parts) {
-            const auto count = std::min(part.size(), kMessageLimit - length);
-            length += count;
-            truncated = truncated || count < part.size();
-        }
-        SYSTEMTIME time{};
-        GetSystemTime(&time);
-        std::array<char, 64> prefix;
-        const auto formatted = std::format_to_n(prefix.data(), prefix.size(), "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z pid={} ",
-            time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond, time.wMilliseconds, GetCurrentProcessId());
-        const auto prefix_length = static_cast<std::size_t>(formatted.size);
-        std::string record;
-        record.reserve(prefix_length + length + (truncated ? kTruncated.size() : 0) + 1);
-        record.append(prefix.data(), prefix_length);
-        auto remaining = length;
-        for (const auto part : parts) {
-            const auto count = std::min(part.size(), remaining);
-            record.append(part.substr(0, count));
-            remaining -= count;
-            if (remaining == 0) { break; }
-        }
-        if (truncated) { record.append(kTruncated); }
-        record.push_back('\n');
-        if (deferred_) { pending_.push_back(std::move(record)); }
-        else { write_record(record); }
-    } catch (...) {
+std::u8string Log::render(std::wstring_view text) try {
+    return jmd::cvt_UTF8{}(text);
+} catch (const std::system_error&) {
+    return u8"[invalid UTF-16]";
+}
+
+void Log::write_parts(std::span<const std::string_view> parts, std::source_location where) {
+    if (deferred_ && pending_.size() >= kPendingLimit) { return; }
+
+    SYSTEMTIME time{};
+    GetSystemTime(&time);
+    constexpr auto prefix_limit = 64uz;
+    std::array<char, prefix_limit + kMessageLimit + kTruncated.size() + 1> record;
+    const auto prefix = std::format_to_n(record.data(), prefix_limit, "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z pid={} ",
+        time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond, time.wMilliseconds, GetCurrentProcessId());
+    // A UTF-8 character may straddle adjacent fragments.
+    auto out = render_message(prefix.out, parts | std::views::join);
+    *out++ = '\n';
+    const std::string_view line(record.data(), out);
+    if (deferred_) { pending_.emplace_back(line); }
+    else { write_record(line, where); }
+}
+
+void Log::write_record(std::string_view record, std::source_location where) noexcept {
+    if (writer_ && !jmd::append_rotating_log(path_, record, {.fit_record_before_rotation = false})) {
+        jmd::diagnostic_failure(where);
     }
 }
 
-void Log::write_record(std::string_view record) noexcept {
-    if (writer_) { (void)jmd::append_rotating_log(path_, record, {.fit_record_before_rotation = false}); }
-}
-
-void Log::result(std::string_view operation, std::int32_t value) noexcept {
-    try {
+void Log::result(Message operation, std::int32_t value) noexcept {
+    jmd::try_diagnostic([&] {
         std::array<char, 8> hexadecimal;
         const auto formatted = std::format_to_n(hexadecimal.data(), hexadecimal.size(), "{:X}", static_cast<std::uint32_t>(value));
-        write(operation, " HRESULT=0x", std::string_view(hexadecimal.data(), static_cast<std::size_t>(formatted.size)));
-    } catch (...) {
-    }
+        write_text(operation, " HRESULT=0x", std::string_view(hexadecimal.data(), formatted.out));
+    }, operation.where);
 }
 
 } // namespace launcher

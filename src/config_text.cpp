@@ -5,8 +5,9 @@
 #include "launcher/std_header_macros.hh"
 import std;
 #else
+#include <algorithm>
+#include <format>
 #include <ranges>
-#include <sstream>
 #include <stdexcept>
 #include <utility>
 #endif
@@ -21,6 +22,27 @@ using std::size_t;
 using std::string_view;
 using std::u8string;
 using std::u8string_view;
+
+ConfigError error_at(const toml::source_region& source, string_view context, string_view reason) {
+    const auto [line, column] = source.begin;
+    std::string message = std::format("{}: {} (line {}, column {}", context, reason, line, column);
+    if (source.path && !source.path->empty()) {
+        message += std::format(" in '{}'", *source.path);
+    }
+    message += ')';
+    ConfigError error(message);
+    error.source_line = line;
+    error.source_column = column;
+    return error;
+}
+
+void check_keys(const toml::table& table, std::initializer_list<string_view> allowed, string_view context) {
+    for (const auto& [key, value] : table) {
+        if (std::ranges::find(allowed, key.str()) == allowed.end()) {
+            throw error_at(key.source(), context, "unknown setting");
+        }
+    }
+}
 
 namespace {
 
@@ -82,12 +104,8 @@ toml::table config_text_builder::parse() {
     try {
         return toml::parse(std::u8string_view(source), jmd::operator+(source_name_));
     } catch (const toml::parse_error& error) {
-        std::ostringstream message;
-        message << "Invalid TOML: " << error;
-        ConfigError diagnostic(message.str());
-        diagnostic.source_line = error.source().begin.line;
-        diagnostic.source_column = error.source().begin.column;
-        throw diagnostic;
+        // toml++ can include the offending token in its description.
+        throw error_at(error.source(), "Invalid TOML", "check syntax and UTF-8 encoding");
     }
 }
 

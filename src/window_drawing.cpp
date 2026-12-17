@@ -532,7 +532,7 @@ void Window::Impl::save_window_snapshot(IWICBitmapSource* image, UINT dpi)
         MessageBoxW(window_, L"The window snapshot could not be saved in Pictures\\Launcher. See launcher.log for details.",
             L"Cannot save Launcher snapshot", MB_OK | MB_ICONERROR);
     } else {
-        log_.write("Window snapshot saved: ", utf8(written.wstring()));
+        log_.write("Window snapshot saved: ", written.native());
     }
 }
 

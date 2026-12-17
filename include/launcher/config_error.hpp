@@ -28,11 +28,8 @@ public:
 
 class UnknownColorError : public ConfigError {
 public:
-    explicit UnknownColorError(std::string color_name, std::string location = {})
-        : ConfigError((location.empty() ? std::string{} : location + ": ") +
-              "unknown color palette '" + color_name + "'"), name(std::move(color_name)) {}
+    explicit UnknownColorError(ConfigError error) : ConfigError(std::move(error)) {}
 
-    std::string name;
     std::vector<std::u8string> sources;
     // Keep the editor from the same profile snapshot that failed to load.
     ConfigurationEditor editor;

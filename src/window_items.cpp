@@ -232,12 +232,12 @@ void Window::Impl::admit_item_presentations()
         try {
             background_.start([job] {
                 try { job->result = launcher::prepare_item_presentation(job->request); }
-                catch (const std::exception& error) { job->error = error.what(); }
-                catch (...) { job->error = "Unknown presentation preparation failure."; }
+                catch (const std::exception& error) { jmd::try_diagnostic([&] { job->error = error.what(); }); }
+                catch (...) { jmd::try_diagnostic([&] { job->error = "Unknown presentation preparation failure."; }); }
                 job->ready.store(true, std::memory_order_release);
             });
         } catch (const std::exception& error) {
-            job->error = error.what();
+            jmd::try_diagnostic([&] { job->error = error.what(); });
             job->ready.store(true, std::memory_order_release);
             --active_presentations_;
             admitted_presentation_bytes_ -= job->bytes;

@@ -38,15 +38,6 @@ Char lower(Char character) noexcept {
         ? static_cast<Char>(character - 'A' + 'a') : character;
 }
 
-void check_keys(const toml::table& table, std::initializer_list<std::string_view> allowed, std::string_view location) {
-    for (const auto& [key, value] : table) {
-        (void)value;
-        if (std::find(allowed.begin(), allowed.end(), key.str()) == allowed.end()) {
-            invalid(location, "unknown setting '" + std::string(key.str()) + "'");
-        }
-    }
-}
-
 template<class Char>
 std::optional<rgb_t> hex_rgb(std::basic_string_view<Char> text) noexcept {
     if (text.size() != 7 || text.front() != '#') { return std::nullopt; }
@@ -67,10 +58,10 @@ std::optional<rgb_t> hex_rgb(std::basic_string_view<Char> text) noexcept {
 
 rgb_t read_rgb(const toml::node& node, std::string_view location) {
     auto text = node.value<std::u8string>();
-    if (!text) { invalid(location, "color must use #RRGGBB hexadecimal syntax"); }
+    if (!text) { throw error_at(node.source(), location, "color must use #RRGGBB hexadecimal syntax"); }
     std::ranges::transform(*text, text->begin(), lower<char8_t>);
     const auto rgb = hex_rgb(std::u8string_view(*text));
-    if (!rgb) { invalid(location, "color must use #RRGGBB hexadecimal syntax with six hexadecimal digits"); }
+    if (!rgb) { throw error_at(node.source(), location, "color must use #RRGGBB hexadecimal syntax with six hexadecimal digits"); }
     return *rgb;
 }
 
@@ -104,24 +95,24 @@ void validate_scheme(const ColorScheme& scheme, std::string_view location) {
 std::vector<ColorStop> read_gradient(const toml::node& node, std::string_view location) {
     const auto* array = node.as_array();
     if (!array || array->size() < 2 || array->size() > 16) {
-        invalid(location, "gradient must be an array of 2 through 16 stop tables");
+        throw error_at(node.source(), location, "gradient must be an array of 2 through 16 stop tables");
     }
     std::vector<ColorStop> result;
     result.reserve(array->size());
     for (const auto& entry : *array) {
         const auto* table = entry.as_table();
-        if (!table) { invalid(location, "gradient stops must be tables"); }
+        if (!table) { throw error_at(entry.source(), location, "gradient stops must be tables"); }
         check_keys(*table, {"at", "color"}, location);
         const auto* at = table->get("at");
         const auto* color = table->get("color");
         const auto value = at ? at->value<double>() : std::nullopt;
         if (!at || (!at->is_integer() && !at->is_floating_point()) || !value ||
                 !std::isfinite(*value) || *value < 0.0 || *value > 1.0 || !color) {
-            invalid(location, "each stop requires finite 'at' from 0 through 1 and a 'color'");
+            throw error_at(entry.source(), location, "each stop requires finite 'at' from 0 through 1 and a 'color'");
         }
         if ((result.empty() && *value != 0.0) ||
                 (result.size() + 1 == array->size() && *value != 1.0)) {
-            invalid(location, "gradient must start at 0 and end at 1");
+            throw error_at(at->source(), location, "gradient must start at 0 and end at 1");
         }
         result.push_back({static_cast<float>(*value), read_rgb(*color, location)});
     }
@@ -170,45 +161,53 @@ void read_surface(const toml::node& node, SurfaceColors& surface, std::string_vi
     if (hover) { surface.hover = read_rgb(*hover, std::string(location) + ".hover"); }
 }
 
-void read_colors(const toml::table& root, std::string_view source_name) {
-    const std::string prefix = source_name.empty() ? std::string{} : std::string(source_name) + ": ";
-    check_keys(root, {"colors"}, prefix + "colors file");
+ColorScheme read_palette_definition(const toml::node& entry, const std::string& name) try {
+    const std::string location = "colors";
+    const auto* definition = entry.as_table();
+    if (!definition) { invalid(location, "palette must be a table"); }
+    check_keys(*definition, {"partial", "tab", "page", "outline", "text"}, location);
+
+    bool partial = false;
+    if (const auto* flag = definition->get("partial")) {
+        const auto value = flag->value<bool>();
+        if (!flag->is_boolean() || !value) { throw error_at(flag->source(), location + ".partial", "must be a boolean"); }
+        partial = *value;
+    }
+    ColorScheme scheme;
+    if (partial) {
+        const auto existing = color_library.find(name);
+        if (existing == color_library.end()) { invalid(location, "partial override requires an existing color name"); }
+        scheme = existing->second;
+    } else if (!definition->contains("tab") || !definition->contains("page") || !definition->contains("outline")) {
+        invalid(location, "complete palettes require 'tab', 'page' and 'outline'; use partial = true to change selected fields");
+    }
+    if (const auto* tab = definition->get("tab")) { read_surface(*tab, scheme.tab, location + ".tab"); }
+    if (const auto* page = definition->get("page")) { read_surface(*page, scheme.page, location + ".page"); }
+    if (const auto* outline = definition->get("outline")) { scheme.outline = read_rgb(*outline, location + ".outline"); }
+    if (const auto* text = definition->get("text")) { scheme.text = read_rgb(*text, location + ".text"); }
+    validate_scheme(scheme, location);
+    return scheme;
+} catch (const ConfigError& error) {
+    if (error.source_line) { throw; }
+    throw error_at(entry.source(), "palette", error.what());
+}
+
+void read_colors(const toml::table& root) {
+    check_keys(root, {"colors"}, "colors file");
     const auto* node = root.get("colors");
     if (!node) { return; }
     const auto* table = node->as_table();
-    if (!table) { invalid(prefix + "colors", "must be a table of named palettes"); }
+    if (!table) { throw error_at(node->source(), "colors", "must be a table of named palettes"); }
 
     std::set<std::string, std::less<>> seen;
     std::vector<std::pair<std::string, ColorScheme>> pending;
     pending.reserve(table->size());
     for (const auto& [key, entry] : *table) {
-        const std::string name = normalize_color_name(key.str());
-        const std::string location = prefix + "colors." + name;
-        if (!seen.insert(name).second) { invalid(location, "duplicate normalized color name"); }
-        const auto* definition = entry.as_table();
-        if (!definition) { invalid(location, "palette must be a table"); }
-        check_keys(*definition, {"partial", "tab", "page", "outline", "text"}, location);
-
-        bool partial = false;
-        if (const auto* flag = definition->get("partial")) {
-            const auto value = flag->value<bool>();
-            if (!flag->is_boolean() || !value) { invalid(location + ".partial", "must be a boolean"); }
-            partial = *value;
-        }
-        ColorScheme scheme;
-        if (partial) {
-            const auto existing = color_library.find(name);
-            if (existing == color_library.end()) { invalid(location, "partial override requires an existing color name"); }
-            scheme = existing->second;
-        } else if (!definition->contains("tab") || !definition->contains("page") || !definition->contains("outline")) {
-            invalid(location, "complete palettes require 'tab', 'page' and 'outline'; use partial = true to change selected fields");
-        }
-        if (const auto* tab = definition->get("tab")) { read_surface(*tab, scheme.tab, location + ".tab"); }
-        if (const auto* page = definition->get("page")) { read_surface(*page, scheme.page, location + ".page"); }
-        if (const auto* outline = definition->get("outline")) { scheme.outline = read_rgb(*outline, location + ".outline"); }
-        if (const auto* text = definition->get("text")) { scheme.text = read_rgb(*text, location + ".text"); }
-        validate_scheme(scheme, location);
-        pending.emplace_back(name, std::move(scheme));
+        std::string name;
+        try { name = normalize_color_name(key.str()); }
+        catch (const ConfigError& error) { throw error_at(key.source(), "colors", error.what()); }
+        if (!seen.insert(name).second) { throw error_at(key.source(), "colors", "duplicate normalized color name"); }
+        pending.emplace_back(name, read_palette_definition(entry, name));
     }
     for (auto& [name, scheme] : pending) { color_library.insert_or_assign(std::move(name), std::move(scheme)); }
 }
@@ -250,10 +249,10 @@ std::basic_string<Char> normalized_color_name(std::basic_string_view<Char> name)
     for (std::size_t index = 0; index < name.size(); ++index) {
         const auto byte = static_cast<unsigned char>(name[index]);
         if (byte > 127) {
-            invalid("color name", "non-ASCII byte " + std::to_string(byte) + " at byte " + std::to_string(index + 1));
+            invalid("color name", "non-ASCII character at byte " + std::to_string(index + 1));
         }
         if (byte < 32 || byte == 127) {
-            invalid("color name", "control byte " + std::to_string(byte) + " at byte " + std::to_string(index + 1));
+            invalid("color name", "control character at byte " + std::to_string(index + 1));
         }
         result.push_back(lower(static_cast<Char>(byte)));
     }
@@ -280,7 +279,7 @@ const ColorScheme& find_color(std::string_view normalized_name) {
     if (const auto rgb = hex_rgb(normalized_name)) {
         return color_library.emplace(std::string(normalized_name), adhoc_color(*rgb)).first->second;
     }
-    throw UnknownColorError(std::string(normalized_name));
+    throw UnknownColorError(ConfigError("unknown color palette"));
 }
 
 const ColorScheme& find_color(std::u8string_view normalized_name) {
@@ -288,13 +287,13 @@ const ColorScheme& find_color(std::u8string_view normalized_name) {
 }
 
 void parse_colors(std::string_view source, std::string_view source_name) {
-    read_colors(config_text_builder::from_text(source, source_name).parse(), source_name);
+    read_colors(config_text_builder::from_text(source, source_name).parse());
 }
 
 std::u8string load_colors(std::u8string_view filename_text, const FileLookup& files) {
     auto loaded = read_palette(color_filename(filename_text), files);
     auto source_name = loaded.source.source_name();
-    try { read_colors(config_text_builder::from_text(std::move(loaded.text), source_name).parse(), jmd::operator+(source_name)); }
+    try { read_colors(config_text_builder::from_text(std::move(loaded.text), source_name).parse()); }
     catch (ConfigError& error) {
         if (const auto* path = loaded.source.file_path()) { error.source_file = *path; }
         throw;
@@ -306,8 +305,8 @@ std::u8string load_colors(std::u8string_view filename, const std::filesystem::pa
     return load_colors(filename, FileLookup({}, user_directory, configuration_directory, true));
 }
 
-std::string color_library_report(std::string_view missing_name, std::span<const std::u8string> sources) {
-    std::string result = "Unknown color: '" + std::string(missing_name) + "'\n\nDefined colors (" +
+std::string color_library_report(std::span<const std::u8string> sources) {
+    std::string result = "Defined colors (" +
         std::to_string(color_library.size()) + "):\n";
     for (const auto& [name, scheme] : color_library) {
         (void)scheme;

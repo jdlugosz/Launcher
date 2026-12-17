@@ -109,22 +109,22 @@ items = [
         if ([IO.File]::Exists($_)) { [IO.File]::ReadAllLines($_) | Where-Object { $_ -match (' pid=' + $versionPid + ' ') } }
     })
     if ($versionExit -ne 0) { $versionLines | Select-Object -Last 8 | Write-Output; throw "Native smoke failed (exit $versionExit)." }
-    if (@($versionLines | Where-Object { $_.Contains('; config=' + $versionConfig + '.') }).Count -ne 1) { throw 'Missing isolated configuration startup evidence.' }
+    if (@($versionLines | Where-Object { $_.Contains('; config=' + $versionConfig.Replace('\', '\\') + '.') }).Count -ne 1) { throw 'Missing isolated configuration startup evidence.' }
     if ([IO.File]::Exists($versionReceipt) -or [IO.File]::Exists($versionOtherReceipt)) { throw 'A configured probe executed during smoke.' }
     foreach ($versionProduct in @($versionSuitePattern, $versionDocumentPattern, $versionMissingPattern, $versionLockedPattern, $versionAdobeProduct)) {
-        if (@($versionLines | Where-Object { $_.Contains('Smoke installed versions passed: product=' + $versionProduct + ';') }).Count -ne 1) {
+        if (@($versionLines | Where-Object { $_.Contains('Smoke installed versions passed: product=' + $versionProduct.Replace('\', '\\') + ';') }).Count -ne 1) {
             throw "Missing menu/tooltip/pinned-option smoke evidence for $versionProduct"
         }
     }
     foreach ($versionGroup in @(@{ Pattern = $versionSuitePattern; Paths = $versionSuitePaths }, @{ Pattern = $versionDocumentPattern; Paths = $versionDocumentPaths })) {
-        $versionRecords = @($versionLines | Where-Object { $_.Contains('Smoke installed versions version: product=' + $versionGroup.Pattern + ';') })
+        $versionRecords = @($versionLines | Where-Object { $_.Contains('Smoke installed versions version: product=' + $versionGroup.Pattern.Replace('\', '\\') + ';') })
         if ($versionRecords.Count -ne $versionGroup.Paths.Count) { throw "Wrong number of discovered versions: $($versionGroup.Pattern)" }
         for ($versionIndex = 0; $versionIndex -lt $versionRecords.Count; ++$versionIndex) {
             $versionDefault = if ($versionIndex -eq 0) { 'yes' } else { 'no' }
             if ($versionGroup.Pattern -eq $versionSuitePattern -and !$versionRecords[$versionIndex].Contains('; version=' + $versionProbeInfo.ProductVersion + ';')) {
                 throw 'Copied executable version resources were not retained in the discovered versions.'
             }
-            if (!$versionRecords[$versionIndex].Contains('; default=' + $versionDefault + '; executable=' + $versionGroup.Paths[$versionIndex] + '.')) {
+            if (!$versionRecords[$versionIndex].Contains('; default=' + $versionDefault + '; executable=' + $versionGroup.Paths[$versionIndex].Replace('\', '\\') + '.')) {
                 throw "Wrong version order or default selection: $($versionGroup.Pattern)"
             }
         }
@@ -139,7 +139,7 @@ items = [
         @{ Pattern = $versionMissingPattern; Count = 0 },
         @{ Pattern = $versionOtherDocumentPattern; Count = 2 }
     )) {
-        $versionSearchIdentity = '; search=' + (Join-Path $versionRun $versionSearch.Pattern) + ';'
+        $versionSearchIdentity = '; search=' + (Join-Path $versionRun $versionSearch.Pattern).Replace('\', '\\') + ';'
         $versionAttempts = @($versionLines | Where-Object {
             $_.Contains('Version discovery attempt:') -and
                 $_.IndexOf($versionSearchIdentity, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and
@@ -147,7 +147,7 @@ items = [
         })
         if (!$versionAttempts.Count) { throw "Missing independent complete attempt: $($versionSearch.Pattern)" }
     }
-    $versionLockedIdentity = '; search=' + (Join-Path $versionRun $versionLockedPattern) + ';'
+    $versionLockedIdentity = '; search=' + (Join-Path $versionRun $versionLockedPattern).Replace('\', '\\') + ';'
     $versionLockedAttempts = @($versionLines | Where-Object {
         $_.Contains('Version discovery attempt:') -and
             $_.IndexOf($versionLockedIdentity, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and

@@ -313,8 +313,8 @@ TEST_CASE("Unknown color reports list every currently defined name in map order"
     const auto count = launcher::color_library.size();
     REQUIRE_THROWS_AS(launcher::find_color("not-defined"), launcher::UnknownColorError);
     REQUIRE(launcher::color_library.size() == count);
-    const auto report = launcher::color_library_report("not-defined");
-    REQUIRE(report.find("not-defined") != std::string::npos);
+    const auto report = launcher::color_library_report();
+    REQUIRE(report.find("not-defined") == std::string::npos);
     std::size_t next = 0;
     for (const auto& [name, scheme] : launcher::color_library) {
         const auto position = report.find(name, next);
@@ -341,7 +341,7 @@ TEST_CASE("Unknown color reports point to readable examples only when embedded d
     SECTION("no source information") {
         launcher::parse_colors(complete_orange);
     }
-    const auto report = launcher::color_library_report("not-defined", sources);
+    const auto report = launcher::color_library_report(sources);
     const auto note = report.find("examples directory beside the running executable");
     REQUIRE((note != std::string::npos) == embedded);
     if (embedded) {

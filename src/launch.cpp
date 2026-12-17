@@ -25,6 +25,7 @@ import std;
 #include <vector>
 #endif
 
+#include "launcher/diagnostics.hpp"
 #include "launcher/launch.hpp"
 #include "launcher/adobe_cc.hpp"
 #include "launcher/target_versions.hpp"
@@ -205,6 +206,13 @@ LaunchResult failure(DWORD code, std::wstring prefix, LaunchErrorDomain domain =
     return {false, code, std::move(prefix), domain};
 }
 
+LaunchResult failure(const LaunchError& error) {
+    LaunchResult result;
+    result.error_code = error.code();
+    jmd::try_diagnostic([&] { result = failure(error.code(), diagnostic_text(error.what())); });
+    return result;
+}
+
 LaunchResult hresult_failure(HRESULT status, std::wstring prefix) {
     return failure(static_cast<DWORD>(status), std::move(prefix), LaunchErrorDomain::hresult);
 }
@@ -302,7 +310,7 @@ PreparedLaunch prepare_launch_action(const LaunchAction& action,
         }
         return {std::move(resolved), {true, 0, {}}};
     } catch (const LaunchError& error) {
-        return {std::nullopt, failure(error.code(), utf16(error.what()))};
+        return {std::nullopt, failure(error)};
     } catch (const fs::filesystem_error& error) {
         return {std::nullopt, failure(static_cast<DWORD>(error.code().value()),
             L"Cannot resolve the launch path.")};
@@ -336,7 +344,7 @@ PreparedLaunch prepare_exact_target_action(const LaunchAction& action, const fs:
         }
         return {std::move(resolved), {true, 0, {}}};
     } catch (const LaunchError& error) {
-        return {std::nullopt, failure(error.code(), utf16(error.what()))};
+        return {std::nullopt, failure(error)};
     } catch (const fs::filesystem_error& error) {
         return {std::nullopt, failure(static_cast<DWORD>(error.code().value()), L"Cannot prepare the exact catalog path.")};
     }
@@ -630,7 +638,7 @@ LaunchResult launch_prepared_action(const NativeLaunchAction& resolved,
         }
         static_cast<void>(show_command(resolved.show));
     } catch (const LaunchError& error) {
-        return failure(error.code(), utf16(error.what()));
+        return failure(error);
     }
     const jmd::ComApartment com(COINIT_APARTMENTTHREADED);
     if (FAILED(com.result())) {
@@ -702,7 +710,7 @@ LaunchResult open_in_editor(const ConfigurationEditor& editor,
             if (result.success) { return result; }
             notice = L"Could not start the configured editor " + utf16(preferred->target) + L".\n" + result.message;
         } catch (const std::exception& error) {
-            notice = L"Could not prepare the configured editor.\n" + utf16(error.what());
+            jmd::try_diagnostic([&] { notice = L"Could not prepare the configured editor.\n" + diagnostic_text(error.what()); });
         }
     }
     if (const auto registered = jmd::registered_application(L"notepad++.exe"); !registered.empty()) {

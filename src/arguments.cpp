@@ -17,7 +17,6 @@ import std;
 #endif
 
 #include "arguments.hpp"
-#include "application_text.hpp"
 
 #ifndef LAUNCHER_VERSION_TEST_HOOKS
 #define LAUNCHER_VERSION_TEST_HOOKS 0
@@ -119,7 +118,7 @@ Arguments parse_arguments(bool& suppress_dialog)
                 arguments.config = values[index];
                 configuration_supplied = true;
             } else {
-                throw std::runtime_error(std::format("Unknown or incomplete command line option: {}", jmd::operator+(utf8(value))));
+                throw std::runtime_error(std::format("Unknown or incomplete command line option at argument {}.", index));
             }
         }
     } catch (...) {

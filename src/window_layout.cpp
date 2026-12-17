@@ -288,8 +288,8 @@ void Window::Impl::create_text_format()
     text_format_ = std::move(replacement);
     if (selected != resolved_font_family_ || typographic != typographic_font_family_ ||
             automatic_optical != automatic_optical_size_) {
-        log_.write("Tab font family: ", utf8(selected), "; weight=",
-            std::to_string(effective_.font_weight), "; collection=",
+        log_.write("Tab font family: ", selected, "; weight=",
+            effective_.font_weight, "; collection=",
             (typographic ? "typographic" : "classic"), "; automatic-optical-size=",
             (automatic_optical ? "enabled" : "unavailable"), ".");
     }

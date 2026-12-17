@@ -847,7 +847,7 @@ Other = 'must not expand'
         REQUIRE(jmd::operator+(config.tabs[0].items[0].launch->arguments) == expected);
     }
     REQUIRE_THROWS_WITH(parse_single_item(R"(target='notepad.exe', arguments='"$Missing\Read Me.md"')", paths),
-        "tabs[0].items[0]: 'arguments' refers to undefined path 'Missing'");
+        "tabs[0].items[0]: 'arguments' refers to an undefined path (line 9, column 43)");
     for (const auto source : {R"("$9bad")", R"("$")", R"("${Docs}")", R"("$Docs\Read Me.md" "$Other")", R"(--open "$Docs\Read Me.md")"}) {
         CAPTURE(source);
         REQUIRE_THROWS_AS(parse_single_item("target='notepad.exe', arguments='" + std::string(source) + "'", paths), launcher::ConfigError);
@@ -931,14 +931,15 @@ TEST_CASE("Percent escapes remain protected in each explicit icon-source form", 
     }
 }
 
-TEST_CASE("Undefined path macros report the item field and complete identifier", "[config][paths]") {
+TEST_CASE("Undefined path macros point to the item field without echoing its value", "[config][paths]") {
     for (const auto field : {"target", "icon", "arguments"}) {
         CAPTURE(field);
         auto fields = std::string("label = 'File', ");
         if (std::string_view(field) != "target") { fields += "target = 'tool.exe', "; }
         fields += std::string(field) + " = '$P_2/file'";
         REQUIRE_THROWS_WITH(parse_single_item(fields, "[paths]\nP = 'wrong prefix'\n"),
-            "tabs[0].items[0]: '" + std::string(field) + "' refers to undefined path 'P_2'");
+            "tabs[0].items[0]: '" + std::string(field) + "' refers to an undefined path (line 6, column " +
+                std::to_string(fields.find("'$P_2") + 11) + ")");
     }
 }
 

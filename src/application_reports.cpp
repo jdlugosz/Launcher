@@ -24,11 +24,15 @@ void write_color_error_report(const UnknownColorError& error, const std::filesys
 {
     std::filesystem::create_directories(destination.parent_path());
     std::ostringstream output;
-    output << "\xEF\xBB\xBF" << error.what() << '\n';
+    output << "\xEF\xBB\xBF";
+    for (std::u8string_view piece : std::string_view(error.what()) | jmd::sanitize) {
+        output << jmd::operator+(piece);
+    }
+    output << '\n';
     if (!profile.empty()) { output << "Settings: " << jmd::operator+(utf8(profile.native())) << '\n'; }
     output << "\nLoaded color definitions:\n";
     for (const auto& source : error.sources) { output << "  " << jmd::operator+(source) << '\n'; }
-    output << '\n' << color_library_report(error.name, error.sources);
+    output << '\n' << color_library_report(error.sources);
     files.write_text(destination, output.view());
 }
 

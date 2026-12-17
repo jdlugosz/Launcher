@@ -65,9 +65,9 @@ HRESULT Window::Impl::verify_installed_versions()
         const auto action = resolved_item_action(item);
         const auto expected_tip = icon.label.empty() ? L"" : icon.label + L"\n" + version_description(item);
         if (action.has_value() != latest.has_value() || icon.tooltip != expected_tip) {
-            log_.write("Smoke version binding failed: item=", std::to_string(icon.item_index),
-                "; action=", std::to_string(action.has_value()), "; latest=", std::to_string(latest.has_value()),
-                "; tooltip matches current status=", std::to_string(icon.tooltip == expected_tip), ".");
+            log_.write("Smoke version binding failed: item=", icon.item_index,
+                "; action=", action.has_value(), "; latest=", latest.has_value(),
+                "; tooltip matches current status=", icon.tooltip == expected_tip, ".");
             return E_FAIL;
         }
         if (action) {
@@ -130,9 +130,9 @@ HRESULT Window::Impl::verify_installed_versions()
                     GetSubMenu(menu, position) != nullptr || label != expected_label ||
                     ((state & MF_CHECKED) != 0) != selected) { return E_FAIL; }
             log_.write("Smoke installed versions version: product=", item.launch->target, "; version=",
-                utf8(version.product_version), "; beta=", (version.beta ? "yes" : "no"),
+                version.product_version, "; beta=", (version.beta ? "yes" : "no"),
                 "; default=", (selected ? "yes" : "no"), "; executable=",
-                utf8(version.executable.wstring()), ".");
+                version.executable.native(), ".");
             ++position;
         }
         log_.write("Smoke installed versions passed: product=", item.launch->target,

@@ -73,12 +73,12 @@ items = [{ target = 'notepad.exe' }]
 [configuration_editor.edit]
 target = 'Code.exe'
 arguments = ['{line}']
-)"), "configuration_editor.edit: Editor argument requires a line number.");
+)"), "configuration_editor.edit: Editor argument requires a line number. (line 4, column 14)");
     CHECK_THROWS_WITH(launcher::parse_configuration(R"(
 [configuration_editor.edit_at]
 target = 'Code.exe'
 arguments = ['{colum}']
-)"), "configuration_editor.edit_at: Unknown editor argument field '{colum}'.");
+)"), "configuration_editor.edit_at: Unknown editor argument field. Use {file}, {line} or {column}. (line 4, column 14)");
 }
 
 namespace {
@@ -173,6 +173,29 @@ items = [{target = 'tool.exe'}]
         REQUIRE(error.editor.edit);
         CHECK(error.editor.edit->target == u8"MyEditor.exe");
         CHECK(error.source_file == profile);
+        CHECK(error.source_line == 6);
+        CHECK(error.source_column == 9);
+        CHECK_FALSE(std::string_view(error.what()).contains("no-such-color-for-editor-test"));
+    }
+}
+
+TEST_CASE("Invalid runtime keys and duplicate presets point at the runtime file", "[settings][config]") {
+    const Fixture fixture;
+    const auto runtime = fixture.path("Custom.runtime.toml");
+    unsigned expected_line = 2;
+    SECTION("unknown key") { write(runtime, "[adjustments]\n'NEVER_ECHO' = 3\n"); }
+    SECTION("duplicate preset") {
+        expected_line = 4;
+        write(runtime, "[[preset]]\nname = 'NEVER_ECHO'\n[[preset]]\nname = 'NEVER_ECHO'\n");
+    }
+    try {
+        (void)launcher::load_runtime_adjustments(runtime);
+        FAIL("Expected the malformed runtime file to be rejected");
+    } catch (const launcher::ConfigError& error) {
+        CHECK(error.source_file == runtime);
+        CHECK(error.source_line == expected_line);
+        CHECK(error.source_column > 0);
+        CHECK_FALSE(std::string_view(error.what()).contains("NEVER_ECHO"));
     }
 }
 

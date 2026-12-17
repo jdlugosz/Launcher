@@ -150,7 +150,9 @@ bool Window::Impl::change_default_version(ItemBinding source, const std::optiona
         return true;
     } catch (const std::exception& error) {
         log_.write("Could not save default version: ", error.what());
-        MessageBoxW(window_, (L"Could not save the default version.\n\n" + utf16(error.what())).c_str(), L"Launcher", MB_OK | MB_ICONERROR);
+        jmd::try_diagnostic([&] {
+            MessageBoxW(window_, (L"Could not save the default version.\n\n" + diagnostic_text(error.what())).c_str(), L"Launcher", MB_OK | MB_ICONERROR);
+        });
         return false;
     }
 }
@@ -276,7 +278,7 @@ void Window::Impl::capture_version_results(bool admit_queued)
 {
     versions_->collect_ready(admit_queued);
     if (filesystem_diagnostics_->write_failed.exchange(false, std::memory_order_relaxed)) {
-        log_.write("Filesystem error log could not be written: ", utf8(filesystem_diagnostics_->journal.path().native()), ".");
+        log_.write("Filesystem error log could not be written: ", filesystem_diagnostics_->journal.path().native(), ".");
     }
     std::vector<launcher::PerSearchNoticeState*> notices;
     for (const auto& key : version_keys_) {
@@ -291,18 +293,18 @@ void Window::Impl::capture_version_results(bool admit_queued)
         const auto status = attempt.observation.status;
         const char* outcome = status == launcher::TargetScanStatus::complete ? "complete" :
             status == launcher::TargetScanStatus::incomplete ? "incomplete" : "failed";
-        log_.write("Version discovery attempt: id=", std::to_string(attempt.id), "; search=",
-            (key.kind == launcher::VersionSearchKind::adobe_catalog ? u8"<Adobe catalog>" : utf8(key.locations.front())),
+        log_.write("Version discovery attempt: id=", attempt.id, "; search=",
+            (key.kind == launcher::VersionSearchKind::adobe_catalog ? L"<Adobe catalog>" : std::wstring_view(key.locations.front())),
             "; status=", outcome, "; retained=",
             (state->snapshot && status != launcher::TargetScanStatus::complete ? "yes" : "no"),
-            "; observed=", std::to_string(attempt.observation.versions.size()), "; error=",
-            std::to_string(attempt.observation.diagnostics.empty() ? 0 : attempt.observation.diagnostics.front().error.value()), ".");
+            "; observed=", attempt.observation.versions.size(), "; error=",
+            attempt.observation.diagnostics.empty() ? 0 : attempt.observation.diagnostics.front().error.value(), ".");
         if (attempt.observation.omitted_diagnostics != 0) {
-            log_.write("Version discovery diagnostics omitted: id=", std::to_string(attempt.id),
-                "; count=", std::to_string(attempt.observation.omitted_diagnostics), ".");
+            log_.write("Version discovery diagnostics omitted: id=", attempt.id,
+                "; count=", attempt.observation.omitted_diagnostics, ".");
         }
         if (attempt.failure != launcher::VersionDiscoveryFailure::none) {
-            log_.write("Version discovery failure: id=", std::to_string(attempt.id), "; stage=",
+            log_.write("Version discovery failure: id=", attempt.id, "; stage=",
                 (attempt.failure == launcher::VersionDiscoveryFailure::start ? "start" : "scanner"), "; reason=", attempt.error, ".");
         }
     }
@@ -310,7 +312,7 @@ void Window::Impl::capture_version_results(bool admit_queued)
         const auto result = filesystem_notification_->show(filesystem_diagnostics_->journal.path());
         if (SUCCEEDED(result)) {
             for (const auto notice : notices) { notice->mark_shown(); }
-            log_.write("Filesystem notification requested; details=", utf8(filesystem_diagnostics_->journal.path().native()), ".");
+            log_.write("Filesystem notification requested; details=", filesystem_diagnostics_->journal.path().native(), ".");
             scenario_checkpoint("filesystem-notification-requested");
         } else { log_.result("Windows filesystem notification could not be requested", result); }
     }
@@ -362,14 +364,19 @@ void Window::Impl::report_unmatched_adobe_targets(const launcher::VersionSearchK
                 const auto path = write_adobe_cc_report(report);
                 completion->result = launcher::open_in_editor(editor, directory, path);
             } catch (const std::exception& error) {
-                completion->result = {false, ERROR_GEN_FAILURE, utf16(error.what())};
+                completion->result.error_code = ERROR_GEN_FAILURE;
+                assign_diagnostic(completion->result.message, error);
+            } catch (...) {
+                completion->result.error_code = ERROR_GEN_FAILURE;
+                jmd::diagnostic_failure();
             }
             completion->ready.store(true, std::memory_order_release);
         });
         for (const auto& target : unmatched) { reported_adobe_targets_.emplace_back(key, target); }
         log_.write("Unmatched AdobeCC targets; opening the complete installed-applications tab in the editor.");
     } catch (...) {
-        completion->result = {false, ERROR_NOT_ENOUGH_MEMORY, L"Cannot start the AdobeCC report worker."};
+        completion->result.error_code = ERROR_NOT_ENOUGH_MEMORY;
+        jmd::try_diagnostic([&] { completion->result.message = L"Cannot start the AdobeCC report worker."; });
         completion->ready.store(true, std::memory_order_release);
     }
 }
@@ -452,8 +459,8 @@ void Window::Impl::sync_version_activation()
         const auto token = versions_->begin_activation(keys, false);
         presentation_visit_ = token;
         load_icons(); // One preparation check per shown-page visit, never per hover or repaint.
-        log_.write("Version tab activation: token=", std::to_string(token), "; tab=", std::to_string(active_tab_),
-            "; searches=", std::to_string(keys.size()), ".");
+        log_.write("Version tab activation: token=", token, "; tab=", active_tab_,
+            "; searches=", keys.size(), ".");
     } else {
         shown_version_tab_.reset();
         versions_->deactivate();

@@ -23,6 +23,7 @@ import std;
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <source_location>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -165,6 +166,78 @@ TEST_CASE("Log truncation applies to the assembled body and retains its marker w
     CHECK(bodies[1] == prefix + "bbbbbb [truncated]");
     CHECK(bodies[2] == std::string(4096, 'c') + " [truncated]");
     CHECK(bodies[3].empty());
+}
+
+TEST_CASE("Logging preserves malformed bytes, escapes controls once and keeps one physical line", "[log]") {
+    LogFixture fixture;
+    const auto path = fixture.path("escapes.log");
+    launcher::Log log(path);
+    log.write("entry: ", std::string_view("\r\n\0", 3), u8"\u00A0\u200D", "\\", "\xF1\x80", "!");
+    log.write("split: ", "\xF0", std::string_view{}, "\x9F\x98", "\x80");
+    log.resume();
+    log.write("wide: ", L"C:\\test", " ", 42, " ", std::wstring_view(L"\xD800", 1));
+    log.write("bad: ", "\xFF", " literal: ", R"(\xFF)");
+    const auto bodies = record_bodies(read_file(path));
+    REQUIRE(bodies.size() == 4);
+    CHECK(bodies[0] == R"(entry: \r\n\u{0}\<NBSP>\<ZWJ>\\\xF1\x80!)");
+    CHECK(bodies[1] == "split: 😀");
+    CHECK(bodies[2] == R"(wide: C:\\test 42 [invalid UTF-16])");
+    CHECK(bodies[3] == R"(bad: \xFF literal: \\xFF)");
+}
+
+TEST_CASE("Log budgets apply after escaping and never split a diagnostic unit", "[log]") {
+    LogFixture fixture;
+    const auto path = fixture.path("boundaries.log");
+    const std::string base(4093, 'x');
+    launcher::Log log(path);
+    log.write(base, "😀");
+    log.write(base, "\xFF");
+    log.resume();
+    log.write(base, "\u200B");
+    log.write(base, "\n", "\\");
+    log.write(base, "\n", "!");
+    const auto bodies = record_bodies(read_file(path));
+    REQUIRE(bodies.size() == 5);
+    CHECK(bodies[0] == base + " [truncated]");
+    CHECK(bodies[1] == base + " [truncated]");
+    CHECK(bodies[2] == base + " [truncated]");
+    CHECK(bodies[3] == base + "\\n [truncated]");
+    CHECK(bodies[4] == base + "\\n!");
+}
+
+TEST_CASE("Exception diagnostics deliver valid bounded UTF-16 even for broken input", "[log]") {
+    CHECK(launcher::diagnostic_text(std::string_view("a\0b\xff\r\n", 6)) == LR"(a\u{0}b\xFF\r\n)");
+    CHECK(launcher::diagnostic_text("\x0F\x10\x1F") == LR"(\u{F}\u{10}\u{1F})");
+    CHECK(launcher::diagnostic_text("abc😀") == L"abc😀");
+    CHECK(launcher::diagnostic_text(std::string(4095, 'X') + "😀") == std::wstring(4095, L'X') + L" [truncated]");
+    std::wstring message = L"obsolete";
+    launcher::assign_diagnostic(message, std::runtime_error("\x80\x80" "ok"));
+    CHECK(message == LR"(\x80\x80ok)");
+}
+
+TEST_CASE("The logging firewall identifies the application call site", "[log]") {
+    const auto here = std::source_location::current();
+    const launcher::Log::Message first = "message";
+    CHECK(first.where.line() == here.line() + 1);
+    CHECK(std::string_view(first.where.file_name()) == here.file_name());
+}
+
+TEST_CASE("A throwing log argument drops just its record and leaves logging usable", "[log]") {
+    struct Broken {
+        operator std::string_view() const { throw std::runtime_error("fault during rendering"); }
+    };
+    LogFixture fixture;
+    const auto path = fixture.path("fault.log");
+    launcher::Log log(path);
+    log.write("before");
+    log.write("deferred ", Broken{});
+    log.resume();
+    log.write("live ", Broken{});
+    log.write("after");
+    const auto bodies = record_bodies(read_file(path));
+    REQUIRE(bodies.size() == 2);
+    CHECK(bodies.front() == "before");
+    CHECK(bodies.back() == "after");
 }
 
 TEST_CASE("Deferred logging keeps the first 256 records in order and continues after resuming", "[log]") {

@@ -167,11 +167,11 @@ struct StartupPaths {
 void log_startup(Log& log, const std::filesystem::path& profile, const launcher::FileLookup& lookup)
 {
     const auto& build = launcher::current_build_info();
-    log.write("Starting Launcher ", utf8(LAUNCHER_VERSION_WSTRING), "; config=", utf8(profile.wstring()), ".");
+    log.write("Starting Launcher ", LAUNCHER_VERSION_WSTRING, "; config=", profile.native(), ".");
     log.write("File lookup: mode=", lookup.portable() ? "portable" : "installed",
         "; configuration=", lookup.explicitly_named() ? "explicit" : "default", ".");
-    log.write("Build: ", utf8(build.configuration), "; built=", utf8(build.built), "; git=", utf8(build.git_version),
-        "; commit=", utf8(build.commit), "; source=", utf8(build.source_state), "; instrumentation=", utf8(build.instrumentation), ".");
+    log.write("Build: ", build.configuration, "; built=", build.built, "; git=", build.git_version,
+        "; commit=", build.commit, "; source=", build.source_state, "; instrumentation=", build.instrumentation, ".");
 }
 
 class LauncherApplication final {
@@ -180,7 +180,7 @@ public:
 #if LAUNCHER_VERSION_TEST_HOOKS
     ~LauncherApplication() noexcept;
 #endif
-    int run();
+    int run() noexcept;
 
 private:
     int run_requested_mode();
@@ -197,8 +197,8 @@ private:
 #if LAUNCHER_VERSION_TEST_HOOKS
     bool handle_scenario_command(Window& window, const MSG& message);
 #endif
-    void report_fatal_error(const std::exception& error);
-    void show_fatal_error(const std::exception& error, bool monitored);
+    void report_fatal_error(const std::exception* error) noexcept;
+    void show_color_error(const launcher::UnknownColorError& error);
 
     // Destroy the executor last, after the log and all other application owners.
     BackgroundLifetime background_;
@@ -234,13 +234,15 @@ LauncherApplication::~LauncherApplication() noexcept
 }
 #endif
 
-int LauncherApplication::run()
+int LauncherApplication::run() noexcept
 {
     int exit_code = 1;
     try {
         exit_code = run_requested_mode();
     } catch (const std::exception& error) {
-        report_fatal_error(error);
+        report_fatal_error(&error);
+    } catch (...) {
+        report_fatal_error(nullptr);
     }
     background_.remember_exit_code(exit_code);
     return exit_code;
@@ -394,8 +396,8 @@ void LauncherApplication::configure_logging(launcher::ConfigurationFiles& files,
     // A staged replacement keeps buffering until the old process has exited.
     if (staged_restart_) { log.prepare(); }
     else { log.resume(); }
-    for (const auto& source : files.color_sources) { log.write("Color definitions: ", jmd::operator+(source), "."); }
-    for (const auto& source : files.icon_sources) { log.write("Icon file: ", jmd::operator+(source), "."); }
+    for (const auto& source : files.color_sources) { log.write("Color definitions: ", source, "."); }
+    for (const auto& source : files.icon_sources) { log.write("Icon file: ", source, "."); }
     for (const auto& warning : files.icon_warnings) { log.write("Icon unavailable; generic fallback: ", warning); }
 }
 
@@ -482,59 +484,59 @@ bool LauncherApplication::handle_scenario_command(Window& window, const MSG& mes
 }
 #endif
 
-void LauncherApplication::report_fatal_error(const std::exception& error)
+void LauncherApplication::report_fatal_error(const std::exception* error) noexcept
 {
     const bool monitored = update_startup_.ready != 0;
     const auto* settings = settings_phase_ == SettingsPhase::inactive ? nullptr :
-        dynamic_cast<const launcher::ConfigError*>(&error);
+        dynamic_cast<const launcher::ConfigError*>(error);
     std::wstring_view settings_file;
     if (settings && !settings->source_file.empty()) { settings_file = settings->source_file.native(); }
     else if (settings && settings_phase_ == SettingsPhase::initializing_dock) { settings_file = configuration_path_.native(); }
+
+    // Do all potentially throwing work before consuming either set of handles.
+    // The supervisor must still get the classification and location on failure.
+    const char* reason = error ? error->what() : "Unexpected C++ exception.";
+    std::optional<std::wstring> message;
+    jmd::try_diagnostic([&] { message.emplace(launcher::diagnostic_text(reason)); });
+    const wchar_t* text = message && !message->empty() ? message->c_str() : L"Launcher could not report the error details.";
+    const auto line = settings ? settings->source_line : 0;
+    const auto column = settings ? settings->source_column : 0;
     if (monitored) {
-        launcher::report_update_startup_failure(std::exchange(update_startup_, {}),
-            settings != nullptr, utf16(error.what()), settings_file,
-            settings ? settings->source_line : 0, settings ? settings->source_column : 0);
+        launcher::report_update_startup_failure(std::exchange(update_startup_, {}), settings != nullptr,
+            text, settings_file, line, column);
+    }
+    if (restart_.parent != 0) {
+        launcher::report_restart_failure(std::exchange(restart_, {}), text, settings_file, line, column);
     }
     if (startup_log_) {
         // An ordinary launch logs early failures to the default log.
         // A handoff reports them to its supervisor instead of mixing them
         // into the default log when it has no configured destination yet.
         if (!staged_restart_ && (!monitored || log_configured_)) { startup_log_->resume(); }
-        startup_log_->write("Fatal: ", error.what());
+        startup_log_->write("Fatal: ", reason);
     }
-    if (restart_.parent != 0) {
-        launcher::report_restart_failure(std::exchange(restart_, {}), utf16(error.what()), settings_file,
-            settings ? settings->source_line : 0, settings ? settings->source_column : 0);
+    const auto* color = dynamic_cast<const launcher::UnknownColorError*>(error);
+    if (color && show_color_report_ && !monitored) {
+        if (jmd::try_diagnostic([&] { show_color_error(*color); })) { return; }
     }
-    show_fatal_error(error, monitored);
+    if (!suppress_dialog_) { MessageBoxW(nullptr, text, L"Launcher", MB_OK | MB_ICONERROR); }
 }
 
-void LauncherApplication::show_fatal_error(const std::exception& error, bool monitored)
+void LauncherApplication::show_color_error(const launcher::UnknownColorError& error) try
 {
-    std::string message = error.what();
-    const auto* color_error = dynamic_cast<const launcher::UnknownColorError*>(&error);
-    if (color_error && show_color_report_ && !monitored) {
-        try {
-            const auto& profile = color_error->source_file.empty() ? configuration_path_ : color_error->source_file;
-            const auto report = user_data_directory() / std::format(L"available-colors-{}.txt", GetCurrentProcessId());
-            write_color_error_report(*color_error, profile, report, file_context_.value_or(launcher::FileLookup({}, {})));
-            if (startup_log_) { startup_log_->write("Available colors report: ", utf8(report.wstring())); }
-            const auto result = launcher::open_in_editor(color_error->editor, profile.parent_path(), report);
-            if (!result.success) {
-                throw std::runtime_error(std::format("'{}': {}", jmd::operator+(utf8(report.native())),
-                    jmd::operator+(utf8(result.message))));
-            }
-            if (startup_log_ && !result.message.empty()) { startup_log_->write("Editor: ", utf8(result.message)); }
-            return;
-        } catch (const std::exception& report_error) {
-            message += "\nCould not open the color report: " + std::string(report_error.what());
-            if (startup_log_) { startup_log_->write(message); }
-        }
+    const auto& profile = error.source_file.empty() ? configuration_path_ : error.source_file;
+    const auto report = user_data_directory() / std::format(L"available-colors-{}.txt", GetCurrentProcessId());
+    write_color_error_report(error, profile, report, file_context_.value_or(launcher::FileLookup({}, {})));
+    if (startup_log_) { startup_log_->write("Available colors report: ", report.native()); }
+    const auto result = launcher::open_in_editor(error.editor, profile.parent_path(), report);
+    if (!result.success) {
+        throw std::runtime_error(std::format("'{}': {}", jmd::operator+(utf8(report.native())),
+            jmd::operator+(utf8(result.message))));
     }
-    if (!suppress_dialog_) {
-        const std::wstring text = utf16(message);
-        MessageBoxW(nullptr, text.c_str(), L"Launcher", MB_OK | MB_ICONERROR);
-    }
+    if (startup_log_ && !result.message.empty()) { startup_log_->write("Editor: ", result.message); }
+} catch (const std::exception& failure) {
+    if (startup_log_) { startup_log_->write("Could not open the color report: ", failure.what()); }
+    throw;
 }
 
 } // namespace

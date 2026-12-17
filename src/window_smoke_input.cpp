@@ -128,11 +128,11 @@ HRESULT Window::Impl::verify_icon_tooltips(bool expanded)
             }
         }
     }
-    log_.write("Smoke icon tooltips: tools=", std::to_string(expected_count),
-        "; delay-ms=", std::to_string(configuration_.appearance.tooltip_delay_ms),
-        "; unicode-labels=", std::to_string(unicode_labels),
-        "; literal-ampersands=", std::to_string(literal_ampersands),
-        "; long-labels=", std::to_string(long_labels),
+    log_.write("Smoke icon tooltips: tools=", expected_count,
+        "; delay-ms=", configuration_.appearance.tooltip_delay_ms,
+        "; unicode-labels=", unicode_labels,
+        "; literal-ampersands=", literal_ampersands,
+        "; long-labels=", long_labels,
         "; native rectangles/text/hit tests verified; no tooltip activation.");
     return S_OK;
 }
@@ -201,7 +201,7 @@ HRESULT Window::Impl::verify_icon_clicks(bool expanded)
                 smoke_chirp_count_ != chirps + (item.shift_launch ? 0U : 1U) ||
                 (item.shift_launch && smoke_cached_launch_ != item.shift_launch)) { return E_FAIL; }
     }
-    log_.write("Smoke icon clicks: page=", std::to_string(active_tab_),
+    log_.write("Smoke icon clicks: page=", active_tab_,
         "; expanded=", (expanded ? "yes" : "no"),
         "; matched releases route configured actions; placeholders, unmatched releases, "
         "outside releases and departed presses are inert; Shift release selects alternate, missing actions chirp; "
@@ -237,8 +237,8 @@ HRESULT Window::Impl::verify_tab_selection()
         if (layout_.columns != columns || layout_.rows != rows ||
                 effective_.edge_position != position || GetCapture() == window_ ||
                 GetForegroundWindow() == window_) {
-            log_.write("Smoke page check failed, dock captured=", std::to_string(GetCapture() == window_),
-                ", foreground=", std::to_string(GetForegroundWindow() == window_), ".");
+            log_.write("Smoke page check failed, dock captured=", GetCapture() == window_,
+                ", foreground=", GetForegroundWindow() == window_, ".");
             return E_FAIL;
         }
         for (std::size_t index = 0; index < configuration_.tabs.size(); ++index) {
@@ -356,7 +356,7 @@ HRESULT Window::Impl::verify_tab_selection()
     peek_ = saved_controller;
     apply_state(true);
     if (SUCCEEDED(result)) {
-        log_.write("Smoke tab selection: pages=", std::to_string(configuration_.tabs.size()),
+        log_.write("Smoke tab selection: pages=", configuration_.tabs.size(),
             "; expanded/collapsed clicks, full/short names, selected icons/tooltips, "
             "shared grid, active-row adjacency, long stems/overlaps, no-op clicks, "
             "sloped corners, preview rollback and no activation verified.");
@@ -580,9 +580,9 @@ HRESULT Window::Impl::verify_tab_stacking()
         log_.write("Smoke stacked tabs failed: visible head/stem overlap and native click region differ.");
         return E_FAIL;
     }
-    log_.write("Smoke stacked tabs: rows=", std::to_string(innermost_row + 1),
-        "; active-row=", std::to_string(tabs_[active_tab_].row),
-        "; exposed-stem-samples=", std::to_string(exposed_stems),
+    log_.write("Smoke stacked tabs: rows=", innermost_row + 1,
+        "; active-row=", tabs_[active_tab_].row,
+        "; exposed-stem-samples=", exposed_stems,
         "; head/stem ownership and native regions verified.");
     return S_OK;
 }

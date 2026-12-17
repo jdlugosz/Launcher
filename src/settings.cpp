@@ -65,24 +65,13 @@ void validate_runtime(const RuntimeAdjustments& values) {
     }
 }
 
-void known_keys(const toml::table& table,
-                std::initializer_list<std::string_view> allowed,
-                std::string_view location) {
-    for (const auto& [key, value] : table) {
-        (void)value;
-        if (std::find(allowed.begin(), allowed.end(), key.str()) == allowed.end()) {
-            throw ConfigError(std::string(location) + ": unknown setting '" + std::string(key.str()) + "'");
-        }
-    }
-}
-
 double number(const toml::table& table, std::string_view key, double fallback) {
     const auto* node = table.get(key);
     if (!node) {
         return fallback;
     }
     if (!node->is_integer() && !node->is_floating_point()) {
-        throw ConfigError("runtime '" + std::string(key) + "' must be a number");
+        throw error_at(node->source(), "runtime", std::format("'{}' must be a number", key));
     }
     const auto value = node->value<double>();
     if (!value) {
@@ -190,7 +179,7 @@ fs::path identity_path(const toml::table& table, std::string_view key) {
 }
 
 LaunchAction read_identity_launch(const toml::table& table) {
-    known_keys(table, {"handler", "target", "arguments", "working_directory", "show", "include_beta", "root_path"}, "runtime active version launch");
+    check_keys(table, {"handler", "target", "arguments", "working_directory", "show", "include_beta", "root_path"}, "runtime active version launch");
     LaunchAction launch;
     launch.handler = identity_string(table, "handler", false);
     launch.target = identity_string(table, "target", false);
@@ -240,27 +229,27 @@ TargetResourceIcon read_identity_resource_selector(const toml::table& table) {
 
 IconSource read_identity_icon(const toml::table& table) {
     if (table.contains("stock")) {
-        known_keys(table, {"stock"}, "runtime active version stock icon");
+        check_keys(table, {"stock"}, "runtime active version stock icon");
         const auto stock = stock_icon_named(+identity_string(table, "stock", false));
-        if (!stock) { throw ConfigError("Unknown runtime active version stock icon"); }
+        if (!stock) { throw error_at(table.get("stock")->source(), "runtime active version", "unknown stock icon"); }
         return *stock;
     }
     if (table.contains("shell")) {
-        known_keys(table, {"shell", "type", "name", "language", "crop"}, "runtime active version shell icon");
+        check_keys(table, {"shell", "type", "name", "language", "crop"}, "runtime active version shell icon");
         auto path = identity_path(table, "shell");
         if (table.size() > 1) { return ShellItemIcon{std::move(path), read_identity_resource_selector(table)}; }
         return ShellItemIcon{std::move(path)};
     }
     if (table.contains("resource")) {
-        known_keys(table, {"resource", "type", "name", "language", "crop"}, "runtime active version resource icon");
+        check_keys(table, {"resource", "type", "name", "language", "crop"}, "runtime active version resource icon");
         auto selector = read_identity_resource_selector(table);
         return PeResourceIcon{identity_path(table, "resource"), std::move(selector.type), std::move(selector.name), selector.language, selector.crop};
     }
     if (table.contains("type")) {
-        known_keys(table, {"type", "name", "language", "crop"}, "runtime active version target resource icon");
+        check_keys(table, {"type", "name", "language", "crop"}, "runtime active version target resource icon");
         return read_identity_resource_selector(table);
     }
-    known_keys(table, {"file", "index", "id", "crop"}, "runtime active version file icon");
+    check_keys(table, {"file", "index", "id", "crop"}, "runtime active version file icon");
     auto path = identity_path(table, "file");
     const auto crop = identity_crop(table);
     if (table.contains("index") && table.contains("id")) {
@@ -276,7 +265,7 @@ IconSource read_identity_icon(const toml::table& table) {
 }
 
 VersionItemIdentity read_item_identity(const toml::table& table) {
-    known_keys(table, {"tab", "launch", "label", "label_explicit", "icon_explicit", "icon", "occurrence"}, "runtime active version item");
+    check_keys(table, {"tab", "launch", "label", "label_explicit", "icon_explicit", "icon", "occurrence"}, "runtime active version item");
     VersionItemIdentity item;
     item.tab = identity_string(table, "tab", false);
     item.launch = read_identity_launch(identity_table(table, "launch"));
@@ -298,17 +287,17 @@ ActiveVersions read_active_versions(const toml::table& document) {
     const auto* node = document.get("active_version");
     if (!node) { return {}; }
     const auto* entries = node->as_array();
-    if (!entries) { throw ConfigError("runtime 'active_version' must be an array of tables"); }
+    if (!entries) { throw error_at(node->source(), "runtime", "'active_version' must be an array of tables"); }
     ActiveVersions versions;
     for (const auto& entry : *entries) {
         const auto* table = entry.as_table();
-        if (!table) { throw ConfigError("Each runtime active version must be a table with an item table and executable path"); }
-        known_keys(*table, {"item", "executable"}, "runtime active version");
+        if (!table) { throw error_at(entry.source(), "runtime active version", "expected a table with an item and executable path"); }
+        check_keys(*table, {"item", "executable"}, "runtime active version");
         auto identity = read_item_identity(identity_table(*table, "item"));
         auto executable = identity_path(*table, "executable");
         validate_active_executable(executable);
         if (std::ranges::any_of(versions, [&](const ActiveVersion& value) { return value.item == identity; })) {
-            throw ConfigError(std::format("Duplicate runtime active version item in tab '{}'", +identity.tab));
+            throw error_at(entry.source(), "runtime", "duplicate active version item");
         }
         versions.push_back({std::move(identity), std::move(executable)});
     }
@@ -321,12 +310,17 @@ std::vector<AdjustmentPreset> read_presets(const toml::table& document);
 toml::table read_runtime_document(const fs::path& path, const FileLookup& files) {
     auto loaded = files.read_optional_text(path, FileLookupMode::exact_path);
     if (!loaded) { return {}; }
-    auto document = config_text_builder::from_text(std::move(loaded->text), loaded->source.source_name()).parse();
-    known_keys(document, {"adjustments", "dock", "grid", "appearance", "preset", "active_version"}, "runtime settings");
-    (void)read_runtime_values(document);
-    (void)read_presets(document);
-    (void)read_active_versions(document);
-    return document;
+    try {
+        auto document = config_text_builder::from_text(std::move(loaded->text), loaded->source.source_name()).parse();
+        check_keys(document, {"adjustments", "dock", "grid", "appearance", "preset", "active_version"}, "runtime settings");
+        (void)read_runtime_values(document);
+        (void)read_presets(document);
+        (void)read_active_versions(document);
+        return document;
+    } catch (ConfigError& error) {
+        if (const auto* file = loaded->source.file_path()) { error.source_file = *file; }
+        throw;
+    }
 }
 
 RuntimeAdjustments read_runtime_values(const toml::table& document) {
@@ -334,18 +328,18 @@ RuntimeAdjustments read_runtime_values(const toml::table& document) {
     if (const auto* node = document.get("adjustments")) {
         const auto* adjustments = node->as_table();
         if (!adjustments) {
-            throw ConfigError("runtime 'adjustments' must be a table");
+            throw error_at(node->source(), "runtime", "'adjustments' must be a table");
         }
-        known_keys(*adjustments, {"text_scale", "icon_scale"}, "runtime adjustments");
+        check_keys(*adjustments, {"text_scale", "icon_scale"}, "runtime adjustments");
         values.text_scale = number(*adjustments, "text_scale", 1);
         values.icon_scale = number(*adjustments, "icon_scale", 1);
     }
     if (const auto* node = document.get("grid")) {
         const auto* grid = node->as_table();
         if (!grid) {
-            throw ConfigError("runtime 'grid' must be a table");
+            throw error_at(node->source(), "runtime", "'grid' must be a table");
         }
-        known_keys(*grid, {"icon_spacing_dip"}, "runtime grid");
+        check_keys(*grid, {"icon_spacing_dip"}, "runtime grid");
         if (grid->contains("icon_spacing_dip")) {
             values.icon_spacing_dip = number(*grid, "icon_spacing_dip", 0);
         }
@@ -353,17 +347,17 @@ RuntimeAdjustments read_runtime_values(const toml::table& document) {
     if (const auto* node = document.get("dock")) {
         const auto* dock = node->as_table();
         if (!dock) {
-            throw ConfigError("runtime 'dock' must be a table");
+            throw error_at(node->source(), "runtime", "'dock' must be a table");
         }
-        known_keys(*dock, {"position"}, "runtime dock");
+        check_keys(*dock, {"position"}, "runtime dock");
         if (dock->contains("position")) {
             values.edge_position = number(*dock, "position", 0.5);
         }
     }
     if (const auto* node = document.get("appearance")) {
         const auto* appearance = node->as_table();
-        if (!appearance) { throw ConfigError("runtime 'appearance' must be a table"); }
-        known_keys(*appearance, {"thickness", "tab_shadow_scale", "outer_shadow_scale"}, "runtime appearance");
+        if (!appearance) { throw error_at(node->source(), "runtime", "'appearance' must be a table"); }
+        check_keys(*appearance, {"thickness", "tab_shadow_scale", "outer_shadow_scale"}, "runtime appearance");
         if (appearance->contains("thickness")) {
             values.thickness_dip = number(*appearance, "thickness", 2);
         }
@@ -390,24 +384,24 @@ std::vector<AdjustmentPreset> read_presets(const toml::table& document) {
     const auto* node = document.get("preset");
     if (!node) { return {}; }
     const auto* entries = node->as_array();
-    if (!entries) { throw ConfigError("runtime 'preset' must be an array of tables"); }
+    if (!entries) { throw error_at(node->source(), "runtime", "'preset' must be an array of tables"); }
     std::vector<AdjustmentPreset> presets;
     std::set<std::u8string> names;
     for (const auto& entry : *entries) {
         const auto* table = entry.as_table();
-        if (!table) { throw ConfigError("Each runtime preset must be a table with a name"); }
-        known_keys(*table, {"name", "adjustments", "grid", "dock", "appearance"}, "runtime preset");
+        if (!table) { throw error_at(entry.source(), "runtime preset", "expected a table with a name"); }
+        check_keys(*table, {"name", "adjustments", "grid", "dock", "appearance"}, "runtime preset");
         auto name = (*table)["name"].value<std::u8string>();
         if (!name || name->find_first_not_of(u8" \t\r\n") == std::u8string::npos) {
-            throw ConfigError("Each runtime preset must have a nonempty string name");
+            throw error_at(entry.source(), "runtime preset", "a preset must have a nonempty string name");
         }
         if (!names.insert(*name).second) {
-            throw ConfigError(std::format("Duplicate runtime preset name: '{}'", jmd::operator+(*name)));
+            throw error_at(table->get("name")->source(), "runtime preset", "duplicate preset name");
         }
         AdjustmentPreset preset{std::move(*name), std::nullopt};
         if (table->size() > 1) {
             if (!(*table)["adjustments"]["text_scale"] || !(*table)["adjustments"]["icon_scale"]) {
-                throw ConfigError(std::format("Preset '{}' must contain both scale factors", jmd::operator+(preset.name)));
+                throw error_at(entry.source(), "runtime preset", "a preset must contain both scale factors");
             }
             preset.values = read_runtime_values(*table);
             require_snapshot(*preset.values);
@@ -620,7 +614,7 @@ void store_adjustment_preset(const fs::path& path, std::u8string_view name, cons
                 }
             }
         }
-        throw ConfigError(std::format("Runtime preset no longer exists: '{}'", jmd::operator+(name)));
+        throw ConfigError("The selected runtime preset no longer exists");
     });
 }
 

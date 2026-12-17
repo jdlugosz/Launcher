@@ -149,29 +149,28 @@ void Window::Impl::start_item_launch(const launcher::Item& item, const std::wstr
                 } else {
                     completion->result = launcher::launch_prepared_action(*launch.action, 0, verb, editor ? &*editor : nullptr);
                 }
+            } catch (const std::exception& error) {
+                completion->result.error_code = ERROR_GEN_FAILURE;
+                assign_diagnostic(completion->result.message, error);
             } catch (...) {
-                completion->result = {false, ERROR_GEN_FAILURE, {}};
+                completion->result.error_code = ERROR_GEN_FAILURE;
+                jmd::diagnostic_failure();
             }
             completion->ready.store(true, std::memory_order_release);
         });
     } catch (const std::exception&) {
-        completion->result = {false, ERROR_NOT_ENOUGH_MEMORY, L"Cannot start a launch worker."};
+        completion->result.error_code = ERROR_NOT_ENOUGH_MEMORY;
+        jmd::try_diagnostic([&] { completion->result.message = L"Cannot start a launch worker."; });
         completion->ready.store(true, std::memory_order_release);
         finish_launch();
         return;
     }
 
-    // The worker now owns completion. Use the configured target if the
-    // native target cannot be converted for the request log.
-    std::u8string native_target;
-    std::u8string_view logged_target = action.target;
-    if (prepared) {
-        try {
-            native_target = utf8(prepared->action->target);
-            logged_target = native_target;
-        } catch (const std::exception&) {}
-    }
-    log_.write("Launch requested: label=", item.label, "; handler=", action.handler, "; target=", logged_target, ".");
+    const auto log_request = [&](const auto& target) {
+        log_.write("Launch requested: label=", item.label, "; handler=", action.handler, "; target=", target, ".");
+    };
+    if (prepared) { log_request(prepared->action->target); }
+    else { log_request(action.target); }
 }
 
 void Window::Impl::finish_launch()
@@ -188,25 +187,32 @@ void Window::Impl::finish_launch()
         // including cancellation, without reloading the cached Shell icons.
         recover_drawing();
         if (completion->result.success) {
-            log_.write("Launch accepted: label=", utf8(completion->label), ".");
+            log_.write("Launch accepted: label=", completion->label, ".");
             if (completion->result.message.empty()) { continue; }
         } else if (completion->result.cancelled()) {
-            log_.write("Icon action canceled: label=", utf8(completion->label), ".");
+            log_.write("Icon action canceled: label=", completion->label, ".");
             continue;
         } else {
-            log_.result(std::format("Launch failed: label={}", jmd::operator+(utf8(completion->label))),
-                completion->result.as_hresult());
+            jmd::try_diagnostic([&] {
+                log_.result(std::format("Launch failed: label={}", jmd::operator+(utf8(completion->label))),
+                    completion->result.as_hresult());
+            });
 #if LAUNCHER_VERSION_TEST_HOOKS
             if (scenario_) { scenario_->capture_action_failure(completion->result); continue; }
 #endif
         }
-        const auto message = completion->result.success ? completion->result.message :
-            L"Could not complete the action for \"" + completion->label + L"\".\n\n" +
-            (completion->result.message.empty() ? L"Windows could not complete the launch."
-                : completion->result.message);
+        std::optional<std::wstring> failure;
+        const wchar_t* message = completion->result.message.c_str();
+        if (!completion->result.success) {
+            jmd::try_diagnostic([&] {
+                failure.emplace(std::format(L"Could not complete the action for \"{}\".\n\n{}", completion->label,
+                    completion->result.message.empty() ? L"Windows could not complete the launch." : message));
+            });
+            message = failure ? failure->c_str() : L"Windows could not complete the launch.";
+        }
         launch_dialog_active_ = true;
         set_interaction_hold(true);
-        MessageBoxW(window_, message.c_str(), L"Launcher", MB_OK | (completion->result.success ? MB_ICONWARNING : MB_ICONERROR));
+        MessageBoxW(window_, message, L"Launcher", MB_OK | (completion->result.success ? MB_ICONWARNING : MB_ICONERROR));
         set_interaction_hold(false);
         launch_dialog_active_ = false;
     }

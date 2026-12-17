@@ -25,6 +25,7 @@ import jmd.dialog;
 #include <jmd/dialog.hpp>
 #endif
 
+#include "launcher/diagnostics.hpp"
 #include "launcher/jmd_text.hpp"
 
 #include "launcher/adjustments_dialog.hpp"
@@ -523,11 +524,12 @@ INT_PTR CALLBACK dialog_proc(HWND dialog, UINT message, WPARAM word, LPARAM para
             break;
         }
     } catch (const std::exception& failure) {
-        try { report_error(dialog, jmd::cvt_UTF16{}(failure.what())); }
-        catch (const std::system_error&) { report_error(dialog, L"Could not display the error message."); }
+        if (!jmd::try_diagnostic([&] { report_error(dialog, diagnostic_text(failure.what())); })) {
+            MessageBoxW(dialog, L"Could not display the error message.", L"Launcher adjustments", MB_OK | MB_ICONERROR);
+        }
         return TRUE;
     } catch (...) {
-        report_error(dialog, L"Could not apply this adjustment.");
+        MessageBoxW(dialog, L"Could not apply this adjustment.", L"Launcher adjustments", MB_OK | MB_ICONERROR);
         return TRUE;
     }
     return FALSE;

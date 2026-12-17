@@ -171,10 +171,12 @@ foreach ($scenarioCase in $scenarioCases) {
             $scenarioRelease = [Threading.EventWaitHandle]::OpenExisting($scenarioHeld.release)
             try { [void]$scenarioRelease.Set() } finally { $scenarioRelease.Dispose() }
             $scenarioOutcome = if ($scenarioCase -eq 'Cold') { 'complete' } else { 'failed' }
+            # The diagnostic log escapes backslashes. The JSON trace retains the actual path.
+            $loggedSearch = 'Held *\\Guide.txt;'
             WaitCondition {
                 $scenarioLines = ReadSharedText $scenarioLog
                 return @($scenarioLines.Split("`n") | Where-Object {
-                    $_.Contains('Version discovery attempt:') -and $_.IndexOf('Held *\Guide.txt;', [StringComparison]::OrdinalIgnoreCase) -ge 0 -and $_.Contains("status=$scenarioOutcome;")
+                    $_.Contains('Version discovery attempt:') -and $_.IndexOf($loggedSearch, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and $_.Contains("status=$scenarioOutcome;")
                 }).Count -ge 1
             } 'terminal cold service result while another page is shown'
             Control $scenarioManifest 5
@@ -194,7 +196,7 @@ foreach ($scenarioCase in $scenarioCases) {
             WaitCondition {
                 $scenarioLines = ReadSharedText $scenarioLog
                 return @($scenarioLines.Split("`n") | Where-Object {
-                    $_.Contains('Version discovery attempt:') -and $_.IndexOf('Held *\Guide.txt;', [StringComparison]::OrdinalIgnoreCase) -ge 0 -and $_.Contains('status=complete;')
+                    $_.Contains('Version discovery attempt:') -and $_.IndexOf($loggedSearch, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and $_.Contains('status=complete;')
                 }).Count -ge $(if ($scenarioCase -eq 'Cold') { 2 } else { 1 })
             } 'later successful service result'
             Control $scenarioManifest 5

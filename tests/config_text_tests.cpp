@@ -122,3 +122,29 @@ TEST_CASE("Config text builder rejects a missing input file", "[config-text][sto
     TemporaryTomlFile file;
     REQUIRE_THROWS_AS(launcher::config_text_builder(file.path()), launcher::ConfigError);
 }
+
+TEST_CASE("Profile diagnostics identify bad input without copying the offending bytes", "[config-text][config]") {
+    TemporaryTomlFile file;
+    unsigned expected_line = 2;
+    SECTION("unrecognized key") { file.write("# heading\n\"NEVER_ECHO\\nkey\" = 1\n"); }
+    SECTION("path name") { file.write("[paths]\n'NEVER_ECHO!' = 'other'\n"); }
+    SECTION("syntax error") { file.write("# heading\nNEVER_ECHO = [}\n"); }
+    SECTION("malformed UTF-8") { file.write("# heading\nname = 'NEVER_ECHO\xff'\n"); }
+    SECTION("icon") {
+        expected_line = 3;
+        file.write("[[tabs]]\nname = 'tab'\nitems = [{icon={stock='NEVER_ECHO'}}]\n");
+    }
+    try {
+        (void)launcher::load_configuration(file.path());
+        FAIL("Expected a configuration error");
+    } catch (const launcher::ConfigError& error) {
+        const std::string_view reason = error.what();
+        CHECK(error.source_file == file.path());
+        CHECK(error.source_line == expected_line);
+        CHECK(error.source_column > 0);
+        CHECK(reason.contains("document.toml"));
+        CHECK_FALSE(reason.contains("NEVER_ECHO"));
+        CHECK_FALSE(reason.contains('\xFF'));
+        CHECK_FALSE(reason.contains('\n'));
+    }
+}

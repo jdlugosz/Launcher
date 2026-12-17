@@ -199,6 +199,13 @@ file = 'logs/launcher.log'
 ```
 
 An explicit log path may be absolute or relative to the selected configuration.
+Each application log entry occupies one line. Backslashes are doubled, line
+breaks appear as `\r` and `\n`, and invisible characters can appear as
+`\<NBSP>`, `\u{0}`, or `\u{1F}`. A malformed byte is shown as `\x` and exactly two
+hexadecimal digits. The 4,096-byte message budget applies after escaping.
+Launcher stops between complete characters or escapes and marks truncation.
+The separate filesystem journal retains its JSON encoding.
+
 Logs rotate at 256 KiB per segment. The latest backup has a `.1` suffix,
 and older timestamped segments are retained for at least 48 hours. See
 [Configuration and file locations](file-locations.md) for profile paths and

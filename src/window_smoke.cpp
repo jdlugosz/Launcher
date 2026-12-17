@@ -424,10 +424,10 @@ HRESULT Window::Impl::verify_prism_frame()
                 (!wall && expect_shadow && !ambient_.alpha_at(x, y)) ||
                 (PtInRegion(region, x, y) != FALSE) != (alpha != 0) ||
                 (wall && tab_at(POINT{x, y}) != active_tab_)) {
-            log_.write("Smoke prism frame failed: offset=", std::to_string(offset),
-                "; thickness-px=", std::to_string(thickness), "; alpha=", std::to_string(pixel[3]),
-                "; native-region=", std::to_string(PtInRegion(region, x, y) != FALSE),
-                "; hit=", (tab_at(POINT{x, y}) ? std::to_string(*tab_at(POINT{x, y})) : "none"), ".");
+            log_.write("Smoke prism frame failed: offset=", offset,
+                "; thickness-px=", thickness, "; alpha=", pixel[3],
+                "; native-region=", PtInRegion(region, x, y) != FALSE,
+                "; hit=", tab_at(POINT{x, y}), ".");
             DeleteObject(region);
             return E_FAIL;
         }
@@ -464,13 +464,13 @@ bool Window::Impl::verify_adjustment_fields(HWND dialog)
             client.bottom < text.cy || client.right < text.cx || text.cy == 0 ||
             edit.bottom - edit.top > text.cy + MulDiv(6, dpi, 96) ||
             edit.top <= previous_bottom || (edit_id == IDC_TEXT_SCALE && edit.top - origin.y > text.cy)) {
-            log_.write("Smoke spinner layout failed: dpi=", std::to_string(dpi),
-                "; edit=", std::to_string(edit_id), "; height=", std::to_string(edit.bottom - edit.top),
-                "; client=", std::to_string(client.right), "x", std::to_string(client.bottom),
-                "; text=", std::to_string(text.cx), "x", std::to_string(text.cy),
-                "; gap=", std::to_string(spinner.left - edit.right),
-                "; top/bottom differences=", std::to_string(spinner.top - edit.top), "/",
-                std::to_string(spinner.bottom - edit.bottom), ".");
+            log_.write("Smoke spinner layout failed: dpi=", dpi,
+                "; edit=", edit_id, "; height=", edit.bottom - edit.top,
+                "; client=", client.right, "x", client.bottom,
+                "; text=", text.cx, "x", text.cy,
+                "; gap=", spinner.left - edit.right,
+                "; top/bottom differences=", spinner.top - edit.top, "/",
+                spinner.bottom - edit.bottom, ".");
             return false;
         }
         previous_bottom = edit.bottom;
@@ -621,8 +621,8 @@ HRESULT Window::Impl::verify_thickness_dialog()
             SelectObject(dc, previous);
             ReleaseDC(label, dc);
             if (measured.bottom > available.bottom) {
-                log_.write("Smoke failed: size summary needs ", std::to_string(measured.bottom),
-                    " pixels, available height is ", std::to_string(available.bottom), ".");
+                log_.write("Smoke failed: size summary needs ", measured.bottom,
+                    " pixels, available height is ", available.bottom, ".");
                 failed = true;
             }
             int minimum = -1;
@@ -743,8 +743,8 @@ HRESULT Window::Impl::verify_surface_cache()
         log_.write("Smoke surface cache failed: an unchanged repaint regenerated a surface.");
         return E_FAIL;
     }
-    log_.write("Smoke surface cache passed: surfaces=", std::to_string(surfaces_.size()),
-        "; unchanged repaint reused all surfaces; initial-generation-ms=", std::to_string(surface_build_elapsed_ms_), ".");
+    log_.write("Smoke surface cache passed: surfaces=", surfaces_.size(),
+        "; unchanged repaint reused all surfaces; initial-generation-ms=", surface_build_elapsed_ms_, ".");
     return S_OK;
 }
 
@@ -878,10 +878,10 @@ HRESULT Window::Impl::verify_grid_spacing()
             check_bounds(actual);
         }
     }
-    log_.write("Smoke pixel spacing: gap-px=", std::to_string(effective_.icon_gap_px),
-        "; gap-dip=", std::to_string(effective_.icon_spacing_dip),
-        "; dpi=", std::to_string(dpi_), "; scroll-x=", std::to_string(placement_.origin.x), "; scroll-y=", std::to_string(placement_.origin.y),
-        "; maximum-error-px=", std::to_string(maximum_error), ".");
+    log_.write("Smoke pixel spacing: gap-px=", effective_.icon_gap_px,
+        "; gap-dip=", effective_.icon_spacing_dip,
+        "; dpi=", dpi_, "; scroll-x=", placement_.origin.x, "; scroll-y=", placement_.origin.y,
+        "; maximum-error-px=", maximum_error, ".");
     if (maximum_error > 0.01 || icon_index != icons_.size()) {
         log_.write("Smoke pixel spacing failed: cell/edge gaps or native pixel alignment differ.");
         return E_FAIL;
@@ -939,7 +939,7 @@ HRESULT Window::Impl::verify_grid_screen_order()
     }
     if (count != icons_.size()) { return E_FAIL; }
     log_.write("Smoke vertical grid order: edge=", edge_name(configuration_.dock.edge),
-        "; icons=", std::to_string(count), "; top-down, left-to-right slots, partial-row anchoring and item hit targets verified.");
+        "; icons=", count, "; top-down, left-to-right slots, partial-row anchoring and item hit targets verified.");
     return S_OK;
 }
 
@@ -968,12 +968,11 @@ HRESULT Window::Impl::verify_font_axes()
     result = text->Draw(nullptr, inspector.Get(), 0.0F, 0.0F);
     if (FAILED(result)) { return result; }
     const float points = effective_.text_size_dip * 0.75F;
-    log_.write("Smoke font axes: family=", utf8(resolved_font_family_),
-        "; point-size=", std::to_string(points), "; automatic-optical-size=",
+    log_.write("Smoke font axes: family=", resolved_font_family_,
+        "; point-size=", points, "; automatic-optical-size=",
         (automatic_optical_size_ ? "enabled" : "unavailable"),
-        "; actual-opsz=", (inspector->optical_size
-            ? std::to_string(*inspector->optical_size) : "none"),
-        "; actual-wght=", (inspector->weight ? std::to_string(*inspector->weight) : "none"), ".");
+        "; actual-opsz=", inspector->optical_size,
+        "; actual-wght=", inspector->weight, ".");
     if (automatic_optical_size_ && typographic_font_family_ &&
             _wcsicmp(resolved_font_family_.c_str(), L"Segoe UI Variable") == 0) {
         if (!inspector->optical_size || !inspector->optical_range ||
@@ -1055,7 +1054,7 @@ HRESULT Window::Impl::verify_tab_metrics()
             log_.write("Smoke tab metrics failed: a fitting label was unnecessarily truncated.");
             return E_FAIL;
         }
-        if (line.isTrimmed) { log_.write("Smoke tab label: ellipsis applied to ", utf8(tab.label), "."); }
+        if (line.isTrimmed) { log_.write("Smoke tab label: ellipsis applied to ", tab.label, "."); }
         // Check the actual glyph ink, including descenders and the
         // ellipsis, against the face left visible by later rows.
         DWRITE_OVERHANG_METRICS ink{};
@@ -1075,9 +1074,9 @@ HRESULT Window::Impl::verify_tab_metrics()
         minimum_cap_gap = std::min(minimum_cap_gap, cap_gap);
         minimum_descender_gap = std::min(minimum_descender_gap, descender_gap);
         if (cap_gap < -0.01F || descender_gap < -0.01F) {
-            log_.write("Smoke tab ink failed: label=", utf8(tab.label),
-                "; cap-gap-px=", std::to_string(cap_gap * to_pixels),
-                "; descender-gap-px=", std::to_string(descender_gap * to_pixels), ".");
+            log_.write("Smoke tab ink failed: label=", tab.label,
+                "; cap-gap-px=", cap_gap * to_pixels,
+                "; descender-gap-px=", descender_gap * to_pixels, ".");
             return E_FAIL;
         }
         const float label_height = label.bottom - label.top;
@@ -1108,19 +1107,19 @@ HRESULT Window::Impl::verify_tab_metrics()
         }
     }
     const auto& first = tabs_.front().logical_bounds;
-    log_.write("Smoke tab ink: minimum cap-gap-px=", std::to_string(minimum_cap_gap * to_pixels),
-        "; minimum descender-gap-px=", std::to_string(minimum_descender_gap * to_pixels), ".");
+    log_.write("Smoke tab ink: minimum cap-gap-px=", minimum_cap_gap * to_pixels,
+        "; minimum descender-gap-px=", minimum_descender_gap * to_pixels, ".");
     log_.write("Smoke tab metrics: point-size=",
-        std::to_string(effective_.text_size_dip * 0.75F),
-        "; em-dip=", std::to_string(effective_.text_size_dip),
-        "; line-height-dip=", std::to_string(line_height),
-        "; vertical-padding-dip=", std::to_string(padding),
-        "; baseline-inset-dip=", std::to_string(baseline_inset),
-        "; active-rise-dip=", std::to_string(active_rise),
-        "; nominal-row-px=", std::to_string(nominal_depth * to_pixels),
-        "; first-tab-px=", std::to_string((first.bottom - first.top) * to_pixels),
-        "; dpi=", std::to_string(dpi_),
-        "; scroll-x=", std::to_string(placement_.origin.x), "; scroll-y=", std::to_string(placement_.origin.y), ".");
+        effective_.text_size_dip * 0.75F,
+        "; em-dip=", effective_.text_size_dip,
+        "; line-height-dip=", line_height,
+        "; vertical-padding-dip=", padding,
+        "; baseline-inset-dip=", baseline_inset,
+        "; active-rise-dip=", active_rise,
+        "; nominal-row-px=", nominal_depth * to_pixels,
+        "; first-tab-px=", (first.bottom - first.top) * to_pixels,
+        "; dpi=", dpi_,
+        "; scroll-x=", placement_.origin.x, "; scroll-y=", placement_.origin.y, ".");
     return S_OK;
 }
 
@@ -1245,7 +1244,7 @@ HRESULT Window::Impl::verify_taskbar_hide()
     };
     if (!dock_style()) {
         log_.write("Smoke taskbar initial dock style mismatch, extended style=",
-            std::to_string(GetWindowLongPtrW(window_, GWL_EXSTYLE)), ", iconic=", std::to_string(IsIconic(window_)), ".");
+            GetWindowLongPtrW(window_, GWL_EXSTYLE), ", iconic=", IsIconic(window_), ".");
         return E_FAIL;
     }
     hide_to_taskbar();
@@ -1289,8 +1288,8 @@ HRESULT Window::Impl::verify_taskbar_hide()
             const bool match = IsWindowVisible(shadow) && (style & required) == required &&
                 !((style ^ dock) & WS_EX_TOPMOST);
             if (!match) {
-                log_.write("Smoke ambient styles, dock=", std::to_string(dock), ", shadow=",
-                    std::to_string(style), ", visible=", std::to_string(IsWindowVisible(shadow)), ".");
+                log_.write("Smoke ambient styles, dock=", dock, ", shadow=",
+                    style, ", visible=", IsWindowVisible(shadow), ".");
             }
             return match;
         };

@@ -255,7 +255,7 @@ void Window::Impl::edit_configuration(const std::filesystem::path& file, std::ui
 {
     const auto result = launcher::open_in_editor(configuration_.configuration_editor,
         config_directory_, file, line, column, reinterpret_cast<std::uintptr_t>(window_));
-    if (result.success) { log_.write("Opened configuration in editor: ", utf8(file.native()), "."); }
+    if (result.success) { log_.write("Opened configuration in editor: ", file.native(), "."); }
     else { log_.result("Opening configuration failed", result.as_hresult()); }
     if (window_ != nullptr && !result.message.empty()) {
         MessageBoxW(window_, result.message.c_str(), L"Launcher", MB_OK | (result.success ? MB_ICONWARNING : MB_ICONERROR));
@@ -268,8 +268,8 @@ void Window::Impl::open_configuration_folder()
     target.target = config_path_.wstring();
     const auto result = launcher::reveal_launch_target(target, reinterpret_cast<std::uintptr_t>(window_));
     if (result.success) {
-        log_.write("Opened configuration folder: ", utf8(config_directory_.wstring()),
-            "; selected=", utf8(config_path_.wstring()), ".");
+        log_.write("Opened configuration folder: ", config_directory_.native(),
+            "; selected=", config_path_.native(), ".");
     } else if (window_ != nullptr) {
         log_.result("Opening configuration folder failed", result.as_hresult());
         MessageBoxW(window_, result.message.c_str(), L"Launcher", MB_OK | MB_ICONERROR);
@@ -705,7 +705,7 @@ void Window::Impl::decorate_context_menu(HMENU menu, std::initializer_list<std::
                 log_.result("Set menu icon", HRESULT_FROM_WIN32(GetLastError()));
             }
         } catch (const std::exception& error) {
-            log_.write("Menu icon ", std::to_string(command), " unavailable: ", error.what());
+            log_.write("Menu icon ", command, " unavailable: ", error.what());
         }
     }
 }
@@ -857,8 +857,10 @@ void Window::Impl::context_menu(LPARAM position)
             try {
                 start_restart();
             } catch (const std::exception& error) {
-                const auto text = utf16(error.what());
-                MessageBoxW(window_, text.c_str(), L"Cannot restart Launcher", MB_OK | MB_ICONERROR);
+                jmd::try_diagnostic([&] {
+                    const auto text = diagnostic_text(error.what());
+                    MessageBoxW(window_, text.c_str(), L"Cannot restart Launcher", MB_OK | MB_ICONERROR);
+                });
             }
             if (window_ == nullptr) { return; }
         }

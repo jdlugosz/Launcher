@@ -221,9 +221,9 @@ bool Window::Impl::select_tab(std::size_t index)
     std::wstring error;
     if (!rebuild_view(runtime_, index, error)) { return false; }
     sync_version_activation();
-    log_.write("Tab selected: index=", std::to_string(active_tab_),
+    log_.write("Tab selected: index=", active_tab_,
         "; name=", configuration_.tabs[active_tab_].name,
-        "; icon-count=", std::to_string(icons_.size()), ".");
+        "; icon-count=", icons_.size(), ".");
     return true;
 }
 
@@ -347,16 +347,16 @@ bool Window::Impl::rebuild_view(const launcher::RuntimeAdjustments& candidate,
             result = render();
         }
         if (FAILED(result)) {
-            log_.result(operation + " drawing failed", result);
+            jmd::try_diagnostic([&] { log_.result(operation + " drawing failed", result); });
             throw std::runtime_error("Windows could not draw the requested sizes.");
         }
-        log_.write(operation, ": text-dip=", std::to_string(effective_.text_size_dip),
-            "; icon-dip=", std::to_string(effective_.icon_size_dip),
-            "; icon-and-edge-gap-dip=", std::to_string(effective_.icon_spacing_dip),
-            "; icon-and-edge-gap-px=", std::to_string(effective_.icon_gap_px), ".");
+        log_.write(operation, ": text-dip=", effective_.text_size_dip,
+            "; icon-dip=", effective_.icon_size_dip,
+            "; icon-and-edge-gap-dip=", effective_.icon_spacing_dip,
+            "; icon-and-edge-gap-px=", effective_.icon_gap_px, ".");
         return true;
     } catch (const std::exception& failure) {
-        error = utf16(failure.what());
+        assign_diagnostic(error, failure);
         log_.write(operation, " rejected: ", failure.what());
     }
     clear_icon_tooltips();
@@ -422,7 +422,7 @@ bool Window::Impl::persist_adjustments(const launcher::RuntimeAdjustments& candi
         log_.write("Runtime adjustments saved.");
         return true;
     } catch (const std::exception& failure) {
-        error = utf16(failure.what());
+        assign_diagnostic(error, failure);
         log_.write("Runtime adjustments could not be saved: ", failure.what());
         return false;
     }
@@ -448,7 +448,7 @@ void Window::Impl::adjust_sizes()
             launcher::store_adjustment_preset(runtime_path_, name, snapshot, files_);
             return true;
         } catch (const std::exception& failure) {
-            error = utf16(failure.what());
+            assign_diagnostic(error, failure);
             return false;
         }
     };

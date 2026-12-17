@@ -643,11 +643,36 @@ name = 'Update fixture'
         REQUIRE(diagnostic.starts_with(L"settings\nSettings file: " + palette.wstring() +
             L"\n\nSettings location: 1:11\n\nInvalid TOML:"));
     }
+    SECTION("an invalid palette value identifies its own file and location") {
+        fixture.write("colors = 'palette-fixture'\n[[tabs]]\nname='Workspace'\n");
+        const auto palette = fixture.directory / L"colors-palette-fixture.toml";
+        std::ofstream output(palette, std::ios::binary);
+        output << "[colors.salmon]\npartial=true\noutline='NEVER_ECHO'\n";
+        output.close();
+        const auto diagnostic = failure_diagnostic();
+        REQUIRE(diagnostic.starts_with(L"settings\nSettings file: " + palette.wstring() +
+            L"\n\nSettings location: 3:9\n\ncolors.outline:"));
+        CHECK_FALSE(diagnostic.contains(L"NEVER_ECHO"));
+    }
+    SECTION("a semantic error identifies the value without echoing it") {
+        fixture.write("schema_version = 'NEVER_ECHO'\n");
+        const auto diagnostic = failure_diagnostic();
+        REQUIRE(diagnostic.starts_with(L"settings\nSettings file: " + fixture.configuration.wstring() +
+            L"\n\nSettings location: 1:18\n\nconfiguration: 'schema_version' must be 1"));
+        CHECK_FALSE(diagnostic.contains(L"NEVER_ECHO"));
+    }
+    SECTION("a malformed byte does not prevent delivery of a typed settings error") {
+        fixture.write("# header\nname = 'NEVER_ECHO\xFF'\n");
+        const auto diagnostic = failure_diagnostic();
+        REQUIRE(diagnostic.starts_with(L"settings\nSettings file: " + fixture.configuration.wstring() +
+            L"\n\nSettings location: 2:"));
+        CHECK_FALSE(diagnostic.contains(L"NEVER_ECHO"));
+    }
     SECTION("an error without source coordinates still provides the settings file") {
-        fixture.write("schema_version = 'invalid'\n");
+        fixture.write("schema_version = 1\n");
         const auto diagnostic = failure_diagnostic();
         REQUIRE(diagnostic == L"settings\nSettings file: " + fixture.configuration.wstring() +
-            L"\n\nconfiguration: 'schema_version' must be 1");
+            L"\n\nconfiguration: 'tabs' must contain at least one tab");
     }
 }
 

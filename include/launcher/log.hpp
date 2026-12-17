@@ -7,12 +7,16 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
+#include <source_location>
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 #endif
 
+#include "launcher/diagnostics.hpp"
 #include "launcher/config.hpp"
 #include "launcher/file_lookup.hpp"
 
@@ -31,25 +35,48 @@ public:
     void prepare() noexcept;
     void resume() noexcept;
 
-    // Views need only survive this call; deferred records own their text.
+    // Capture the call site before entering the common diagnostic firewall.
+    struct Message {
+        template<class T> requires std::is_nothrow_constructible_v<std::string_view, const T&>
+        Message(const T& value, std::source_location site = std::source_location::current()) noexcept
+            : text(value), where(site) {}
+        std::string_view text;
+        std::source_location where;
+    };
+
+    // Pass numbers and wide text directly. All rendering happens inside the
+    // firewall. Deferred records own their text before this call returns.
     template<class... Parts>
-    void write(std::string_view first, const Parts&... rest) noexcept {
-        const std::string_view parts[]{first, bytes(rest)...};
-        write_parts(parts);
+    void write(Message first, const Parts&... rest) noexcept {
+        jmd::try_diagnostic([&] { write_text(first, render(rest)...); }, first.where);
     }
 
-    void result(std::string_view operation, std::int32_t value) noexcept;
+    void result(Message operation, std::int32_t value) noexcept;
 
 private:
+    static std::string_view render(std::string_view text) noexcept { return text; }
+    static std::u8string_view render(std::u8string_view text) noexcept { return text; }
+    static std::u8string render(std::wstring_view text);
+    template<class Number> requires std::is_arithmetic_v<Number>
+    static std::string render(Number value) { return std::to_string(value); }
+    template<class Number> requires std::is_arithmetic_v<Number>
+    static std::string render(const std::optional<Number>& value) { return value ? std::to_string(*value) : "none"; }
+
     static std::string_view bytes(std::string_view text) noexcept { return text; }
     static std::string_view bytes(std::u8string_view text) noexcept { return jmd::operator+(text); }
+
+    template<class... Text>
+    void write_text(Message first, const Text&... rest) {
+        const std::string_view parts[]{first.text, bytes(rest)...};
+        write_parts(parts, first.where);
+    }
 
     struct CloseHandle final {
         void operator()(void* handle) const noexcept;
     };
 
-    void write_parts(std::span<const std::string_view> parts) noexcept;
-    void write_record(std::string_view record) noexcept;
+    void write_parts(std::span<const std::string_view> parts, std::source_location where);
+    void write_record(std::string_view record, std::source_location where = std::source_location::current()) noexcept;
 
     FileLookup files_{{}, {}};
     std::filesystem::path path_;

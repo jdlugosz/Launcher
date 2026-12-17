@@ -63,7 +63,7 @@ foreach ($displayScreen in $displayScreens) {
             }
         })
         $displayStart = @($displayLines | Where-Object {
-            $_.Contains('Starting Launcher ' + $ExpectedVersion + '; config=' + $displayConfig + '.')
+            $_.Contains('Starting Launcher ' + $ExpectedVersion + '; config=' + $displayConfig.Replace('\', '\\') + '.')
         })
         if ($displayStart.Count -ne 1) {
             throw "Missing or ambiguous config-start evidence for $displayDevice/$displayEdge."
@@ -74,7 +74,7 @@ foreach ($displayScreen in $displayScreens) {
             $displayLines | Select-Object -Last 8 | Write-Output
             throw "Native smoke failed for $displayDevice/$displayEdge (exit $displayExit)."
         }
-        $displayPattern = 'Dock placement: display=' + [regex]::Escape($displayDevice) +
+        $displayPattern = 'Dock placement: display=' + [regex]::Escape($displayDevice.Replace('\', '\\')) +
             '; edge=' + $displayEdge + '; dpi=(\d+);'
         $displayPlacement = @($displayLines | Where-Object { $_ -match $displayPattern })
         $displayAllPlacements = @($displayLines | Where-Object { $_ -match 'Dock placement: display=' })

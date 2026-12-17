@@ -155,8 +155,8 @@ std::optional<Monitor> Window::Impl::select_monitor(bool initial, bool allow_fal
         if (displays.empty()) { log_.write("Windows Settings display numbers are unavailable."); }
         for (std::size_t index = 0; index < displays.size(); ++index) {
             const auto& name = displays[index].source_name;
-            log_.write("Windows Settings display ", std::to_string(index + 1), ": ",
-                name.empty() ? u8"connected but inactive" : utf8(name), ".");
+            log_.write("Windows Settings display ", index + 1, ": ",
+                name.empty() ? L"connected but inactive" : std::wstring_view(name), ".");
         }
     }
     const SettingsDisplay* numbered_display = nullptr;
@@ -186,11 +186,13 @@ std::optional<Monitor> Window::Impl::select_monitor(bool initial, bool allow_fal
             selected = &entry;
         }
         if (initial) {
-            log_.write("Display ", utf8(entry.information.szDevice),
-                "; screen=", rect_text(entry.information.rcMonitor),
-                "; work=", rect_text(entry.information.rcWork),
-                ((entry.information.dwFlags & MONITORINFOF_PRIMARY) != 0
-                    ? "; primary." : "."));
+            jmd::try_diagnostic([&] {
+                log_.write("Display ", entry.information.szDevice,
+                    "; screen=", rect_text(entry.information.rcMonitor),
+                    "; work=", rect_text(entry.information.rcWork),
+                    ((entry.information.dwFlags & MONITORINFOF_PRIMARY) != 0
+                        ? "; primary." : "."));
+            });
         }
     }
     if (primary == nullptr) {
@@ -201,11 +203,8 @@ std::optional<Monitor> Window::Impl::select_monitor(bool initial, bool allow_fal
     }
     if (selected == nullptr) {
         if (initial) {
-            const std::string description = requested_number ? "number " + std::to_string(*requested_number)
-                : "'" + std::string(jmd::operator+(std::get<std::u8string>(configuration_.dock.display))) + "'";
-            throw launcher::ConfigError("Configured display " + description +
-                " is unavailable. Use a display number from Windows Settings, " +
-                "a device name listed in launcher.log, or 'primary'.");
+            throw launcher::ConfigError("The display selected by 'dock.display' is unavailable. "
+                "Use a display number from Windows Settings, a device name, or 'primary'.");
         }
         if (!allow_fallback) { return std::nullopt; }
         selected = primary;
@@ -234,10 +233,12 @@ void Window::Impl::update_placement(bool log_placement)
     placement_ = next;
     reveal_active_tab();
     if (log_placement) {
-        log_.write("Dock placement: display=", utf8(monitor_.information.szDevice),
-            "; edge=", edge_name(configuration_.dock.edge), "; dpi=",
-            std::to_string(dpi_), std::format("; scroll range={} x {} px", placement_.limit.x, placement_.limit.y),
-            std::format("; icon spacing={} DIP ({} px).", effective_.icon_spacing_dip, effective_.icon_gap_px));
+        jmd::try_diagnostic([&] {
+            log_.write("Dock placement: display=", monitor_.information.szDevice,
+                "; edge=", edge_name(configuration_.dock.edge), "; dpi=",
+                dpi_, std::format("; scroll range={} x {} px", placement_.limit.x, placement_.limit.y),
+                std::format("; icon spacing={} DIP ({} px).", effective_.icon_spacing_dip, effective_.icon_gap_px));
+        });
     }
 }
 
@@ -618,22 +619,18 @@ void Window::Impl::log_overlay_change(const SkippedOverlay& overlay) const noexc
         return;
     }
     logged_overlay_ = overlay;
-    try {
-        if (overlay.window == nullptr) {
-            log_.write("No transparent overlay skipped before the display main window.");
-            return;
-        }
-        const char* reason = current.click_through ? "click-through"
-            : current.color_key ? "color-key" : "global-alpha";
-        log_.write("Skipped transparent overlay: class=", utf8(overlay.class_name.data()),
-            "; pid=", std::to_string(overlay.process), "; reason=", reason,
-            "; layered=", std::to_string(current.layered), "; click-through=", std::to_string(current.click_through),
-            "; attributes-known=", std::to_string(current.attributes_known),
-            "; color-key=", std::to_string(current.color_key), "; alpha-enabled=", std::to_string(current.alpha_blend),
-            "; alpha=", std::to_string(static_cast<unsigned>(current.alpha)), ".");
-    } catch (...) {
-        // This diagnostic has no effect on candidate selection.
+    if (overlay.window == nullptr) {
+        log_.write("No transparent overlay skipped before the display main window.");
+        return;
     }
+    const char* reason = current.click_through ? "click-through"
+        : current.color_key ? "color-key" : "global-alpha";
+    log_.write("Skipped transparent overlay: class=", overlay.class_name.data(),
+        "; pid=", overlay.process, "; reason=", reason,
+        "; layered=", current.layered, "; click-through=", current.click_through,
+        "; attributes-known=", current.attributes_known,
+        "; color-key=", current.color_key, "; alpha-enabled=", current.alpha_blend,
+        "; alpha=", static_cast<unsigned>(current.alpha), ".");
 }
 
 Window::Impl::DisplayState Window::Impl::display_state() const noexcept
@@ -665,18 +662,16 @@ Window::Impl::DisplayState Window::Impl::display_state() const noexcept
         logged_candidate_fullscreen_ = search.state.fullscreen;
         logged_candidate_maximized_ = search.ordinary_maximized;
         logged_candidate_native_bounds_ = search.native_bounds;
-        try {
+        jmd::try_diagnostic([&] {
             const char* classification = search.candidate == nullptr ? "none"
                 : search.state.fullscreen ? "fullscreen"
                 : search.ordinary_maximized ? "ordinary-maximized" : "ordinary";
-            log_.write("Fullscreen candidate: class=", utf8(search.class_name.data()),
-                "; pid=", std::to_string(search.process),
+            log_.write("Fullscreen candidate: class=", search.class_name.data(),
+                "; pid=", search.process,
                 "; bounds=", rect_text(search.bounds),
                 "; classification=", classification,
                 "; bounds-source=", (search.native_bounds ? "native" : "dwm"), ".");
-        } catch (...) {
-            // Diagnostic formatting must not alter suppression behavior.
-        }
+        });
     }
     return search.state;
 }
@@ -826,9 +821,9 @@ void Window::Impl::remove_hooks() noexcept
 
 void Window::Impl::log_desktop_icon_baseline()
 {
-    log_.write("Desktop icon baseline: pixels=", std::to_string(desktop_icons_.size_px),
-        "; desktop-dpi=", std::to_string(desktop_icons_.desktop_dpi),
-        "; nominal-dip=", std::to_string(desktop_icons_.size_dip),
+    log_.write("Desktop icon baseline: pixels=", desktop_icons_.size_px,
+        "; desktop-dpi=", desktop_icons_.desktop_dpi,
+        "; nominal-dip=", desktop_icons_.size_dip,
         "; source=", (desktop_icons_.shell_sample ? "shell" : "fallback"), ".");
 }
 
@@ -936,13 +931,15 @@ void Window::Impl::refresh_display()
         remove_hooks();
         log_.write("Display layout failed: ", error.what());
         if (!smoke_mode_ && window_ != nullptr) {
-            const std::wstring text = L"Launcher could not update the display layout.\n\n" +
-                utf16(error.what()) + L"\n\nCheck the settings in:\n" + config_path_.wstring() +
-                L"\n" + runtime_path_.wstring() + L"\n\nRestart Launcher after editing.";
-            // The hidden 1x1 owner is already on the selected display.
-            // Activation is limited to this actual failure notification.
-            MessageBoxW(window_, text.c_str(), L"Launcher display layout",
-                MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+            jmd::try_diagnostic([&] {
+                const std::wstring text = L"Launcher could not update the display layout.\n\n" +
+                    diagnostic_text(error.what()) + L"\n\nCheck the settings in:\n" + config_path_.wstring() +
+                    L"\n" + runtime_path_.wstring() + L"\n\nRestart Launcher after editing.";
+                // The hidden 1x1 owner is already on the selected display.
+                // Activation is limited to this actual failure notification.
+                MessageBoxW(window_, text.c_str(), L"Launcher display layout",
+                    MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+            });
         }
         throw;
     }

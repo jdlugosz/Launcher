@@ -56,6 +56,6 @@ void parse_colors(std::string_view source, std::string_view source_name = {});
 std::u8string load_colors(std::u8string_view filename, const FileLookup& files);
 // Compatibility entry point for callers with an explicit configuration directory.
 std::u8string load_colors(std::u8string_view filename, const std::filesystem::path& configuration_directory, const std::filesystem::path& user_directory);
-std::string color_library_report(std::string_view missing_name, std::span<const std::u8string> sources = {});
+std::string color_library_report(std::span<const std::u8string> sources = {});
 
 } // namespace launcher

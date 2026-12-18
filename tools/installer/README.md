@@ -52,7 +52,7 @@ normal installation or personal profile.
 | Native entry points and packing-list verification | [`LauncherSetup.cpp`](LauncherSetup.cpp), [`CMakeLists.txt`](CMakeLists.txt) |
 | Installation discovery and process inspection | [`Discovery.ps1`](Discovery.ps1), [`Processes.ps1`](Processes.ps1) |
 | File deployment, Windows registration, and track enrollment | [`Deployment.ps1`](Deployment.ps1), [`Registration.ps1`](Registration.ps1) |
-| Graceful shutdown, restart, and shortcuts | [`Lifecycle.ps1`](Lifecycle.ps1), [`WindowTextQuery.cs`](WindowTextQuery.cs) |
+| [Running instance pipe](../../docs/windows-relaunch.md#contacting-a-running-dock), graceful shutdown, restart, and shortcuts | [`Lifecycle.ps1`](Lifecycle.ps1), [`WindowTextQuery.cs`](WindowTextQuery.cs) |
 | Portable profile transfer | [`PortableProfile.ps1`](PortableProfile.ps1) |
 | Repair, rollback, and uninstall | [`Maintenance.ps1`](Maintenance.ps1) |
 | Signed archive verification and interrupted-restore handling | [`ArchiveRecovery.ps1.in`](ArchiveRecovery.ps1.in), [`ArchiveRestoreJournal.ps1`](ArchiveRestoreJournal.ps1) |

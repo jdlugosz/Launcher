@@ -369,7 +369,7 @@ file = "native.log"
         $nativePlan = @(Get-LauncherInstallationRestartPlan $nativeDiscovery $nativeDirectory $nativeDirectory $userSid $session)
         $expectedArguments = @(('--config "' + $nativeConfig + '" --test-ui'), ('--config "' + $nativeConfig2 + '" --test-ui'))
         Check ($nativePlan.Count -eq 2 -and @($nativePlan | Where-Object { $_.Path -ieq $nativeExe }).Count -eq 2 -and
-            (($nativePlan.Arguments | Sort-Object) -join '|') -ceq (($expectedArguments | Sort-Object) -join '|')) 'The COPYDATA replies must preserve both distinct configurations of the same executable.'
+            (($nativePlan.Arguments | Sort-Object) -join '|') -ceq (($expectedArguments | Sort-Object) -join '|')) 'The instance pipe replies must preserve both distinct configurations of the same executable.'
         Check (@($nativePlan | Where-Object { $_.Arguments.Contains('--restart-') }).Count -eq 0) 'Saved arguments must omit private restart-handoff handles.'
         $result = Stop-LauncherInstallationProcesses $nativeDiscovery $nativeDirectory $nativeDirectory $userSid $session -RestartInstances $nativePlan
         Check ($nativeProcess.WaitForExit(1000) -and $result.StoppedProcessIds -contains $nativeId) 'Native graceful close must wait for the actual owned process to exit.'
@@ -406,8 +406,14 @@ file = "native.log"
         }
         Check ($restoredPlan.Count -eq 2 -and (($restoredPlan.Arguments | Sort-Object) -join '|') -ceq
             (($expectedArguments | Sort-Object) -join '|')) 'Each relaunched instance must report the same persistent options as before shutdown.'
-        $result = Stop-LauncherInstallationProcesses $found $nativeDirectory $nativeDirectory $userSid $session -RestartInstances $restoredPlan
-        Check (@($result.StoppedProcessIds).Count -eq 2) 'Restored fixture instances must shut down through the same verified lifecycle.'
+        # The executable path belongs exclusively to this disposable fixture.
+        $stop = Start-Process -FilePath $nativeExe -ArgumentList '--stop','--test-ui' -WindowStyle Hidden -PassThru
+        try {
+            Check ($stop.WaitForExit(15000) -and $stop.ExitCode -eq 0) 'The native stop command failed.'
+            foreach ($owned in $restoredProcesses) {
+                Check ($owned.WaitForExit(0) -and $owned.ExitCode -eq 0) 'Native stop must wait for each restored process to exit.'
+            }
+        } finally { $stop.Dispose() }
     }
     Write-Output ('Installer lifecycle passed: {0} checks; native graceful close: {1}.' -f $script:checks, [bool]$Launcher)
 } finally {

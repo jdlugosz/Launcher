@@ -28,7 +28,7 @@ import jmd.pipe;
 #include "launcher/jmd_files.hpp"
 #include "startup_handoff.hpp"
 #include "startup_diagnostic.hpp"
-#include "win32/window_text_reply.hpp"
+#include "win32/command_argument.hpp"
 
 namespace launcher {
 namespace {

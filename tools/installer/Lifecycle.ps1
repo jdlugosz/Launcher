@@ -97,27 +97,15 @@ function Open-LauncherInstallationProcesses {
 .SYNOPSIS
 Queries a running Launcher window for its complete restart argument string.
 .DESCRIPTION
-Loads the WindowTextQuery helper on first use and binds the window query to
-the pinned process ID. TimeoutMs bounds the wait in milliseconds.
+Uses a bounded instance pipe connection to the pinned process.
 #>
 function Read-LauncherRestartArguments {
     param($Process, [int]$TimeoutMs)
-    if (-not ('Dlugosz.Win32.WindowTextQuery' -as [type])) {
-        $references = @('System.Windows.Forms')
-        if ($PSVersionTable.PSEdition -eq 'Core') {
-            Add-Type -AssemblyName System.Windows.Forms
-            # PowerShell Core replaces its default reference set when explicit
-            # references are provided. Keep it alongside the WinForms assemblies.
-            $references = [IO.Directory]::GetFiles((Join-Path $PSHOME 'ref'), '*.dll') +
-                @([Windows.Forms.NativeWindow].Assembly.Location, [Windows.Forms.Message].Assembly.Location)
-            $windowsCore = Join-Path $PSHOME 'System.Private.Windows.Core.dll'
-            if (Test-Path -LiteralPath $windowsCore -PathType Leaf) { $references += $windowsCore }
-            $references = @($references | Select-Object -Unique)
-        }
-        Add-Type -Path (Join-Path $PSScriptRoot 'WindowTextQuery.cs') -ReferencedAssemblies $references
-    }
+    Initialize-LauncherLifecycleNative
     if (!$Process.IsRunning) { throw 'The process exited before its restart arguments could be read.' }
-    $arguments = [Dlugosz.Win32.WindowTextQuery]::Read($Process.MainWindow, 'Dlugosz.RestartArguments.v1', $TimeoutMs, $Process.ProcessId)
+    $connection = [LauncherSetup.InstancePipe]::new($Process.MainWindow, $Process.ProcessId, $TimeoutMs)
+    try { $arguments = $connection.ReadRestartArguments() }
+    finally { $connection.Dispose() }
     if (!$Process.IsRunning) { throw 'The process exited while its restart arguments were being read.' }
     return $arguments
 }

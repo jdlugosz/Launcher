@@ -1,55 +1,62 @@
 <!-- Launcher (documentation) - docs/windows-relaunch.md
      <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt. -->
 
-# Windows restart arguments and window text replies
+# Windows restart and running instances
 
-`include/win32/window_text_reply.hpp` and `src/window_text_reply.cpp` provide a
-small Windows transport independent of Launcher configuration, window classes,
-process discovery, or shutdown policy. They depend only on the Windows SDK and
-the C++ standard library. `WindowTextReply` is configured with a registered
-message name and an owned, immutable response string. Other applications can use
-the same code with their own response. `tools/installer/WindowTextQuery.cs` is an
-independent managed client for the same protocol.
+## Contacting a running dock
 
-## Request and response
+A running dock already has a window. The controller posts one invitation to
+that window. All commands and replies travel over one local duplex message
+pipe. The dock keeps its standard handles, visibility and dialog policy.
 
-The requesting thread creates a temporary message-only receiver window and
-sends the registered request to a particular application window:
+The native endpoints are [InstanceConnection and InstanceService](../include/launcher/instance_pipe.hpp).
+Setup's [InstancePipe](../tools/installer/WindowTextQuery.cs) uses the same
+protocol. The managed source retains its installed filename because the
+maintenance manifest and Updater verify that file.
 
-* `wParam`: the receiver HWND.
-* `lParam`: a nonzero correlation cookie.
+1. Pin the target process and verify that it owns the selected dock window.
+   Create the first and only instance of
+   `\\.\pipe\Launcher-<controller-pid>-<dock-pid>-<serial>` in message mode.
+   All three numbers are unsigned decimal. Restrict it to this logon and
+   reject remote connections.
+2. Post the registered message `Dlugosz.Launcher.Connect.v1` to the dock.
+   `wParam` contains the controller PID and `lParam` a nonzero 32-bit serial.
+   The dock derives the name from those numbers and its own PID.
+3. A dock worker opens the client endpoint with identification-only access.
+   It checks the server PID, user, logon, desktop session and integrity level
+   before handling requests. The controller checks the connected client PID
+   and the window owner again. An invitation alone grants no access.
+4. Send one request and read one reply before sending another request.
+   Disconnecting after a query leaves the dock running. The controller's
+   deadline covers connection and all exchanges, normally five seconds.
+   The dock accepts up to four simultaneous conversations, each limited to
+   30 seconds. It cancels outstanding operations on window destruction.
 
-The application sends a second, synchronous message back to that receiver:
+Each message is one UTF-16LE write without a BOM or terminating NUL. In the
+table, `\n` represents one LF. Commands fit in 64 UTF-16 code units. Replies
+fit in 32,894, including the header. Reject partial messages, odd byte counts,
+embedded NULs, invalid UTF-16 and unexpected replies. The smaller startup
+diagnostic limit applies only to the [supervised protocol](#supervised-protocol-1).
 
-* Message: `WM_COPYDATA`.
-* `wParam`: the responding application HWND.
-* `COPYDATASTRUCT.dwData`: the request's cookie, echoed unchanged.
-* `COPYDATASTRUCT.cbData`: the UTF-16 string's byte count, including its NUL.
-* `COPYDATASTRUCT.lpData`: the string, without embedded NUL characters.
+| Command | Reply | Meaning |
+| --- | --- | --- |
+| `get-profile` | `profile\nrecovered: no\nsource: <path>` | Resolved editable TOML path. A recovered dock reports `yes` and still names the original file. |
+| `get-restart-arguments` | `restart-arguments\narguments: <text>` | Exact argument tail, possibly empty, up to 32,766 UTF-16 code units. |
+| `shutdown` | `closing` or `refused` | The dock reports whether it queued a normal close on its UI thread. The conversation ends. |
+| Unknown command | `unsupported` | The dock ends this conversation. |
 
-The maximum payload is 32,767 UTF-16 code units including the terminating NUL.
-An empty response is valid. The receiver matches the window, process and cookie,
-validates the byte count and terminator, and copies the text before returning
-`TRUE`. The application returns `1` from the original request after an accepted
-reply, or `-1` if the reply failed. An unsupported request normally returns `0`.
+A controller must wait for the pinned process to exit before replacing its
+files, even after `closing`. If a reply is lost, check the process before
+deciding what closed. `Launcher --stop` targets docks running from that
+same executable path. Ordinary Setup and maintenance use the pipe too.
+Elevated maintenance can run under another logon. It sends `WM_CLOSE` directly
+to each reverified window and waits for exit. It never requests profile
+data through that close operation.
 
-These cross-process sends use timeouts. Windows does not enforce the timeout
-when a window shares the caller's input queue. The query deliberately omits
-`SMTO_BLOCK`: the requesting thread must dispatch the reverse sent message while waiting inside
-its original send. No text or pointer is returned through `LRESULT`, and the
-receiver never retains the system-owned `WM_COPYDATA` buffer.
+## Restart arguments
 
-Query and response run between the ordinary application and ordinary setup
-wizard. The elevated file worker does not receive replies or launch programs.
-The window/cookie checks associate a reply with its outstanding query; they are
-not a security boundary against other processes running as the same user.
-
-## Application policy
-
-The shared request name for restart arguments is
-`Dlugosz.RestartArguments.v1`. Its response is the complete synthesized argument
-string, **without the executable name**. The updater chooses the replacement
-executable. The transport does not parse or alter this string.
+The response excludes the executable name. The updater chooses the replacement
+executable. The transport preserves the final field verbatim.
 
 Launcher configures its response after successful initialization. It includes
 the resolved absolute `--config` path when the configuration was explicitly

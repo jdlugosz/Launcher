@@ -40,7 +40,7 @@ import jmd.updater;
 #include "launcher/launch.hpp"
 #include "win32/ordinal.hpp"
 #include "launcher_resource.h"
-#include "win32/window_text_reply.hpp"
+#include "win32/command_argument.hpp"
 
 namespace launcher {
 namespace {

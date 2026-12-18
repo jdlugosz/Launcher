@@ -13,6 +13,7 @@ import std;
 #endif
 
 #include "window_impl.hpp"
+#include "win32/command_argument.hpp"
 #include "application_text.hpp"
 #include "launcher/adobe_cc.hpp"
 #include "launcher/jmd_files.hpp"
@@ -38,20 +39,10 @@ constexpr std::uint64_t kLaunchRevealGraceMs = 2000;
 
 constexpr wchar_t kWindowClass[] = L"Launcher.DrawingPrototype.Window";
 
-struct HandleCloser final {
-    void operator()(void* handle) const noexcept
-    {
-        if (handle != nullptr && handle != INVALID_HANDLE_VALUE) {
-            CloseHandle(handle);
-        }
-    }
-};
-using ProcessHandle = std::unique_ptr<void, HandleCloser>;
-
 struct OwnedWindow final {
     HWND window{};
     DWORD process_id{};
-    ProcessHandle process;
+    jmd::OwnedHandle process;
 };
 
 struct StopContext final {
@@ -73,7 +64,7 @@ BOOL CALLBACK find_owned_window(HWND window, LPARAM parameter)
     if (process_id == 0 || process_id == GetCurrentProcessId()) {
         return TRUE;
     }
-    ProcessHandle process(OpenProcess(
+    auto process = jmd::hold(OpenProcess(
         PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, process_id));
     if (!process) {
         context.inspection_failed = true;
@@ -112,6 +103,11 @@ Window::~Window() = default;
 HRESULT Window::initialize(bool smoke_test, bool test_ui, bool restart_pending, bool report_runtime_errors, bool monitor_startup)
 {
     return impl_->initialize(smoke_test, test_ui, restart_pending, report_runtime_errors, monitor_startup);
+}
+
+void Window::enable_instance_requests(bool recovered)
+{
+    impl_->enable_instance_requests(recovered);
 }
 
 void Window::show_recovery(const launcher::ConfigError& error)
@@ -181,9 +177,9 @@ int Window::stop_owned_instances(const std::filesystem::path& executable, Log& l
     }
     bool success = true;
     for (const auto& owned : context.windows) {
-        DWORD_PTR ignored = 0;
-        if (SendMessageTimeoutW(owned.window, WM_CLOSE, 0, 0,
-                SMTO_ABORTIFHUNG | SMTO_BLOCK, 2000, &ignored) == 0) {
+        try {
+            launcher::InstanceConnection(owned.window, owned.process_id, 2000).shutdown();
+        } catch (const std::exception&) {
             if (WaitForSingleObject(owned.process.get(), 0) != WAIT_OBJECT_0) {
                 log.write("Stop failed: launcher did not accept graceful close.");
                 success = false;
@@ -386,7 +382,6 @@ HRESULT Window::Impl::initialize(bool smoke_test, bool test_ui, bool restart_pen
         ", grid=", layout_.columns, "x",
         layout_.rows, ", icon-count=",
         icons_.size(), ".");
-    configure_restart_arguments();
     if (!smoke_mode_ && !configuration_.grid.icon_size_dip) {
         taskbar_created_message_ = RegisterWindowMessageW(L"TaskbarCreated");
         connect_desktop_icon_events();
@@ -648,7 +643,7 @@ void Window::Impl::restore_from_taskbar()
     log_.write("Launcher restored from the taskbar.");
 }
 
-void Window::Impl::configure_restart_arguments()
+void Window::Impl::enable_instance_requests(bool recovered)
 {
     std::wstring arguments;
     if (files_.explicitly_named()) { arguments = L"--config " + win32::quote_command_argument(config_path_.wstring()); }
@@ -661,7 +656,7 @@ void Window::Impl::configure_restart_arguments()
 #endif
     // Both menu Restart and external updaters use this same normalized
     // argument text. Temporary restart handles and one-shot modes stay out.
-    restart_arguments_reply_.emplace(win32::restart_arguments_request, std::move(arguments));
+    instance_service_.emplace(window_, std::move(arguments), launcher::InstanceProfile{config_path_.native(), recovered});
 }
 
 void Window::Impl::watch_configuration()
@@ -705,9 +700,9 @@ void Window::Impl::process_reloads()
 
 void Window::Impl::start_restart()
 {
-    if (restart_worker_.joinable()) { return; }
+    if (!instance_service_ || restart_worker_.joinable())  return;
     const auto executable = jmd::module_filename();
-    const std::wstring arguments(restart_arguments_reply_->response());
+    const std::wstring arguments(instance_service_->restart_arguments());
     const auto completion = std::make_shared<RestartCompletion>();
     // BackgroundLifetime outlives Impl, and Window joins this jthread
     // before that owner can close the shared event. No HWND crosses here.
@@ -807,9 +802,7 @@ LRESULT Window::Impl::message(UINT message, WPARAM word, LPARAM parameter)
         schedule_display_refresh();
         return 0;
     }
-    if (restart_arguments_reply_) {
-        if (const auto reply = restart_arguments_reply_->handle(window_, message, word, parameter)) { return *reply; }
-    }
+    if (instance_service_ && instance_service_->handle(message, word, parameter))  return 0;
     if (message == WM_INITMENUPOPUP) {
         const auto popup = reinterpret_cast<HMENU>(word);
         if (active_version_menu_) {
@@ -1119,6 +1112,7 @@ LRESULT Window::Impl::message(UINT message, WPARAM word, LPARAM parameter)
         DestroyWindow(window_);
         return 0;
     case WM_DESTROY:
+        instance_service_.reset();
         settings_watcher_.reset();
         ambient_.hide();
         desktop_icon_events_.reset();

@@ -249,7 +249,7 @@ Check (($closeState.Closed -join ',') -ceq '101' -and $closeState.Disposed.Count
 Reset-CloseFixture; $closeState.NewProcess = New-CloseRecord 104 $closeExe
 Fails { Stop-LauncherUninstallProcesses @closeOptions } 'Uninstall ignored a new instance after graceful shutdown.'
 
-# Real disposable Launcher windows prove that WM_CLOSE waits for exit before
+# Real disposable Launcher windows prove that graceful shutdown waits for exit before
 # removing the executable, while keeping each selected configuration/runtime.
 $nativeInstall = Join-Path $run 'Native graceful uninstall'
 [void][IO.Directory]::CreateDirectory($nativeInstall)

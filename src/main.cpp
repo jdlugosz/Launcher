@@ -355,6 +355,7 @@ int LauncherApplication::run_dock(
     }
     if (arguments.smoke_test) { return SUCCEEDED(window.smoke_test()) ? 0 : 1; }
 
+    window.enable_instance_requests(recovery_ && recovery_->problem().has_value());
     if (handoff_.delay_reveal() && !handoff_.updating())  finish_delayed_reveal(window, default_drawer);
     window.enable_snapshot_hotkey();
     if (!handoff_.updating())  finish_profile_startup(window);

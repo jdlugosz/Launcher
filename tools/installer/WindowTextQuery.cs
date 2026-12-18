@@ -1,142 +1,183 @@
 // Launcher (support tools) - tools/installer/WindowTextQuery.cs
 // <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
 
-using System;
-using System.ComponentModel;
-using System.IO;
-using System.Runtime.InteropServices;
-using System.Security.Cryptography;
-using System.Windows.Forms;
+// Setup and the Updater maintenance manifest use this filename. Keep the
+// client usable from Windows PowerShell 5.1 and PowerShell 7.
+namespace LauncherSetup {
+    using System;
+    using System.ComponentModel;
+    using System.Diagnostics;
+    using System.Globalization;
+    using System.IO;
+    using System.IO.Pipes;
+    using System.Runtime.InteropServices;
+    using System.Security.Principal;
+    using System.Text;
+    using System.Threading;
+    using Microsoft.Win32.SafeHandles;
 
-namespace Dlugosz.Win32 {
-    // This transport has no application-specific message names or text format.
-    // The receiver HWND and cookie belong to this call only; the target replies
-    // synchronously with WM_COPYDATA before returning from the registered query.
-    public static class WindowTextQuery {
-        const int CopyDataMessage = 0x004a;
-        const uint AbortIfHung = 0x0002, ErrorOnExit = 0x0020;
-        const uint MaximumTextBytes = 32767 * 2;
+    public sealed class InstanceProfile {
+        public string Path { get; internal set; }
+        public bool Recovered { get; internal set; }
+    }
+
+    // The caller pins the process throughout discovery, query and shutdown.
+    // Issue requests sequentially. The deadline covers the whole conversation.
+    public sealed class InstancePipe : IDisposable {
+        const int RecordBytes = 2 * (32766 + 128);
+        static readonly Encoding Utf16 = new UnicodeEncoding(false, false, true);
+        static int sequence;
+        readonly Stopwatch elapsed = Stopwatch.StartNew();
+        readonly int timeout;
+        readonly NamedPipeServerStream pipe;
+        readonly SafePipeHandle handle;
+
+        public InstancePipe(IntPtr window, int processId, int timeoutMs) {
+            if (timeoutMs < 1 || timeoutMs > 30000)
+                throw new ArgumentOutOfRangeException("timeoutMs", "Expected 1 through 30000 milliseconds.");
+            timeout = timeoutMs;
+            CheckWindow(window, processId);
+            int controller = GetCurrentProcessId();
+            uint serial = unchecked((uint)Interlocked.Increment(ref sequence));
+            if (serial == 0) serial = unchecked((uint)Interlocked.Increment(ref sequence));
+            string name = String.Format(CultureInfo.InvariantCulture, @"\\.\pipe\Launcher-{0}-{1}-{2}",
+                                        controller, processId, serial);
+            handle = Listen(name);
+            try {
+                pipe = new NamedPipeServerStream(PipeDirection.InOut, true, false, handle);
+                uint message = RegisterWindowMessage("Dlugosz.Launcher.Connect.v1");
+                if (message == 0 || !PostMessage(window, message, new IntPtr(controller), new IntPtr(unchecked((int)serial))))
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), "Cannot invite the running Launcher.");
+                Complete(pipe.BeginWaitForConnection(null, null), pipe.EndWaitForConnection);
+                int peer;
+                if (!GetNamedPipeClientProcessId(handle, out peer) || peer != processId)
+                    throw new InvalidDataException("Unexpected Launcher pipe client.");
+                CheckWindow(window, processId);
+                pipe.ReadMode = PipeTransmissionMode.Message;
+            } catch {
+                Dispose();
+                throw;
+            }
+        }
+
+        public string ReadRestartArguments() {
+            string arguments = Exchange("get-restart-arguments", "restart-arguments\narguments: ");
+            if (arguments.Length > 32766) throw new InvalidDataException("Restart arguments too long.");
+            return arguments;
+        }
+
+        public InstanceProfile ReadProfile() {
+            string reply = Exchange("get-profile", "profile\nrecovered: ");
+            const string source = "\nsource: ";
+            int field = reply.IndexOf(source, StringComparison.Ordinal);
+            if (field < 0) throw new InvalidDataException("Missing profile source.");
+            string state = reply.Substring(0, field), path = reply.Substring(field + source.Length);
+            if ((state != "yes" && state != "no") || path.Length == 0 || path.Length > 32767 ||
+                    path.Contains("\r") || path.Contains("\n")) throw new InvalidDataException("Invalid profile.");
+            return new InstanceProfile { Path = path, Recovered = state == "yes" };
+        }
+
+        public void Shutdown() {
+            if (Exchange("shutdown", "closing").Length != 0)
+                throw new InvalidDataException("Invalid shutdown reply.");
+        }
+
+        string Exchange(string command, string header) {
+            if (elapsed.ElapsedMilliseconds >= timeout) throw Expired();
+            byte[] request = Utf16.GetBytes(command);
+            Complete(pipe.BeginWrite(request, 0, request.Length, null, null), pipe.EndWrite);
+            byte[] bytes = new byte[RecordBytes];
+            int count = 0;
+            Complete(pipe.BeginRead(bytes, 0, bytes.Length, null, null), delegate(IAsyncResult op) { count = pipe.EndRead(op); });
+            if (count == 0 || count % 2 != 0 || !pipe.IsMessageComplete)
+                throw new InvalidDataException("Incomplete or oversized Launcher reply.");
+            string reply = Utf16.GetString(bytes, 0, count);
+            if (!reply.StartsWith(header, StringComparison.Ordinal) || reply.IndexOf('\0') >= 0)
+                throw new InvalidDataException("Unexpected Launcher reply.");
+            return reply.Substring(header.Length);
+        }
+
+        static TimeoutException Expired() { return new TimeoutException("Launcher pipe request timed out."); }
+
+        void Complete(IAsyncResult operation, Action<IAsyncResult> end) {
+            int remaining = (int)Math.Max(0, timeout - elapsed.ElapsedMilliseconds);
+            if (operation.IsCompleted || operation.AsyncWaitHandle.WaitOne(remaining)) {
+                end(operation);
+                return;
+            }
+            // Just one outstanding operation. Drain it even when completion
+            // races cancellation, before disposing the pipe and its buffers.
+            CancelIoEx(handle, IntPtr.Zero);
+            try { end(operation); } catch (IOException) {} catch (OperationCanceledException) {}
+            throw Expired();
+        }
+
+        public void Dispose() {
+            if (pipe != null) pipe.Dispose();
+            else handle.Dispose();
+        }
+
+        static void CheckWindow(IntPtr window, int expected) {
+            int actual;
+            if (expected <= 0 || GetWindowThreadProcessId(window, out actual) == 0 || actual != expected)
+                throw new InvalidOperationException("Launcher window belongs to a different process than expected.");
+        }
+
+        [DllImport("advapi32.dll", SetLastError=true)]
+        static extern bool GetTokenInformation(IntPtr token, int info, IntPtr groups, int capacity, out int size);
+
+        static string LogonSid() {
+            // WindowsIdentity.Groups omits the logon SID. TokenLogonSid returns
+            // a TOKEN_GROUPS containing exactly one aligned SID_AND_ATTRIBUTES.
+            const int TokenLogonSid = 28;
+            using (WindowsIdentity identity = WindowsIdentity.GetCurrent()) {
+                int size;
+                GetTokenInformation(identity.Token, TokenLogonSid, IntPtr.Zero, 0, out size);
+                if (size <= 0) throw new Win32Exception(Marshal.GetLastWin32Error());
+                IntPtr groups = Marshal.AllocHGlobal(size);
+                try {
+                    if (!GetTokenInformation(identity.Token, TokenLogonSid, groups, size, out size))
+                        throw new Win32Exception(Marshal.GetLastWin32Error());
+                    if (Marshal.ReadInt32(groups) != 1) throw new InvalidOperationException("Expected a single logon SID.");
+                    return new SecurityIdentifier(Marshal.ReadIntPtr(groups, IntPtr.Size)).Value;
+                } finally { Marshal.FreeHGlobal(groups); }
+            }
+        }
+
+        // Create the first local instance with the same logon ACL as Pipewright.
+        // The older .NET Framework pipe constructor lacks the local-only flag.
+        static SafePipeHandle Listen(string name) {
+            const uint Duplex = 3, FirstInstance = 0x80000, Overlapped = 0x40000000;
+            const uint Messages = 4, ReadMessages = 2, RejectRemote = 8;
+            SecurityAttributes security = new SecurityAttributes();
+            security.Length = Marshal.SizeOf(security);
+            if (!ConvertStringSecurityDescriptorToSecurityDescriptor("D:P(A;;GRGW;;;" + LogonSid() + ")",
+                    1, out security.Descriptor, IntPtr.Zero))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "Cannot restrict Launcher pipe access.");
+            try {
+                SafePipeHandle result = CreateNamedPipe(name, Duplex | FirstInstance | Overlapped,
+                    Messages | ReadMessages | RejectRemote, 1, 16384, 16384, 0, ref security);
+                if (result.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error(), "Cannot open the Launcher pipe.");
+                return result;
+            } finally { LocalFree(security.Descriptor); }
+        }
 
         [StructLayout(LayoutKind.Sequential)]
-        struct CopyData {
-            public IntPtr Cookie;
-            public uint ByteCount;
-            public IntPtr Data;
-        }
-
-        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        struct SecurityAttributes { public int Length; public IntPtr Descriptor; public int Inherit; }
+        [DllImport("kernel32.dll")] static extern int GetCurrentProcessId();
+        [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr pointer);
+        [DllImport("kernel32.dll")] static extern bool CancelIoEx(SafePipeHandle pipe, IntPtr operation);
+        [DllImport("kernel32.dll")] static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe, out int pid);
+        [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+        static extern SafePipeHandle CreateNamedPipe(string name, uint access, uint mode, int instances,
+            int output, int input, int timeout, ref SecurityAttributes security);
+        [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+        static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string sddl, uint revision,
+            out IntPtr descriptor, IntPtr size);
+        [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
         static extern uint RegisterWindowMessage(string name);
-        [DllImport("user32.dll", SetLastError = true)]
-        static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr word, IntPtr data, uint flags, uint milliseconds, out IntPtr result);
-        [DllImport("user32.dll")]
-        static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
-        [DllImport("user32.dll")]
-        static extern bool IsWindow(IntPtr window);
-        [DllImport("kernel32.dll")]
-        static extern void SetLastError(uint error);
-
-        static bool HasOwner(IntPtr window, uint process) {
-            uint actual;
-            return IsWindow(window) && GetWindowThreadProcessId(window, out actual) != 0 && actual == process;
-        }
-
-        static IntPtr NewCookie() {
-            byte[] bytes = new byte[IntPtr.Size];
-            using (RandomNumberGenerator random = RandomNumberGenerator.Create()) {
-                for (;;) {
-                    random.GetBytes(bytes);
-                    IntPtr cookie = IntPtr.Size == 8 ? new IntPtr(BitConverter.ToInt64(bytes, 0)) : new IntPtr(BitConverter.ToInt32(bytes, 0));
-                    if (cookie != IntPtr.Zero) return cookie;
-                }
-            }
-        }
-
-        sealed class ReplyWindow : NativeWindow, IDisposable {
-            readonly IntPtr target, cookie;
-            readonly uint process;
-            public bool Received { get; private set; }
-            public string Text { get; private set; }
-            public Exception Failure { get; private set; }
-
-            public ReplyWindow(IntPtr target, uint process, IntPtr cookie) {
-                this.target = target; this.process = process; this.cookie = cookie;
-                CreateParams parameters = new CreateParams();
-                parameters.Parent = new IntPtr(-3); // HWND_MESSAGE: temporary, never visible.
-                CreateHandle(parameters);
-            }
-
-            protected override void WndProc(ref Message message) {
-                if (message.Msg != CopyDataMessage) { base.WndProc(ref message); return; }
-                message.Result = IntPtr.Zero;
-                if (Received || Failure != null || message.WParam != target || !HasOwner(target, process)) return;
-                try {
-                    if (message.LParam == IntPtr.Zero) throw new InvalidDataException("The text response has no COPYDATASTRUCT.");
-                    CopyData data = (CopyData)Marshal.PtrToStructure(message.LParam, typeof(CopyData));
-                    if (data.Cookie != cookie) return;
-                    if (data.ByteCount < 2 || data.ByteCount > MaximumTextBytes || (data.ByteCount & 1) != 0 || data.Data == IntPtr.Zero) {
-                        throw new InvalidDataException("The text response has an invalid UTF-16 byte count or buffer.");
-                    }
-                    char[] characters = new char[data.ByteCount / 2];
-                    Marshal.Copy(data.Data, characters, 0, characters.Length);
-                    if (characters[characters.Length - 1] != '\0' || Array.IndexOf(characters, '\0') != characters.Length - 1) {
-                        throw new InvalidDataException("The text response must have exactly one terminal NUL.");
-                    }
-                    // WM_COPYDATA owns its buffer only until this callback returns.
-                    Text = new string(characters, 0, characters.Length - 1);
-                    Received = true;
-                    message.Result = new IntPtr(1);
-                } catch (Exception error) {
-                    // Never unwind a managed exception through the native window procedure.
-                    Failure = error;
-                    message.Result = IntPtr.Zero;
-                }
-            }
-
-            public void Dispose() { DestroyHandle(); }
-        }
-
-        public static string Read(IntPtr target, string requestName, int timeoutMs) {
-            return ReadCore(target, requestName, timeoutMs, null);
-        }
-
-        public static string Read(IntPtr target, string requestName, int timeoutMs, int expectedProcessId) {
-            if (expectedProcessId <= 0) throw new ArgumentOutOfRangeException("expectedProcessId", "A positive expected process ID is required.");
-            return ReadCore(target, requestName, timeoutMs, (uint)expectedProcessId);
-        }
-
-        static string ReadCore(IntPtr target, string requestName, int timeoutMs, uint? expectedProcessId) {
-            if (target == IntPtr.Zero) throw new ArgumentException("A target window is required.", "target");
-            if (String.IsNullOrEmpty(requestName) || requestName.IndexOf('\0') >= 0 || requestName.Length > 255) {
-                throw new ArgumentException("A registered message name of 1 through 255 characters is required.", "requestName");
-            }
-            if (timeoutMs < 1 || timeoutMs > 30000) throw new ArgumentOutOfRangeException("timeoutMs", "The query timeout must be 1 through 30000 milliseconds.");
-            uint process;
-            if (!IsWindow(target) || GetWindowThreadProcessId(target, out process) == 0) {
-                throw new InvalidOperationException("The target window no longer exists.");
-            }
-            if (expectedProcessId.HasValue && process != expectedProcessId.Value) {
-                throw new InvalidOperationException("The target window belongs to a different process than expected.");
-            }
-            uint request = RegisterWindowMessage(requestName);
-            if (request == 0) throw new Win32Exception(Marshal.GetLastWin32Error(), "Cannot register the window text query.");
-            IntPtr cookie = NewCookie();
-            using (ReplyWindow receiver = new ReplyWindow(target, process, cookie)) {
-                IntPtr result;
-                SetLastError(0);
-                // Deliberately omit SMTO_BLOCK: the reverse sent message must be
-                // dispatched on this thread while this outer SendMessage waits.
-                IntPtr completed = SendMessageTimeout(target, request, receiver.Handle, cookie, AbortIfHung | ErrorOnExit, (uint)timeoutMs, out result);
-                int error = Marshal.GetLastWin32Error();
-                if (!HasOwner(target, process)) throw new InvalidOperationException("The target window was destroyed or replaced during the query.");
-                if (completed == IntPtr.Zero) {
-                    if (error == 0 || error == 1460) throw new TimeoutException("The target window did not finish the text query before the timeout.");
-                    throw new Win32Exception(error, "Cannot query text from the target window.");
-                }
-                if (receiver.Failure != null) throw new InvalidDataException("The target window returned an invalid text response.", receiver.Failure);
-                if (receiver.Received) return receiver.Text;
-                if (result == IntPtr.Zero) throw new NotSupportedException("The target window does not support this text query.");
-                throw new InvalidOperationException("The target window acknowledged the text query without returning a matching response.");
-            }
-        }
+        [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+        static extern bool PostMessage(IntPtr window, uint message, IntPtr word, IntPtr data);
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out int pid);
     }
 }

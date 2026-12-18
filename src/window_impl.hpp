@@ -46,7 +46,7 @@ import launcher.icons;
 #include "launcher/settings.hpp"
 #include "launcher/shell_context_menu.hpp"
 #include "launcher/version_discovery_runtime.hpp"
-#include "win32/window_text_reply.hpp"
+#include "launcher/instance_pipe.hpp"
 
 namespace launcher {
 class PopupMenuDrawing;
@@ -256,6 +256,7 @@ public:
     ~Impl();
     HRESULT initialize(bool smoke_test, bool test_ui, bool restart_pending, bool report_runtime_errors, bool monitor_startup);
     void show_pending_runtime_error();
+    void enable_instance_requests(bool recovered);
     void show_recovery(const launcher::ConfigError& error);
     void reveal_after_restart();
     void reveal_from_launch();
@@ -337,7 +338,6 @@ private:
     void set_interaction_hold(bool hold);
     void hide_to_taskbar();
     void restore_from_taskbar();
-    void configure_restart_arguments();
     void watch_configuration();
     void start_restart();
     void finish_restart();
@@ -641,7 +641,7 @@ private:
     bool settings_reload_pending_ = false;
     std::shared_ptr<RestartCompletion> restart_completion_;
     std::jthread restart_worker_;
-    std::optional<win32::WindowTextReply> restart_arguments_reply_;
+    std::optional<launcher::InstanceService> instance_service_;
     bool test_ui_mode_ = false;
     bool diagnostics_enabled_ = false;
     bool diagnostics_reported_ = false;

@@ -138,7 +138,7 @@ function Stop-LauncherUninstallProcesses {
         [scriptblock]$MetadataReader = { param($Path) [Diagnostics.FileVersionInfo]::GetVersionInfo($Path) })
     $install = Assert-LauncherMaintenanceDirectory $Directory
     # The installer already validates every target and pins its process identity
-    # before sending WM_CLOSE, then waits for actual process exit. Reuse that
+    # before requesting shutdown, then waits for actual process exit. Reuse that
     # path without reading Startup or another profile merely to stop this copy.
     $discovery = Get-LauncherMaintenanceProcessDiscovery $install $ProcessReader $MetadataReader
     $result = Stop-LauncherInstallationProcesses -Discovery $discovery -PackageDirectory $install -DestinationDirectory $install `

@@ -16,7 +16,7 @@ import std;
 #endif
 
 #include "launcher/restart.hpp"
-#include "win32/window_text_reply.hpp"
+#include "win32/command_argument.hpp"
 
 #include <tlhelp32.h>
 

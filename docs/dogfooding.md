@@ -125,6 +125,22 @@ PIDs, and the same restart strings including duplicates. An implicit default
 configuration has no `--config` argument. Check the new processes' File versions
 with `Get-Process -Id <pid>` and `MainModule.FileVersionInfo.FileVersion`.
 
+To check the exact editable TOML even for the default dock, query the verified
+process over its [instance pipe](windows-relaunch.md#contacting-a-running-dock).
+The returned `Recovered` flag identifies a dock using its last working copy.
+
+```powershell
+foreach ($entry in Read-DogfoodInstances) {
+    $dock = [LauncherSetup.RunningProcess]::Pin($entry.ProcessId)
+    if (!$dock) { continue }
+    try {
+        if ($dock.Path -ine $active -or $dock.CreationTimeUtc.ToString('o') -cne $entry.CreationTimeUtc) { continue }
+        $pipe = [LauncherSetup.InstancePipe]::new($dock.MainWindow, $dock.ProcessId, 5000)
+        try { $pipe.ReadProfile() } finally { $pipe.Dispose() }
+    } finally { $dock.Dispose() }
+}
+```
+
 ## Check the Setup review
 
 Development acceptance preserves the Windows uninstall registration, Setup's

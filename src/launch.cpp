@@ -33,7 +33,7 @@ import std;
 #include "launcher/jmd_com.hpp"
 #include "launcher/jmd_files.hpp"
 #include "win32/ordinal.hpp"
-#include "win32/window_text_reply.hpp"
+#include "win32/command_argument.hpp"
 
 namespace launcher {
 namespace {

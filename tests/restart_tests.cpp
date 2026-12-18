@@ -33,7 +33,8 @@ import jmd.pipe;
 #include "../src/startup_handoff.hpp"
 #include "../src/startup_diagnostic.hpp"
 #include "launcher/settings.hpp"
-#include "win32/window_text_reply.hpp"
+#include "launcher/instance_pipe.hpp"
+#include "win32/command_argument.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -41,6 +42,12 @@ import jmd.pipe;
 #include <commctrl.h>
 
 namespace {
+
+launcher::InstanceConnection connect_to(HWND window) {
+    DWORD pid = 0;
+    REQUIRE(GetWindowThreadProcessId(window, &pid));
+    return launcher::InstanceConnection(window, pid);
+}
 
 struct TestHandle final {
     HANDLE value = nullptr;
@@ -793,7 +800,13 @@ items = [{ label = 'Folder', icon = { stock = 'folder' } }]
         REQUIRE(receive(session.channel.get(), 15000) == L"ready");
         const HWND window = process_window(session.process.information.dwProcessId, L"Launcher.DrawingPrototype.Window");
         REQUIRE(responsive(window));
-        REQUIRE(PostMessageW(window, WM_CLOSE, 0, 0));
+        auto control = connect_to(window);
+        const auto profile = control.profile();
+        CHECK(profile.path == fixture.configuration.native());
+        CHECK_FALSE(profile.recovered);
+        CHECK(control.restart_arguments() ==
+            L"--config " + win32::quote_command_argument(fixture.configuration.native()) + L" --test-ui");
+        control.shutdown();
         REQUIRE(WaitForSingleObject(session.process.information.hProcess, 5000) == WAIT_OBJECT_0);
         DWORD exit = 99;
         REQUIRE(GetExitCodeProcess(session.process.information.hProcess, &exit));
@@ -914,7 +927,11 @@ items = []
         REQUIRE(PostMessageW(dialog, TDM_CLICK_BUTTON, 100, 0));
         REQUIRE(WaitForSingleObject(edited.value, 5000) == WAIT_OBJECT_0);
         REQUIRE(responsive(dock));
-        CHECK(win32::query_window_text(dock, win32::restart_arguments_request) ==
+        auto connection = connect_to(dock);
+        const auto profile = connection.profile();
+        CHECK(profile.path == fixture.configuration.native());
+        CHECK(profile.recovered);
+        CHECK(connection.restart_arguments() ==
             L"--config " + win32::quote_command_argument(fixture.configuration.wstring()) + L" --test-ui");
         CHECK(fixture.read() == broken);
         CHECK(snapshot() == original);
@@ -978,8 +995,7 @@ items = [{ label = 'Folder', icon = { stock = 'folder' } }]
     }
     REQUIRE(visible);
     const auto expected_arguments = L"--config " + win32::quote_command_argument(fixture.configuration.wstring()) + L" --test-ui";
-    CHECK(win32::query_window_text(process_window(receipt.child, L"Launcher.DrawingPrototype.Window"),
-        win32::restart_arguments_request) == expected_arguments);
+    CHECK(connect_to(process_window(receipt.child, L"Launcher.DrawingPrototype.Window")).restart_arguments() == expected_arguments);
     REQUIRE(fixture.read() == source);
     REQUIRE(PostMessageW(process_window(receipt.child, L"Launcher.DrawingPrototype.Window"), WM_CLOSE, 0, 0));
     REQUIRE(WaitForSingleObject(session.child.value, 5000) == WAIT_OBJECT_0);
@@ -1062,7 +1078,7 @@ items = [{ label = 'Folder', icon = { stock = 'folder' } }]
     const auto replacement = session.successors.front();
     const HWND current = wait_for_window(GetProcessId(replacement), dock);
     REQUIRE(current);
-    CHECK(win32::query_window_text(current, win32::restart_arguments_request) ==
+    CHECK(connect_to(current).restart_arguments() ==
         L"--config " + win32::quote_command_argument(fixture.configuration.wstring()) + L" --test-ui");
 
     // The last save disabled watching. A subsequent edit must wait for manual reload.
@@ -1127,7 +1143,7 @@ thickness = 2.0
     REQUIRE(IsWindowVisible(original));
     REQUIRE(responsive(original));
     const auto expected_arguments = L"--config " + win32::quote_command_argument(fixture.configuration.wstring()) + L" --test-ui";
-    CHECK(win32::query_window_text(original, win32::restart_arguments_request) == expected_arguments);
+    CHECK(connect_to(original).restart_arguments() == expected_arguments);
     DEVMODEW display{};
     display.dmSize = static_cast<WORD>(sizeof(display));
     REQUIRE(EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &display));
@@ -1151,7 +1167,7 @@ thickness = 2.0
     REQUIRE(process_window(receipt.child, L"Launcher.DrawingPrototype.Window") == original);
     REQUIRE(IsWindowVisible(original));
     REQUIRE(responsive(original));
-    CHECK(win32::query_window_text(original, win32::restart_arguments_request) == expected_arguments);
+    CHECK(connect_to(original).restart_arguments() == expected_arguments);
     session.find_successors();
     CHECK(session.successors.empty());
     REQUIRE(PostMessageW(original, WM_CLOSE, 0, 0));
@@ -1320,7 +1336,7 @@ items = [{ label = 'Folder', icon = { stock = 'folder' } }]
     const HWND independent = wait_for_window(explicit_config);
     REQUIRE(independent != nullptr);
     REQUIRE(independent != original);
-    CHECK(win32::query_window_text(independent, win32::restart_arguments_request) ==
+    CHECK(connect_to(independent).restart_arguments() ==
         L"--config " + win32::quote_command_argument(fixture.configuration.wstring()));
     close(explicit_config, independent);
     close(owner, original);

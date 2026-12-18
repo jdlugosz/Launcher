@@ -9,7 +9,7 @@
 
 function Initialize-LauncherLifecycleNative {
     if ('LauncherSetup.RunningProcess' -as [type]) { return }
-    Add-Type @'
+    $definitions = @'
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -178,6 +178,22 @@ namespace LauncherSetup {
             }
         }
         public bool IsRunning { get { return WaitForSingleObject(handle, 0) == 0x102; } }
+        // An elevated file worker can run under another logon. Keep it out
+        // of the user's pipe. It only requests close on a reverified window.
+        static bool Elevated() {
+            using (WindowsIdentity identity = WindowsIdentity.GetCurrent()) {
+                return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+            }
+        }
+        void RequestClose(IntPtr window, int remaining) {
+            if (Elevated()) {
+                IntPtr ignored;
+                if (SendMessageTimeout(window, 0x10, IntPtr.Zero, IntPtr.Zero, 3, (uint)remaining, out ignored) == IntPtr.Zero)
+                    throw new InvalidOperationException("Launcher did not accept a graceful close.");
+            } else {
+                using (InstancePipe connection = new InstancePipe(window, ProcessId, remaining)) connection.Shutdown();
+            }
+        }
         public void Close(int timeout) {
             if (WaitForSingleObject(handle, 0) == 0) return;
             List<IntPtr> windows = MainWindows();
@@ -185,10 +201,10 @@ namespace LauncherSetup {
             foreach (IntPtr window in windows) {
                 int id; GetWindowThreadProcessId(window, out id);
                 if (id != ProcessId) continue;
-                IntPtr ignored; uint remaining = (uint)Math.Max(1, timeout - elapsed.ElapsedMilliseconds);
-                if (SendMessageTimeout(window, 0x10, IntPtr.Zero, IntPtr.Zero, 3, remaining, out ignored) == IntPtr.Zero &&
-                    WaitForSingleObject(handle, 0) != 0) {
-                    throw new InvalidOperationException("Launcher did not accept a graceful close; close it and try again.");
+                try { RequestClose(window, (int)Math.Max(1, timeout - elapsed.ElapsedMilliseconds)); }
+                catch {
+                    // The process may have exited between enumeration and the request.
+                    if (WaitForSingleObject(handle, 0) != 0) throw;
                 }
             }
             if (WaitForSingleObject(handle, (uint)Math.Max(0, timeout - elapsed.ElapsedMilliseconds)) != 0) {
@@ -199,6 +215,8 @@ namespace LauncherSetup {
     }
 }
 '@
+    $client = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'WindowTextQuery.cs'))
+    Add-Type -TypeDefinition ($definitions + [Environment]::NewLine + $client)
 }
 
 function Get-LauncherProcessCandidates {

@@ -497,16 +497,11 @@ function(launcher_use_windows_pch target)
         "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/include/launcher/windows_pch.hpp>")
 endfunction()
 
-add_library(WindowsMessaging STATIC src/window_text_reply.cpp)
-target_include_directories(WindowsMessaging PUBLIC include)
-target_link_libraries(WindowsMessaging PUBLIC LauncherOptions PRIVATE user32)
-launcher_use_std_module(WindowsMessaging)
-
-add_library(LauncherLaunch STATIC src/launch.cpp src/shell_context_menu.cpp src/restart.cpp src/startup_diagnostic.cpp
+add_library(LauncherLaunch STATIC src/launch.cpp src/shell_context_menu.cpp src/restart.cpp src/instance_pipe.cpp src/startup_diagnostic.cpp
     src/adobe_cc.cpp src/adobe_cc_registry.cpp
     src/target_version_cache.cpp src/target_versions.cpp src/target_version_source.cpp src/version_discovery.cpp src/version_discovery_runtime.cpp src/item_version_catalog.cpp src/filesystem_error_log.cpp src/filesystem_error_notice.cpp src/app_notification.cpp)
 target_include_directories(LauncherLaunch PUBLIC include)
-target_link_libraries(LauncherLaunch PUBLIC LauncherOptions WindowsMessaging PRIVATE LauncherCom LauncherCore shell32 ole32 advapi32 user32 version windowsapp runtimeobject)
+target_link_libraries(LauncherLaunch PUBLIC LauncherOptions PRIVATE LauncherCom LauncherCore shell32 ole32 advapi32 user32 version windowsapp runtimeobject)
 launcher_use_windows_pch(LauncherLaunch)
 launcher_use_std_module(LauncherLaunch)
 
@@ -753,7 +748,7 @@ set(ENV{TMPDIR} "$ENV{TEMP}")
     endforeach()
     add_dependencies(LauncherImageTests LauncherLaunchGuiProbe)
     add_executable(LauncherLaunchTests src/arguments.cpp tests/arguments_tests.cpp
-        tests/launch_native_tests.cpp tests/restart_tests.cpp tests/window_text_reply_tests.cpp tests/adobe_cc_tests.cpp tests/updater_settings_tests.cpp
+        tests/launch_native_tests.cpp tests/restart_tests.cpp tests/instance_pipe_tests.cpp tests/adobe_cc_tests.cpp tests/updater_settings_tests.cpp
         tests/adobe_cc_cache_tests.cpp tests/target_versions_tests.cpp tests/target_version_scan_tests.cpp tests/version_discovery_tests.cpp tests/version_discovery_runtime_tests.cpp tests/item_version_catalog_tests.cpp tests/filesystem_error_log_tests.cpp tests/filesystem_error_notice_tests.cpp tests/app_notification_tests.cpp)
     add_executable(LauncherAppNotificationProbe tests/app-notification-probe.cpp)
     target_link_libraries(LauncherAppNotificationProbe PRIVATE LauncherLaunch LauncherFileAccess windowsapp runtimeobject)
@@ -763,19 +758,19 @@ set(ENV{TMPDIR} "$ENV{TEMP}")
     target_link_libraries(LauncherRestartProbe PRIVATE LauncherLaunch shell32 user32)
     launcher_use_windows_pch(LauncherRestartProbe)
     launcher_use_std_module(LauncherRestartProbe)
-    add_executable(LauncherWindowTextReplyProbe tests/window_text_reply_probe.cpp)
-    target_link_libraries(LauncherWindowTextReplyProbe PRIVATE WindowsMessaging shell32)
-    launcher_use_windows_pch(LauncherWindowTextReplyProbe)
-    launcher_use_std_module(LauncherWindowTextReplyProbe)
+    add_executable(LauncherInstanceProbe tests/instance_probe.cpp)
+    target_link_libraries(LauncherInstanceProbe PRIVATE LauncherLaunch LauncherCore shell32)
+    launcher_use_windows_pch(LauncherInstanceProbe)
+    launcher_use_std_module(LauncherInstanceProbe)
     target_include_directories(LauncherLaunchTests PRIVATE include)
     target_link_libraries(LauncherLaunchTests PRIVATE LauncherCom LauncherLaunch LauncherCore Catch2::Catch2WithMain shell32 ole32 advapi32 uuid)
     launcher_use_windows_pch(LauncherLaunchTests)
     launcher_use_std_module(LauncherLaunchTests)
-    add_dependencies(LauncherLaunchTests LauncherLaunchGuiProbe LauncherLaunchConsoleProbe LauncherRestartProbe LauncherWindowTextReplyProbe Launcher)
-    add_test(NAME Launcher.WindowTextQuery COMMAND ${LAUNCHER_INSTALLER_CHECK} -NoProfile -STA -ExecutionPolicy Bypass
-        -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/window-text-query.ps1"
-        -Probe "$<TARGET_FILE:LauncherWindowTextReplyProbe>")
-    set_tests_properties(Launcher.WindowTextQuery PROPERTIES TIMEOUT 30)
+    add_dependencies(LauncherLaunchTests LauncherLaunchGuiProbe LauncherLaunchConsoleProbe LauncherRestartProbe LauncherInstanceProbe Launcher)
+    add_test(NAME Launcher.InstancePipe COMMAND ${LAUNCHER_INSTALLER_CHECK} -NoProfile -ExecutionPolicy Bypass
+        -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/instance-pipe.ps1"
+        -Probe "$<TARGET_FILE:LauncherInstanceProbe>")
+    set_tests_properties(Launcher.InstancePipe PROPERTIES TIMEOUT 30)
     # Explicit desktop acceptance helper; opens only uniquely owned fixture UI.
     # Keep it outside routine CTest so ordinary tests do not open Explorer.
     add_executable(LauncherExactFileUiProbe tests/exact-file-ui-probe.cpp)

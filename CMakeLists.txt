@@ -475,7 +475,9 @@ add_library(LauncherFileAccess STATIC src/file_access.cpp)
 target_include_directories(LauncherFileAccess PRIVATE include INTERFACE "${jmdlib_source}/include")
 target_link_libraries(LauncherFileAccess PUBLIC LauncherOptions)
 launcher_use_std_module(LauncherFileAccess)
-jmd_use_modules(LauncherFileAccess PUBLIC files files.watch)
+# files and updater (via process) both import jmd.handle. Give that module
+# one provider across the library and executable targets.
+jmd_use_modules(LauncherFileAccess PUBLIC files files.watch updater)
 
 find_package(tomlplusplus CONFIG REQUIRED)
 add_library(LauncherCore STATIC
@@ -559,7 +561,6 @@ add_executable(Launcher WIN32
 target_compile_definitions(Launcher PRIVATE
     LAUNCHER_UPDATER_BOOTSTRAP_ENABLED=${LAUNCHER_UPDATER_BOOTSTRAP_ENABLED}
     "LAUNCHER_UPDATER_INFO_URL=L\"${LAUNCHER_UPDATER_INFO_URL}\"")
-jmd_use_modules(Launcher updater)
 if(LAUNCHER_VERSION_TEST_HOOKS)
     set_target_properties(Launcher PROPERTIES OUTPUT_NAME LauncherVersionTest)
     target_sources(Launcher PRIVATE src/version_scenarios.cpp)

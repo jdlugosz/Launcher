@@ -6,10 +6,11 @@
 #ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
+import jmd.pipe;
 #else
 #include <algorithm>
 #include <array>
-#include <charconv>
+#include <format>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -19,166 +20,122 @@ import std;
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
+#include <jmd/pipe.hpp>
 #endif
 
-#include "launcher/restart.hpp"
+#include "launcher/jmd_files.hpp"
+#include "startup_handoff.hpp"
+#include "startup_diagnostic.hpp"
 #include "win32/window_text_reply.hpp"
 
 namespace launcher {
 namespace {
 
-struct Handle final {
-    HANDLE value = nullptr;
-    void close() noexcept { if (value && value != INVALID_HANDLE_VALUE) { CloseHandle(value); } value = nullptr; }
-    ~Handle() { close(); }
-};
-
 constexpr DWORD kRestartTimeoutMs = 15000;
-constexpr DWORD kDiagnosticBytes = 4096;
-constexpr auto diagnostic_capacity = kDiagnosticBytes / sizeof(wchar_t);
-constexpr std::wstring_view settings_prefix = L"settings\n";
-constexpr std::wstring_view startup_prefix = L"startup\n";
-constexpr std::wstring_view file_prefix = L"Settings file: ";
-constexpr std::wstring_view location_prefix = L"Settings location: ";
-constexpr std::wstring_view separator = L"\n\n";
 
-template<std::size_t Count>
-struct InheritedHandles final {
-    std::array<Handle, Count> owned{};
-    bool valid = true;
+// One terminal record per child. The OS can fill this buffer while we wait
+// for readiness, cancellation or process exit. No reader thread is needed.
+class DiagnosticRead final {
+public:
+    explicit DiagnosticRead(jmd::OwnedHandle pipe) : pipe_(std::move(pipe)) {
+        if (!event_)  throw jmd::last_error("Cannot create startup read event");
+        operation_.hEvent = event_.get();
+    }
 
-    explicit InheritedHandles(const std::array<std::uintptr_t, Count>& values) noexcept {
-        for (std::size_t index = 0; index < values.size(); ++index) {
-            if (values[index] == 0 || static_cast<std::intptr_t>(values[index]) < 0) { valid = false; continue; }
-            bool duplicate = false;
-            for (std::size_t previous = 0; previous < index; ++previous) {
-                duplicate = duplicate || values[previous] == values[index];
-            }
-            DWORD flags = 0;
-            const auto handle = reinterpret_cast<HANDLE>(values[index]);
-            if (duplicate || !GetHandleInformation(handle, &flags)) { valid = false; continue; }
-            owned[index].value = handle;
+    DiagnosticRead(const DiagnosticRead&) = delete;
+    DiagnosticRead& operator=(const DiagnosticRead&) = delete;
+    ~DiagnosticRead() { finish(); }
+
+    void begin() noexcept {
+        pending_ = !ReadFile(pipe_.get(), buffer_.data(), StartupDiagnostic::byte_limit, &bytes_, &operation_);
+        if (pending_ && GetLastError() != ERROR_IO_PENDING) {
+            pending_ = false;
+            bytes_ = 0; // Includes ERROR_MORE_DATA. Never trust a partial message.
         }
     }
 
-    ~InheritedHandles() {
-        // Both protocols put the diagnostic writer last. Clear any aliases
-        // before closing it so future handle reuse cannot redirect output.
-        const auto writer = owned.back().value;
-        if (!writer)  return;
-        for (const auto stream : {STD_OUTPUT_HANDLE, STD_ERROR_HANDLE}) {
-            if (GetStdHandle(stream) == writer)  SetStdHandle(stream, nullptr);
-        }
+    std::wstring_view result() noexcept {
+        finish();
+        if (bytes_ % sizeof(wchar_t))  return {};
+        return {buffer_.data(), bytes_ / sizeof(wchar_t)};
     }
+
+private:
+    void finish() noexcept {
+        if (!std::exchange(pending_, false))  return;
+        // The child has finished or we have stopped watching it. Cancellation
+        // may lose a race with a complete message. Reap either outcome before
+        // destroying the buffer, even when another writer still has a handle.
+        CancelIoEx(pipe_.get(), &operation_);
+        if (!GetOverlappedResult(pipe_.get(), &operation_, &bytes_, TRUE))  bytes_ = 0;
+    }
+
+    jmd::OwnedHandle pipe_;
+    jmd::OwnedHandle event_ = jmd::hold(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    OVERLAPPED operation_{};
+    StartupDiagnostic::Buffer buffer_;
+    DWORD bytes_ = 0;
+    bool pending_ = false;
 };
 
-bool write_diagnostic(HANDLE pipe, std::wstring_view message) noexcept {
-    if (!pipe)  return false;
-    const auto bytes = static_cast<DWORD>(std::min(message.size(), diagnostic_capacity) * sizeof(wchar_t));
-    DWORD written = 0;
-    return WriteFile(pipe, message.data(), bytes, &written, nullptr) && written == bytes;
-}
-
-bool write_startup_diagnostic(HANDLE pipe, bool settings_error, std::wstring_view message,
-    std::wstring_view settings_file = {}, std::uint32_t line = 0, std::uint32_t column = 0) noexcept {
-    if (!pipe || pipe == INVALID_HANDLE_VALUE || GetFileType(pipe) != FILE_TYPE_PIPE)  return false;
-    // A single bounded write fits in the inherited pipe even if the watchdog
-    // waits for process exit before reading. Prefix the existing UTF-16 text
-    // with the classification so no interpretation of error text is required.
-    std::array<wchar_t, diagnostic_capacity> diagnostic;
-    std::span<wchar_t> room = diagnostic;
-    const auto append = [&room](auto text) {
-        std::ranges::copy(text, room.begin());
-        room = room.subspan(text.size());
-    };
-    append(settings_error ? settings_prefix : startup_prefix);
-    constexpr std::size_t minimum_message_room = 512;
-    // Older monitors display the optional header as part of the diagnostic.
-    // Never send a partial path or accept a line break inside it.
-    if (settings_error && !settings_file.empty() &&
-            settings_file.size() <= room.size() - file_prefix.size() - separator.size() - minimum_message_room &&
-            std::ranges::none_of(settings_file, [](wchar_t character) { return character < L' '; })) {
-        append(file_prefix);
-        append(settings_file);
-        append(separator);
-        if (line && column) {
-            // Each uint32_t fits in ten decimal digits, with one separator.
-            std::array<char, 21> location;
-            const auto delimiter = std::to_chars(location.data(), location.data() + location.size(), line).ptr;
-            *delimiter = ':';
-            const auto end = std::to_chars(delimiter + 1, location.data() + location.size(), column).ptr;
-            const std::string_view coordinates{location.data(), end};
-            if (room.size() >= location_prefix.size() + coordinates.size() + separator.size() + minimum_message_room) {
-                append(location_prefix);
-                append(coordinates);
-                append(separator);
-            }
+LaunchResult early_exit(HANDLE process, std::wstring_view message, SettingsErrorLocation* location) {
+    if (const auto report = StartupDiagnostic::decode(message)) {
+        if (location && !report->source.empty()) {
+            const std::filesystem::path path(report->source);
+            if (path.is_absolute())  *location = {path, report->line, report->column};
         }
+        return {false, ERROR_APP_INIT_FAILURE, std::wstring(report->detail)};
     }
-    auto body = message;
-    if (body.size() > room.size()) {
-        body.remove_suffix(body.size() - room.size());
-        if (!body.empty() && body.back() >= 0xd800 && body.back() <= 0xdbff)  body.remove_suffix(1);
-    }
-    append(body);
-    return write_diagnostic(pipe, {diagnostic.data(), room.data()});
+    DWORD code = 0;
+    return {false, ERROR_APP_INIT_FAILURE, GetExitCodeProcess(process, &code)
+        ? std::format(L"The replacement process exited before initialization completed (exit code {}).", code)
+        : L"The replacement process exited before initialization completed."};
 }
 
-std::wstring read_diagnostic(HANDLE pipe) {
-    DWORD available = 0;
-    if (!PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr) || available == 0) { return {}; }
-    std::wstring message(diagnostic_capacity, L'\0');
-    DWORD read = 0;
-    if (!ReadFile(pipe, message.data(), std::min(available, kDiagnosticBytes), &read, nullptr)) { return {}; }
-    message.resize(read / sizeof(wchar_t));
-    return message;
+jmd::OwnedHandle inherited_event() {
+    SECURITY_ATTRIBUTES security{sizeof(security), nullptr, TRUE};
+    auto event = jmd::hold(CreateEventW(&security, TRUE, FALSE, nullptr));
+    if (!event)  throw jmd::last_error("Cannot create restart event");
+    return event;
 }
 
-std::uint32_t read_coordinate(std::wstring_view text) noexcept {
-    std::array<char, 10> digits{};
-    if (text.empty() || text.size() > digits.size() ||
-        std::ranges::any_of(text, [](wchar_t value) { return value < L'0' || value > L'9'; })) { return 0; }
-    std::ranges::transform(text, digits.begin(), [](wchar_t digit) { return static_cast<char>(digit); });
-    std::uint32_t coordinate = 0;
-    const auto parsed = std::from_chars(digits.data(), digits.data() + text.size(), coordinate);
-    return parsed.ec == std::errc{} ? coordinate : 0;
-}
+jmd::OwnedHandle start_replacement(const std::filesystem::path& executable, std::wstring_view arguments,
+        HANDLE ready, HANDLE cancel, HANDLE channel) {
+    auto parent = jmd::hold(OpenProcess(SYNCHRONIZE, TRUE, GetCurrentProcessId()));
+    if (!parent)  throw jmd::last_error("Cannot open the previous Launcher process");
+    auto command = restart_command_line(executable, arguments,
+        {reinterpret_cast<std::uintptr_t>(parent.get()), reinterpret_cast<std::uintptr_t>(ready),
+         reinterpret_cast<std::uintptr_t>(cancel)});
+    if (command.size() >= 32767)
+        throw std::system_error(ERROR_FILENAME_EXCED_RANGE, std::system_category(), "Restart command is too long");
 
-std::wstring_view read_settings_diagnostic(std::wstring_view detail, SettingsErrorLocation* output) {
-    if (detail.starts_with(startup_prefix)) {
-        detail.remove_prefix(startup_prefix.size());
-        return detail;
-    }
-    if (!detail.starts_with(settings_prefix)) { return detail; }
-    detail.remove_prefix(settings_prefix.size());
-    const auto end = detail.find(separator);
-    if (!detail.starts_with(file_prefix) || end == detail.npos || end <= file_prefix.size()) { return detail; }
-    const auto file = detail.substr(file_prefix.size(), end - file_prefix.size());
-    if (std::ranges::any_of(file, [](wchar_t character) { return character < L' '; })) { return detail; }
-    const std::filesystem::path path(file);
-    if (!path.is_absolute()) { return detail; }
-    detail.remove_prefix(end + separator.size());
-    SettingsErrorLocation location{path};
-    const auto position_end = detail.find(separator);
-    if (detail.starts_with(location_prefix) && position_end != detail.npos && position_end > location_prefix.size()) {
-        const auto position = detail.substr(location_prefix.size(), position_end - location_prefix.size());
-        const auto colon = position.find(L':');
-        if (colon != position.npos) {
-            location.line = read_coordinate(position.substr(0, colon));
-            location.column = read_coordinate(position.substr(colon + 1));
-            if (location.line && location.column) { detail.remove_prefix(position_end + separator.size()); }
-        }
-    }
-    if (output) { *output = std::move(location); }
-    return detail;
-}
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+    if (!size)  throw jmd::last_error("Cannot size restart inheritance list");
+    std::vector<std::byte> storage(size);
+    auto* list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+    if (!InitializeProcThreadAttributeList(list, 1, 0, &size))
+        throw jmd::last_error("Cannot prepare restart inheritance");
+    const auto owner = jmd::hold<DeleteProcThreadAttributeList>(list);
+    HANDLE inherited[]{parent.get(), ready, cancel, channel};
+    if (!UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, sizeof(inherited), nullptr, nullptr))
+        throw jmd::last_error("Cannot restrict restart handle inheritance");
 
-struct Attributes final {
-    std::vector<std::byte> storage;
-    LPPROC_THREAD_ATTRIBUTE_LIST value = nullptr;
-    ~Attributes() { if (value) { DeleteProcThreadAttributeList(value); } }
-};
+    STARTUPINFOEXW startup{};
+    auto& info = startup.StartupInfo;
+    info.cb = sizeof(startup);
+    info.dwFlags = STARTF_USESTDHANDLES;
+    info.hStdInput = info.hStdOutput = info.hStdError = channel;
+    startup.lpAttributeList = list;
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, TRUE,
+            EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &info, &process))
+        throw jmd::last_error("Cannot start the replacement process");
+    CloseHandle(process.hThread);
+    return jmd::hold(process.hProcess);
+}
 
 LaunchResult failure(DWORD error, std::wstring_view message) {
     return {false, error, std::wstring(message) + L"\nWindows error " + std::to_wstring(error) + L"."};
@@ -186,151 +143,126 @@ LaunchResult failure(DWORD error, std::wstring_view message) {
 
 } // namespace
 
-bool report_supervised_failure(std::wstring_view message) noexcept {
-    return write_startup_diagnostic(GetStdHandle(STD_ERROR_HANDLE), false, message);
-}
-
 std::wstring restart_command_line(const std::filesystem::path& executable, std::wstring_view arguments, RestartHandles handles) {
     if (arguments.find(L'\0') != arguments.npos) { throw std::invalid_argument("Restart arguments cannot contain NUL."); }
     auto command = win32::quote_command_argument(executable.wstring()) + L" +supervised --restart-wait " + std::to_wstring(handles.parent) +
         L" --restart-ready " + std::to_wstring(handles.ready) +
-        L" --restart-cancel " + std::to_wstring(handles.cancel) +
-        L" --restart-error " + std::to_wstring(handles.error);
+        L" --restart-cancel " + std::to_wstring(handles.cancel);
     if (!arguments.empty()) { command += L" "; command += arguments; }
     return command;
 }
 
 LaunchResult restart_launcher(const std::filesystem::path& executable, std::wstring_view arguments,
-        std::stop_token stop, std::uintptr_t* cancellation_handle, SettingsErrorLocation* settings_error) {
+        std::stop_token stop, std::uintptr_t* cancellation_handle, SettingsErrorLocation* settings_error) try {
     if (cancellation_handle) { *cancellation_handle = 0; }
     if (settings_error) { *settings_error = {}; }
     const auto executable_text = executable.wstring();
     if (!executable.is_absolute() || executable_text.find(L'\0') != std::wstring::npos || arguments.find(L'\0') != arguments.npos) {
         return failure(ERROR_INVALID_PARAMETER, L"Restart needs an absolute executable path and argument text without NUL characters.");
     }
-    Handle parent{OpenProcess(SYNCHRONIZE, TRUE, GetCurrentProcessId())};
-    if (!parent.value) { return failure(GetLastError(), L"Cannot prepare the restart handoff."); }
-    SECURITY_ATTRIBUTES security{sizeof(security), nullptr, TRUE};
-    Handle input{CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
-        &security, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)};
-    if (input.value == INVALID_HANDLE_VALUE)  return failure(GetLastError(), L"Cannot prepare restart input.");
-    Handle ready{CreateEventW(&security, TRUE, FALSE, nullptr)};
-    Handle cancel{CreateEventW(&security, TRUE, FALSE, nullptr)};
-    Handle error_read;
-    Handle error_write;
-    if (!ready.value || !cancel.value ||
-            !CreatePipe(&error_read.value, &error_write.value, &security, kDiagnosticBytes) ||
-            !SetHandleInformation(error_read.value, HANDLE_FLAG_INHERIT, 0)) {
-        return failure(GetLastError(), L"Cannot prepare restart synchronization.");
-    }
-    std::stop_callback cancellation(stop, [event = cancel.value] { SetEvent(event); });
-    if (stop.stop_requested()) { return failure(ERROR_CANCELLED, L"Restart was cancelled."); }
+    const auto ready = inherited_event();
+    auto cancel = inherited_event();
+    std::stop_callback cancellation(stop, [event = cancel.get()] { SetEvent(event); });
+    if (stop.stop_requested())  return failure(ERROR_CANCELLED, L"Restart was cancelled.");
 
-    SIZE_T size = 0;
-    InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
-    if (size == 0) { return failure(GetLastError(), L"Cannot prepare restart inheritance."); }
-    Attributes attributes;
-    attributes.storage.resize(size);
-    auto* list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributes.storage.data());
-    if (!InitializeProcThreadAttributeList(list, 1, 0, &size)) {
-        return failure(GetLastError(), L"Cannot prepare restart inheritance.");
-    }
-    attributes.value = list;
-    std::array inherited{parent.value, ready.value, cancel.value, input.value, error_write.value};
-    if (!UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-            inherited.data(), inherited.size() * sizeof(HANDLE), nullptr, nullptr)) {
-        return failure(GetLastError(), L"Cannot restrict restart handle inheritance.");
-    }
-    auto command = restart_command_line(executable, arguments,
-        {reinterpret_cast<std::uintptr_t>(parent.value), reinterpret_cast<std::uintptr_t>(ready.value),
-         reinterpret_cast<std::uintptr_t>(cancel.value), reinterpret_cast<std::uintptr_t>(error_write.value)});
-    if (command.size() >= 32767) {
-        return failure(ERROR_FILENAME_EXCED_RANGE, L"Restart command is too long.");
-    }
-    STARTUPINFOEXW startup{};
-    startup.StartupInfo.cb = sizeof(startup);
-    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-    startup.StartupInfo.hStdInput = input.value;
-    startup.StartupInfo.hStdOutput = startup.StartupInfo.hStdError = error_write.value;
-    startup.lpAttributeList = list;
-    PROCESS_INFORMATION process{};
-    if (!CreateProcessW(executable_text.c_str(), command.data(), nullptr, nullptr, TRUE,
-            EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &startup.StartupInfo, &process)) {
-        return failure(GetLastError(), L"Windows could not start the replacement process.");
-    }
-    Handle child_process{process.hProcess};
-    Handle child_thread{process.hThread};
-    error_write.close(); // Only the child may keep the diagnostic writer alive.
-    const std::array wait{cancel.value, child_process.value, ready.value};
+    auto [child, parent] = jmd::Pipewright(L"Launcher")();
+    DiagnosticRead diagnostic(std::move(parent));
+    const auto process = start_replacement(executable, arguments, ready.get(), cancel.get(), child.get());
+    child.reset();
+    diagnostic.begin();
+
+    const std::array wait{cancel.get(), process.get(), ready.get()};
     const DWORD result = WaitForMultipleObjects(static_cast<DWORD>(wait.size()), wait.data(), FALSE, kRestartTimeoutMs);
     if (result == WAIT_OBJECT_0 + 2) {
+        if (!diagnostic.result().empty())
+            OutputDebugStringW(L"Launcher signaled readiness after sending a startup diagnostic.\n");
         if (cancellation_handle) {
-            *cancellation_handle = reinterpret_cast<std::uintptr_t>(cancel.value);
-            cancel.value = nullptr;
+            *cancellation_handle = reinterpret_cast<std::uintptr_t>(cancel.release());
         }
         return {true, 0, {}};
     }
     const DWORD wait_error = result == WAIT_FAILED ? GetLastError() : ERROR_GEN_FAILURE;
-    SetEvent(cancel.value);
-    if (result == WAIT_OBJECT_0 + 1) {
-        const auto diagnostic = read_diagnostic(error_read.value);
-        const auto detail = read_settings_diagnostic(diagnostic, settings_error);
-        return failure(ERROR_APP_INIT_FAILURE, detail.empty()
-            ? L"The replacement process exited before initialization completed." : detail);
-    }
+    SetEvent(cancel.get());
+    if (result == WAIT_OBJECT_0 + 1)  return early_exit(process.get(), diagnostic.result(), settings_error);
     if (result == WAIT_OBJECT_0) { return failure(ERROR_CANCELLED, L"Restart was cancelled."); }
     return failure(result == WAIT_TIMEOUT ? ERROR_TIMEOUT : wait_error,
         L"The replacement process did not finish initializing. The current process is still running.");
+} catch (const std::system_error& error) {
+    return failure(static_cast<DWORD>(error.code().value()), L"Windows could not start the replacement process.");
 }
 
-LaunchResult complete_restart_handoff(RestartHandles handles) {
-    InheritedHandles inherited(std::array{handles.parent, handles.ready, handles.cancel, handles.error});
-    if (!inherited.valid) { return failure(ERROR_INVALID_HANDLE, L"Invalid restart synchronization handles."); }
-    const auto complete = [&] {
-        if (WaitForSingleObject(inherited.owned[2].value, 0) == WAIT_OBJECT_0) {
-            return failure(ERROR_CANCELLED, L"Restart was cancelled.");
-        }
-        if (!SetEvent(inherited.owned[1].value)) { return failure(GetLastError(), L"Cannot signal restart readiness."); }
-        // A cancelled replacement must never activate when the retained parent
-        // eventually quits, even if both events have become signalled.
-        const std::array wait{inherited.owned[2].value, inherited.owned[0].value};
-        const DWORD result = WaitForMultipleObjects(static_cast<DWORD>(wait.size()), wait.data(), FALSE, INFINITE);
-        if (result == WAIT_OBJECT_0 + 1) { return LaunchResult{true, 0, {}}; }
+StartupHandoff::StartupHandoff(RestartHandles restart, std::uintptr_t update_ready, HANDLE channel)
+{
+    const auto ready = reinterpret_cast<HANDLE>(update_ready ? update_ready : restart.ready);
+    const auto parent = reinterpret_cast<HANDLE>(restart.parent);
+    const auto cancel = reinterpret_cast<HANDLE>(restart.cancel);
+    const HANDLE handles[]{channel, ready, parent, cancel};
+    const bool any_restart = restart.parent || restart.ready || restart.cancel;
+    if (any_restart == bool(update_ready) || !channel || channel == INVALID_HANDLE_VALUE ||
+            GetFileType(channel) != FILE_TYPE_PIPE)
+        throw std::runtime_error("Invalid startup handoff.");
+
+    // Validate everything before taking ownership, including aliases of stderr.
+    const auto required = std::span(handles).first(update_ready ? 2 : 4);
+    for (auto i = 1uz; i < required.size(); ++i) {
+        DWORD flags = 0;
+        if (reinterpret_cast<std::intptr_t>(required[i]) <= 0 ||
+                std::ranges::contains(required.first(i), required[i]) || !GetHandleInformation(required[i], &flags))
+            throw std::runtime_error("Invalid or duplicate startup synchronization handle.");
+    }
+    channel_.reset(channel);
+    ready_.reset(ready);
+    parent_.reset(parent);
+    cancel_.reset(cancel);
+}
+
+void StartupHandoff::CloseChannel::operator()(HANDLE channel) const noexcept
+{
+    for (auto stream : {STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE}) {
+        if (GetStdHandle(stream) == channel)  SetStdHandle(stream, nullptr);
+    }
+    CloseHandle(channel);
+}
+
+bool StartupHandoff::report_failure(bool settings, std::wstring_view detail, std::wstring_view file,
+        std::uint32_t line, std::uint32_t column) noexcept
+{
+    if (std::exchange(terminal_, true))  return false;
+    // A parser failure precedes adoption. Only stderr is trustworthy then.
+    const HANDLE pipe = channel_ ? channel_.get() : GetStdHandle(STD_ERROR_HANDLE);
+    if (!pipe || pipe == INVALID_HANDLE_VALUE || GetFileType(pipe) != FILE_TYPE_PIPE)  return false;
+    StartupDiagnostic::Buffer buffer;
+    const auto message = StartupDiagnostic{settings, detail, file, line, column}.encode(buffer);
+    const auto bytes = static_cast<DWORD>(message.size() * sizeof(wchar_t));
+    DWORD written = 0;
+    return WriteFile(pipe, message.data(), bytes, &written, nullptr) && written == bytes;
+}
+
+LaunchResult StartupHandoff::complete_restart()
+{
+    if (terminal_ || !restarting())  return failure(ERROR_INVALID_HANDLE, L"No restart is pending.");
+    if (WaitForSingleObject(cancel_.get(), 0) == WAIT_OBJECT_0)
+        return failure(ERROR_CANCELLED, L"Restart was cancelled.");
+    if (!SetEvent(ready_.get()))  return failure(GetLastError(), L"Cannot signal restart readiness.");
+
+    // A canceled replacement must stay hidden even if the parent has also exited.
+    const HANDLE wait[]{cancel_.get(), parent_.get()};
+    const DWORD result = WaitForMultipleObjects(std::size(wait), wait, FALSE, INFINITE);
+    if (result != WAIT_OBJECT_0 + 1)
         return failure(result == WAIT_OBJECT_0 ? ERROR_CANCELLED : GetLastError(),
             L"The replacement process could not complete the restart handoff.");
-    };
-    const auto result = complete();
-    if (!result.success) { write_diagnostic(inherited.owned[3].value, result.message); }
-    return result;
-}
-
-void report_restart_failure(RestartHandles handles, std::wstring_view message,
-        std::wstring_view settings_file, std::uint32_t line, std::uint32_t column) noexcept {
-    InheritedHandles inherited(std::array{handles.parent, handles.ready, handles.cancel, handles.error});
-    if (settings_file.empty()) { write_diagnostic(inherited.owned[3].value, message); }
-    else { write_startup_diagnostic(inherited.owned[3].value, true, message, settings_file, line, column); }
-}
-
-LaunchResult complete_update_startup(UpdateStartupHandles handles) {
-    InheritedHandles inherited(std::array{handles.ready, handles.error});
-    const auto pipe = inherited.owned[1].value;
-    if (!inherited.valid || GetFileType(pipe) != FILE_TYPE_PIPE) {
-        auto result = failure(ERROR_INVALID_HANDLE, L"Launcher received invalid update startup handles.");
-        write_startup_diagnostic(pipe, false, result.message);
-        return result;
-    }
-    if (!SetEvent(inherited.owned[0].value)) {
-        auto result = failure(GetLastError(), L"Launcher could not signal that update startup completed.");
-        write_startup_diagnostic(pipe, false, result.message);
-        return result;
-    }
+    *this = {};
+    terminal_ = true;
     return {true, 0, {}};
 }
 
-void report_update_startup_failure(UpdateStartupHandles handles, bool settings_error, std::wstring_view message,
-    std::wstring_view settings_file, std::uint32_t line, std::uint32_t column) noexcept {
-    InheritedHandles inherited(std::array{handles.ready, handles.error});
-    write_startup_diagnostic(inherited.owned[1].value, settings_error, message, settings_file, line, column);
+LaunchResult StartupHandoff::complete_update()
+{
+    if (terminal_ || !updating())  return failure(ERROR_INVALID_HANDLE, L"No update is pending.");
+    if (!SetEvent(ready_.get()))  return failure(GetLastError(), L"Cannot signal update startup readiness.");
+    *this = {};
+    terminal_ = true;
+    return {true, 0, {}};
 }
 
 } // namespace launcher

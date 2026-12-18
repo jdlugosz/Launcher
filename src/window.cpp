@@ -114,6 +114,11 @@ HRESULT Window::initialize(bool smoke_test, bool test_ui, bool restart_pending, 
     return impl_->initialize(smoke_test, test_ui, restart_pending, report_runtime_errors, monitor_startup);
 }
 
+void Window::show_recovery(const launcher::ConfigError& error)
+{
+    impl_->show_recovery(error);
+}
+
 void Window::show_pending_runtime_error()
 {
     impl_->show_pending_runtime_error();
@@ -757,7 +762,22 @@ void Window::Impl::finish_restart()
     }
     log_.result("Restart failed; current dock retained", result.as_hresult());
     log_.write("Restart failure: ", result.message);
-    const auto& settings = completion->settings_error;
+    show_settings_problem(completion->settings_error, result.message, false);
+}
+
+void Window::Impl::show_recovery(const launcher::ConfigError& error)
+{
+    const auto& file = error.source_file.empty() ? config_path_ : error.source_file;
+    const auto detail = file.wstring() + L"\n\n" + diagnostic_text(error.what()) +
+        L"\n\nYour file is unchanged. Correct it and use Restart / Reload to apply your changes.";
+    show_settings_problem({file, error.source_line, error.source_column}, detail, true);
+}
+
+void Window::Impl::show_settings_problem(const launcher::SettingsErrorLocation& settings,
+    const std::wstring& message, bool recovered)
+{
+    const auto title = recovered ? L"Launcher configuration recovery" : L"Cannot restart Launcher";
+    const auto heading = recovered ? L"Launcher is using the last working profile" : L"Launcher could not load its settings";
     if (!settings.file.empty()) {
         constexpr int edit_button = 100;
         const TASKDIALOG_BUTTON button{edit_button, L"Edit"};
@@ -765,10 +785,10 @@ void Window::Impl::finish_restart()
         dialog.cbSize = sizeof(dialog);
         dialog.hwndParent = window_;
         dialog.dwCommonButtons = TDCBF_CLOSE_BUTTON;
-        dialog.pszWindowTitle = L"Cannot restart Launcher";
-        dialog.pszMainIcon = TD_ERROR_ICON;
-        dialog.pszMainInstruction = L"Launcher could not load its settings";
-        dialog.pszContent = result.message.c_str();
+        dialog.pszWindowTitle = title;
+        dialog.pszMainIcon = recovered ? TD_WARNING_ICON : TD_ERROR_ICON;
+        dialog.pszMainInstruction = heading;
+        dialog.pszContent = message.c_str();
         dialog.cButtons = 1;
         dialog.pButtons = &button;
         dialog.nDefaultButton = IDCLOSE;
@@ -778,7 +798,7 @@ void Window::Impl::finish_restart()
             return;
         }
     }
-    MessageBoxW(window_, result.message.c_str(), L"Cannot restart Launcher", MB_OK | MB_ICONERROR);
+    MessageBoxW(window_, message.c_str(), title, MB_OK | (recovered ? MB_ICONWARNING : MB_ICONERROR));
 }
 
 LRESULT Window::Impl::message(UINT message, WPARAM word, LPARAM parameter)

@@ -39,6 +39,28 @@ bundled tools and guides, standard Windows apps and folders, and the color demo.
 **Hide** minimizes the dock to the Windows taskbar until restored. Use its taskbar
 button to restore it on the same tab.
 
+### Recover from a bad edit
+
+After a successful start or reload, Launcher saves one working copy of the
+primary TOML under `%LOCALAPPDATA%\Długosz\Launcher\Recovery`. Each resolved
+profile path has its own copy. It contains the same settings and comments as
+the file Launcher read, including any private information in that file.
+This also applies to portable profiles. To discard saved copies, close the
+docks and remove the corresponding files in that directory.
+
+If you start Launcher with an invalid profile and its saved copy works, the
+dock opens with the previous settings. Choose **Edit** on the warning to fix
+the original file. The editor can jump to the error. Save to reload as usual,
+or choose **Restart / Reload** if the working profile disables automatic
+reload. Launcher leaves the broken file untouched. A successful correction
+replaces the saved copy.
+
+A missing profile still follows the normal file selection and creation rules.
+Recovery uses the original file's folder for relative paths and shares its
+runtime settings. It does not save external palettes, icons or runtime files.
+If the copy also fails, Launcher reports the original error and the recovery
+failure. An unsuccessful live reload always leaves the current dock running.
+
 ### Choose a preferred editor
 
 Uncomment the editor example near the top of the starter profile, or add one

@@ -35,15 +35,15 @@ Completion infrastructure failures have their own emergency exit codes. A failed
 
 ## Restart is a handoff, not an early exit
 
-Restart begins on its own worker while the current dock remains usable. The replacement initializes hidden with inherited parent, ready, cancel, and error channels. Successful startup means it is ready and waiting for the old process to exit; it has not yet revealed a second dock or started sharing the parent's log.
+Restart begins on its own worker while the current dock remains usable. The replacement initializes hidden with a parent process handle, ready and cancel events, and one duplex message pipe. Successful startup means it is ready and waiting for the old process to exit; it has not yet revealed a second dock or started sharing the parent's log.
 
 @source include/launcher/restart.hpp | // Success means the replacement initialized while hidden and is waiting for
-@source src/main.cpp | void start_restart()
+@source src/window.cpp | void Window::Impl::start_restart()
 
 When the parent receives readiness, it commits the handoff and closes normally. The replacement waits for the parent's actual process exit before resuming its log and revealing. If preparation fails or cancellation wins, the parent remains and reports the failure. The restart worker is separately stop-aware and joined during window destruction. Its transient startup-monitor timer is unrelated to version discovery's timer-free idle behavior.
 
-@source src/restart.cpp | LaunchResult complete_restart_handoff
-@source src/main.cpp | void finish_restart()
+@source src/restart.cpp | LaunchResult StartupHandoff::complete_restart()
+@source src/window.cpp | void Window::Impl::finish_restart()
 
 ## What the bounds do not promise
 

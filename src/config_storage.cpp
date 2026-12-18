@@ -23,6 +23,7 @@ import std;
 #endif
 
 #include "launcher/config_storage.hpp"
+#include "file_access.hpp"
 #include "launcher/config.hpp"
 #include "launcher/file_lookup.hpp"
 
@@ -77,7 +78,59 @@ private:
     fs::path directory_;
 };
 
+fs::path recovery_file(const fs::path& directory, const FileText& profile) {
+    const auto source = profile.source.file_path();
+    if (!source || !source->is_absolute() || !directory.is_absolute())
+        throw ConfigError("A recovery copy requires an absolute profile path and user directory.");
+    // Keep the complete resolved path as the identity, including its case
+    // in case-sensitive directories. The file itself may have been replaced.
+    return directory / L"Recovery" / (file_access::path_key(source->native()) + L".toml");
+}
+
 } // namespace
+
+ConfigurationFiles ProfileRecovery::load(FileText primary, const FileLookup& files, bool allow_recovery) {
+    candidate_.reset();
+    problem_.reset();
+    try {
+        auto loaded = load_configuration_files(primary, files);
+        candidate_.emplace(std::move(primary));
+        return loaded;
+    } catch (const ConfigError& original) {
+        if (!allow_recovery)  throw;
+        try {
+            if (auto saved = files.read_optional_text(recovery_file(directory_, primary), FileLookupMode::exact_path)) {
+                // Keep the source name, lookup roots and runtime file anchored
+                // to the original. Only the input text comes from Recovery.
+                primary.text = std::move(saved->text);
+                auto loaded = load_configuration_files(std::move(primary), files);
+                problem_ = original;
+                return loaded;
+            }
+        } catch (const std::exception& recovery) {
+            ConfigError combined(std::format("{}\n\nThe last working copy could not be loaded. {}",
+                original.what(), recovery.what()));
+            combined.source_file = original.source_file;
+            combined.source_line = original.source_line;
+            combined.source_column = original.source_column;
+            throw combined;
+        }
+        throw;
+    }
+}
+
+void ProfileRecovery::publish(const FileLookup& files) const {
+    if (!candidate_)  return;
+    const auto destination = recovery_file(directory_, *candidate_);
+    const auto directory = destination.parent_path();
+    fs::create_directories(directory);
+    const OwnedStagingDirectory staging(create_staging_directory(directory));
+    const auto pending = staging.configuration_path();
+    files.write_text(pending, candidate_->text);
+    if (!MoveFileExW(pending.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        storage_error("Cannot publish the last working profile", destination,
+            {static_cast<int>(GetLastError()), std::system_category()});
+}
 
 namespace {
 fs::path seed_file(const fs::path& configuration_path, const std::function<std::u8string()>& contents,

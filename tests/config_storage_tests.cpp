@@ -13,6 +13,7 @@
 #ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
+import jmd.handle;
 #include "launcher/seenthemall.hh"
 #else
 #include <atomic>
@@ -27,6 +28,7 @@ import std;
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <jmd/handle.hpp>
 #endif
 
 #include "launcher/config_storage.hpp"
@@ -320,6 +322,96 @@ TEST_CASE("Selected configuration text remains authoritative after pathname repl
     const auto loaded = launcher::load_configuration_files(std::move(*source), files);
     REQUIRE(loaded.configuration.tabs.size() == 1);
     REQUIRE(loaded.configuration.tabs.front().name == u8"General");
+}
+
+TEST_CASE("Profile recovery publishes the parsed text only after successful startup", "[config][storage][recovery]") {
+    TemporaryFixture fixture;
+    const auto user = fixture.path("user");
+    const auto directory = user / "Recovery";
+    const auto path = fixture.path("Launcher.toml");
+    const launcher::FileLookup files(fixture.path("Launcher.exe"), user, path.parent_path(), true);
+    write_bytes(path, valid_default);
+    launcher::ProfileRecovery startup(user);
+    const auto loaded = startup.load(files.read_text(path), files, true);
+    REQUIRE(loaded.configuration.tabs.front().name == u8"General");
+    REQUIRE_FALSE(fs::exists(directory));
+    const std::string broken = "# error on line two\nbroken = [";
+    write_bytes(path, broken);
+    startup.publish(files);
+    const auto saved = fs::directory_iterator(directory)->path();
+    REQUIRE(read_bytes(saved) == valid_default);
+    REQUIRE(read_bytes(path) == broken);
+
+    SECTION("a live reload must fail even with a good copy") {
+        launcher::ProfileRecovery reload(user);
+        REQUIRE_THROWS_AS(reload.load(files.read_text(path), files, false), launcher::ConfigError);
+        CHECK(read_bytes(saved) == valid_default);
+    }
+    SECTION("a fresh start retains the original location and leaves both files alone") {
+        auto stamp = fs::last_write_time(saved);
+        launcher::ProfileRecovery retry(user);
+        const auto recovered = retry.load(files.read_text(path), files, true);
+        REQUIRE(recovered.configuration.tabs.front().name == u8"General");
+        REQUIRE(retry.problem());
+        CHECK(retry.problem()->source_file == path);
+        CHECK(retry.problem()->source_line == 2);
+        CHECK(retry.problem()->source_column == 11);
+        retry.publish(files);
+        CHECK(fs::last_write_time(saved) == stamp);
+        CHECK(read_bytes(path) == broken);
+        const std::string corrected = "[[tabs]]\nname = 'Corrected'\nitems = []\n";
+        write_bytes(path, corrected);
+        {
+            launcher::ProfileRecovery canceled(user);
+            canceled.load(files.read_text(path), files, false);
+        }
+        CHECK(read_bytes(saved) == valid_default);
+        launcher::ProfileRecovery replacement(user);
+        replacement.load(files.read_text(path), files, false);
+        replacement.publish(files);
+        CHECK(read_bytes(saved) == corrected);
+        CHECK(std::distance(fs::directory_iterator(directory), fs::directory_iterator{}) == 1);
+    }
+    SECTION("the same filename in another folder has independent contents") {
+        const auto other = fixture.path("other/Launcher.toml");
+        fs::create_directory(other.parent_path());
+        write_bytes(other, broken);
+        launcher::ProfileRecovery second(user);
+        REQUIRE_THROWS_AS(second.load(files.read_text(other), files, true), launcher::ConfigError);
+        write_bytes(other, "[[tabs]]\nname = 'Other'\nitems = []\n");
+        second.load(files.read_text(other), files, true);
+        second.publish(files);
+        write_bytes(other, broken);
+        CHECK(second.load(files.read_text(other), files, true).configuration.tabs.front().name == u8"Other");
+        CHECK(read_bytes(saved) == valid_default);
+        CHECK(std::distance(fs::directory_iterator(directory), fs::directory_iterator{}) == 2);
+    }
+    SECTION("an unusable copy cannot obscure the original failure") {
+        write_bytes(saved, "bad = [");
+        launcher::ProfileRecovery retry(user);
+        try {
+            retry.load(files.read_text(path), files, true);
+            FAIL("Expected both attempts to fail");
+        } catch (const launcher::ConfigError& error) {
+            CHECK(error.source_file == path);
+            CHECK(error.source_line == 2);
+            CHECK(error.source_column == 11);
+            CHECK(std::string_view(error.what()).contains("last working copy"));
+        }
+        CHECK(read_bytes(path) == broken);
+        CHECK(read_bytes(saved) == "bad = [");
+    }
+    SECTION("a failed replacement leaves the previous copy and no staging files") {
+        write_bytes(path, "[[tabs]]\nname = 'Other'\nitems = []\n");
+        launcher::ProfileRecovery replacement(user);
+        replacement.load(files.read_text(path), files, true);
+        auto lock = jmd::hold(CreateFileW(saved.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr));
+        REQUIRE(lock);
+        REQUIRE_THROWS_AS(replacement.publish(files), launcher::ConfigError);
+        lock.reset();
+        CHECK(read_bytes(saved) == valid_default);
+        CHECK(std::distance(fs::directory_iterator(directory), fs::directory_iterator{}) == 1);
+    }
 }
 
 TEST_CASE("Configuration loaders reject embedded NUL before resolving a filename", "[config][storage][arguments]") {

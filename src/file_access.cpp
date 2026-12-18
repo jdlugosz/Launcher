@@ -2,12 +2,16 @@
 // <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
 
 #include "launcher/windows_pch.hpp"
+#include <bcrypt.h>
 
 #ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
 #else
+#include <array>
+#include <cstdint>
 #include <format>
+#include <stdexcept>
 #include <string_view>
 #include <system_error>
 #include <utility>
@@ -21,6 +25,21 @@ namespace launcher::file_access {
 namespace fs = std::filesystem;
 
 using jmd::operator+;
+
+std::wstring path_key(std::wstring path) {
+    std::array<std::uint8_t, 32> hash;
+    if (BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, reinterpret_cast<PUCHAR>(path.data()),
+            static_cast<ULONG>(path.size() * sizeof(wchar_t)), hash.data(), static_cast<ULONG>(hash.size())) < 0)
+        throw std::runtime_error("Cannot compute a Launcher path identifier.");
+    constexpr wchar_t hex[] = L"0123456789abcdef";
+    std::wstring name;
+    name.reserve(hash.size() * 2);
+    for (const auto byte : hash) {
+        name += hex[byte >> 4];
+        name += hex[byte & 15];
+    }
+    return name;
+}
 
 [[noreturn]] static void file_error(std::string_view action, const fs::path& path, DWORD code)
 {

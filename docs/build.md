@@ -240,6 +240,10 @@ for journal retention and notification behavior.
   `LAUNCHER_TEST_LOG_DIRECTORY` to an absolute output directory to choose
   the log explicitly. Without a configured log, a standalone run uses a
   per-process directory under `%TEMP%\Launcher-test-logs`.
+- The native default-drawer test needs a real no-argument start. Its fixture
+  sets `LAUNCHER_TEST_RECOVERY_DIRECTORY` to an absolute temporary directory
+  so that recovery copies stay out of the developer's profile. Without
+  that override, `--test-ui` uses the initial test log directory for recovery.
 
 ### Interactive probes
 

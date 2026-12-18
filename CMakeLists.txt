@@ -35,7 +35,7 @@ endif()
 # This CMake 4.3 gate must precede compiler discovery in project().
 set(CMAKE_EXPERIMENTAL_CXX_IMPORT_STD "451f2fe2-a8a2-47c3-bc32-94786d8fc91b")
 
-project(Launcher VERSION 1.1.0 LANGUAGES CXX RC)
+project(Launcher VERSION 1.1.3 LANGUAGES CXX RC)
 
 if(MSVC)
     # Apply to Release objects in the app, its static libraries, and companion tools.
@@ -304,7 +304,7 @@ set(LAUNCHER_EXAMPLE_FILES ${LAUNCHER_PALETTE_FILES}
     "${CMAKE_CURRENT_SOURCE_DIR}/examples/demo_many_colors.toml"
     "${CMAKE_CURRENT_SOURCE_DIR}/examples/demo_many_colors.cmd")
 find_program(LAUNCHER_POWERSHELL_EXECUTABLE NAMES pwsh.exe powershell.exe REQUIRED)
-find_program(LAUNCHER_HTML_POWERSHELL NAMES pwsh.exe REQUIRED)
+find_program(LAUNCHER_PWSH NAMES pwsh.exe REQUIRED)
 # Ninja's cmd shell does not apply pwsh's legacy-child module-path cleanup.
 set(LAUNCHER_INSTALLER_CHECK "${CMAKE_COMMAND}" -E env --unset=PSModulePath "${LAUNCHER_INSTALLER_POWERSHELL}")
 set(LAUNCHER_COMPACT_COLOR_DIRECTORY "${LAUNCHER_GENERATED_RESOURCES}/colors")
@@ -473,11 +473,11 @@ jmd_use_modules(LauncherCom PUBLIC com)
 add_library(LauncherFileAccess STATIC src/file_access.cpp)
 # Consumers of the public JMD modules need their declaration headers in IntelliSense.
 target_include_directories(LauncherFileAccess PRIVATE include INTERFACE "${jmdlib_source}/include")
-target_link_libraries(LauncherFileAccess PUBLIC LauncherOptions)
+target_link_libraries(LauncherFileAccess PUBLIC LauncherOptions PRIVATE bcrypt)
 launcher_use_std_module(LauncherFileAccess)
 # files and updater (via process) both import jmd.handle. Give that module
 # one provider across the library and executable targets.
-jmd_use_modules(LauncherFileAccess PUBLIC files files.watch updater)
+jmd_use_modules(LauncherFileAccess PUBLIC files files.watch updater pipe)
 
 find_package(tomlplusplus CONFIG REQUIRED)
 add_library(LauncherCore STATIC
@@ -502,7 +502,8 @@ target_include_directories(WindowsMessaging PUBLIC include)
 target_link_libraries(WindowsMessaging PUBLIC LauncherOptions PRIVATE user32)
 launcher_use_std_module(WindowsMessaging)
 
-add_library(LauncherLaunch STATIC src/launch.cpp src/shell_context_menu.cpp src/restart.cpp src/adobe_cc.cpp src/adobe_cc_registry.cpp
+add_library(LauncherLaunch STATIC src/launch.cpp src/shell_context_menu.cpp src/restart.cpp src/startup_diagnostic.cpp
+    src/adobe_cc.cpp src/adobe_cc_registry.cpp
     src/target_version_cache.cpp src/target_versions.cpp src/target_version_source.cpp src/version_discovery.cpp src/version_discovery_runtime.cpp src/item_version_catalog.cpp src/filesystem_error_log.cpp src/filesystem_error_notice.cpp src/app_notification.cpp)
 target_include_directories(LauncherLaunch PUBLIC include)
 target_link_libraries(LauncherLaunch PUBLIC LauncherOptions WindowsMessaging PRIVATE LauncherCom LauncherCore shell32 ole32 advapi32 user32 version windowsapp runtimeobject)
@@ -830,12 +831,14 @@ set(ENV{TMPDIR} "$ENV{TEMP}")
     set_tests_properties(Launcher.InvalidPreviewEdge PROPERTIES WILL_FAIL TRUE)
     find_program(LAUNCHER_TEST_POWERSHELL NAMES powershell.exe REQUIRED)
     if(LAUNCHER_VERSION_TEST_HOOKS)
-        add_test(NAME Launcher.VersionScenario.Native COMMAND "${LAUNCHER_TEST_POWERSHELL}"
+        # A 32-bit CTest redirects Windows PowerShell to SysWOW64. The
+        # scenario driver must inspect the 64-bit replacement's main module.
+        add_test(NAME Launcher.VersionScenario.Native COMMAND "${LAUNCHER_PWSH}"
             -NoProfile -ExecutionPolicy Bypass -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/version-scenarios-native.ps1"
             -Launcher "$<TARGET_FILE:Launcher>"
             -OutputDirectory "${CMAKE_CURRENT_BINARY_DIR}/version-scenarios-native/$<CONFIG>")
         set_tests_properties(Launcher.VersionScenario.Native PROPERTIES TIMEOUT 120 RESOURCE_LOCK LauncherVersionScenarioDesktop)
-        add_test(NAME Launcher.VersionScenario.DefaultVersion COMMAND "${LAUNCHER_TEST_POWERSHELL}"
+        add_test(NAME Launcher.VersionScenario.DefaultVersion COMMAND "${LAUNCHER_PWSH}"
             -NoProfile -ExecutionPolicy Bypass -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/version-menus-native.ps1"
             -Launcher "$<TARGET_FILE:Launcher>" -Mode Default
             -OutputDirectory "${CMAKE_CURRENT_BINARY_DIR}/version-default-native/$<CONFIG>")
@@ -882,7 +885,7 @@ set(ENV{TMPDIR} "$ENV{TEMP}")
         -Wrapper "${CMAKE_CURRENT_SOURCE_DIR}/examples/demo_many_colors.cmd"
         -OutputDirectory "${CMAKE_CURRENT_BINARY_DIR}/color-demo-tests/$<CONFIG>")
     set_tests_properties(Launcher.ColorDemo PROPERTIES TIMEOUT 45)
-    add_test(NAME Launcher.HtmlGuides COMMAND "${LAUNCHER_HTML_POWERSHELL}"
+    add_test(NAME Launcher.HtmlGuides COMMAND "${LAUNCHER_PWSH}"
         -NoProfile -ExecutionPolicy Bypass -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/html-guides.ps1"
         -SourceDirectory "${CMAKE_CURRENT_SOURCE_DIR}"
         -OutputDirectory "${CMAKE_CURRENT_BINARY_DIR}/html-guide-tests/$<CONFIG>")
@@ -1032,7 +1035,7 @@ if(NOT LAUNCHER_VERSION_TEST_HOOKS AND LAUNCHER_BUILD_INSTRUMENTATION STREQUAL "
         list(APPEND LAUNCHER_HTML_GUIDE_FILES "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/docs/${guide_name}.html")
     endforeach()
     add_custom_command(OUTPUT ${LAUNCHER_HTML_GUIDE_FILES}
-        COMMAND "${LAUNCHER_HTML_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
+        COMMAND "${LAUNCHER_PWSH}" -NoProfile -ExecutionPolicy Bypass
             -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/build-html-guides.ps1"
             -SourceDirectory "${CMAKE_CURRENT_SOURCE_DIR}"
             -OutputDirectory "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/docs"

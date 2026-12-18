@@ -7,12 +7,29 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <utility>
 #endif
 
 #include "launcher/config.hpp"
+#include "launcher/config_error.hpp"
 #include "launcher/file_lookup.hpp"
 
 namespace launcher {
+
+// One dock startup. Keep the bytes we actually parsed until the window
+// and any handoff have succeeded. Destruction alone never publishes them.
+class ProfileRecovery final {
+public:
+    explicit ProfileRecovery(std::filesystem::path user_directory) : directory_(std::move(user_directory)) {}
+    ConfigurationFiles load(FileText primary, const FileLookup& files, bool allow_recovery);
+    void publish(const FileLookup& files) const;
+    [[nodiscard]] const std::optional<ConfigError>& problem() const noexcept { return problem_; }
+
+private:
+    std::filesystem::path directory_;
+    std::optional<FileText> candidate_;
+    std::optional<ConfigError> problem_;
+};
 
 // Selects and reads the base configuration once. Empty means creation was declined.
 // Explicit files must exist. A missing implicit portable default is seeded

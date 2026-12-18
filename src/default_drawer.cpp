@@ -3,7 +3,6 @@
 
 #include "launcher/windows_pch.hpp"
 
-#include <bcrypt.h>
 #include <sddl.h>
 
 #ifndef __INTELLISENSE__
@@ -20,10 +19,12 @@ import std;
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 #endif
 
 #include "default_drawer.hpp"
+#include "file_access.hpp"
 
 #include "launcher/jmd_files.hpp"
 
@@ -67,18 +68,7 @@ std::wstring object_prefix(const std::filesystem::path& installation, const std:
             normalized.data(), needed, nullptr, nullptr, 0)) {
         throw jmd::last_error("Normalize default drawer installation directory");
     }
-    std::array<unsigned char, 32> hash{};
-    if (BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, reinterpret_cast<PUCHAR>(normalized.data()),
-            static_cast<ULONG>(normalized.size() * sizeof(wchar_t)), hash.data(), static_cast<ULONG>(hash.size())) < 0) {
-        throw std::runtime_error("Cannot identify the default drawer installation directory.");
-    }
-    constexpr wchar_t hex[] = L"0123456789abcdef";
-    std::wstring name = L"Local\\Dlugosz.Launcher.DefaultDrawer." + sid + L".";
-    for (const auto byte : hash) {
-        name += hex[byte >> 4];
-        name += hex[byte & 15];
-    }
-    return name;
+    return L"Local\\Dlugosz.Launcher.DefaultDrawer." + sid + L"." + file_access::path_key(std::move(normalized));
 }
 
 bool acquire(HANDLE mutex, DWORD timeout)

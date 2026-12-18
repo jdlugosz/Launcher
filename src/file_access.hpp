@@ -17,6 +17,8 @@ namespace launcher::file_access {
 // Every operation takes a single path. The caller owns any search policy.
 void validate_name(const std::filesystem::path& name);
 std::filesystem::path full_path(const std::filesystem::path& path);
+// A stable SHA-256 name for a path whose normalization is chosen by the caller.
+std::wstring path_key(std::wstring path);
 std::string missing_message(const std::filesystem::path& path);
 std::filesystem::path require_exact_file(const std::filesystem::path& name);
 // Only absence returns nullopt. The size limit applies to the bytes as stored.

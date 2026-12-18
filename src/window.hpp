@@ -17,6 +17,7 @@
 
 namespace launcher {
 
+class ConfigError;
 struct Configuration;
 class FileLookup;
 class Log;
@@ -47,6 +48,7 @@ public:
 
     HRESULT initialize(bool smoke_test, bool test_ui, bool restart_pending, bool report_runtime_errors, bool monitor_startup);
     void show_pending_runtime_error();
+    void show_recovery(const launcher::ConfigError& error);
     void reveal_after_restart();
     void reveal_from_launch();
     void collect_background();

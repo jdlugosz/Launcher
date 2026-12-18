@@ -49,7 +49,7 @@ public:
     bool adobe_cc_list = false;
     std::filesystem::path adobe_cc_output;
     launcher::RestartHandles restart;
-    launcher::UpdateStartupHandles update_startup;
+    std::uintptr_t update_ready = 0;
     std::filesystem::path config;
     std::filesystem::path scenario;
     std::filesystem::path preview;

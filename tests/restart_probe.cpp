@@ -84,17 +84,27 @@ bool receipt(const std::filesystem::path& path, const launcher::LaunchResult& re
 }
 
 int run(int count, wchar_t** arguments, HINSTANCE instance) {
-    if (count >= 3 && std::wstring_view(arguments[1]) == L"+supervised" &&
-            std::wstring_view(arguments[count - 1]) == L"--check-stdio") {
+    if (count == 7 && std::wstring_view(arguments[1]) == L"--check-edit") {
+        if (std::wstring_view(arguments[3]) != arguments[4] || std::wstring_view(arguments[5]) != L"2" ||
+                std::wstring_view(arguments[6]) != L"11")  return 1;
+        Handle edited{OpenEventW(EVENT_MODIFY_STATE, FALSE, arguments[2])};
+        return edited.value && SetEvent(edited.value) ? 0 : 2;
+    }
+    if (count >= 3 && std::wstring_view(arguments[1]) == L"+supervised") {
+        const std::wstring_view request(arguments[count - 1]);
         const auto output = GetStdHandle(STD_OUTPUT_HANDLE);
         const auto error = GetStdHandle(STD_ERROR_HANDLE);
         if (output != error || GetFileType(output) != FILE_TYPE_PIPE ||
-                GetFileType(GetStdHandle(STD_INPUT_HANDLE)) != FILE_TYPE_CHAR)  return 2;
-        constexpr wchar_t first[] = L"startup\nBoth ";
-        constexpr wchar_t last[] = L"streams work.";
+                GetStdHandle(STD_INPUT_HANDLE) != output)  return 2;
+        DWORD mode = 0;
+        if (!GetNamedPipeHandleStateW(output, &mode, nullptr, nullptr, nullptr, nullptr, 0) ||
+                !(mode & PIPE_READMODE_MESSAGE))  return 3;
+        std::wstring message = L"startup\n\n\n\n";
+        if (request == L"--check-stdio")  message += L"All three streams share one message pipe.";
+        else  message.resize(request == L"--oversize" ? 2049 : 2048, L'x');
         DWORD written = 0;
-        WriteFile(output, first, sizeof(first) - sizeof(wchar_t), &written, nullptr);
-        WriteFile(error, last, sizeof(last) - sizeof(wchar_t), &written, nullptr);
+        const auto bytes = static_cast<DWORD>(message.size() * sizeof(wchar_t));
+        WriteFile(error, message.data(), request == L"--odd" ? bytes - 1 : bytes, &written, nullptr);
         return 1; // Simulate an early failure before reading any handle options.
     }
     if (count != 7) { return 2; }

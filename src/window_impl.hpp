@@ -263,6 +263,7 @@ public:
     ~Impl();
     HRESULT initialize(bool smoke_test, bool test_ui, bool restart_pending, bool report_runtime_errors, bool monitor_startup);
     void show_pending_runtime_error();
+    void show_recovery(const launcher::ConfigError& error);
     void reveal_after_restart();
     void reveal_from_launch();
     void collect_background();
@@ -534,6 +535,8 @@ private:
     bool append_version_pages(HMENU parent, VersionMenuSession& session, std::size_t first, std::size_t end);
     void initialize_version_page(HMENU menu);
     std::optional<std::size_t> version_menu_row(HMENU menu, UINT position) const;
+    void show_settings_problem(const launcher::SettingsErrorLocation& settings,
+        const std::wstring& message, bool recovered);
     void edit_configuration(const std::filesystem::path& file, std::uint32_t line = 0, std::uint32_t column = 0);
     void open_configuration_folder();
     static LRESULT CALLBACK version_menu_filter(int code, WPARAM word, LPARAM parameter);

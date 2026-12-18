@@ -53,12 +53,6 @@ constexpr auto restart_options = handle_table<RestartHandles>({
     {L"wait"sv,   &RestartHandles::parent},
     {L"ready"sv,  &RestartHandles::ready},
     {L"cancel"sv, &RestartHandles::cancel},
-    {L"error"sv,  &RestartHandles::error},
-});
-
-constexpr auto update_options = handle_table<UpdateStartupHandles>({
-    {L"ready"sv, &UpdateStartupHandles::ready},
-    {L"error"sv, &UpdateStartupHandles::error},
 });
 
 template<class Handles>
@@ -93,9 +87,8 @@ void Arguments::read_command_line(Argv argv)
     parse_options(options);
     validate();
     // A malformed ordinary command line always deserves a diagnostic.
-    // Older supervisors supply the handles without a launch mode.
     unattended_ = smoke_test || stop || notification_activated || !preview.empty() ||
-        !adobe_cc_output.empty() || restart.parent || update_startup.ready;
+        !adobe_cc_output.empty();
 }
 
 void Arguments::read_launch_mode(Options& remaining)
@@ -130,14 +123,10 @@ std::wstring_view Arguments::require_operand(Options& remaining, std::string_vie
 std::uintptr_t* Arguments::synchronization_slot(std::wstring_view option) noexcept
 {
     constexpr auto restart_prefix = L"--restart-"sv;
-    constexpr auto update_prefix = L"--update-"sv;
+    if (option == L"--update-ready"sv)  return &update_ready;
     if (option.starts_with(restart_prefix)) {
         option.remove_prefix(restart_prefix.size());
         return find_handle(restart, restart_options, option);
-    }
-    if (option.starts_with(update_prefix)) {
-        option.remove_prefix(update_prefix.size());
-        return find_handle(update_startup, update_options, option);
     }
     return nullptr;
 }
@@ -181,9 +170,10 @@ void Arguments::parse_options(Options options)
             preview_page = decimal_value<std::size_t>(require_operand(remaining, "a page number"),
                 "Preview page must be a zero-based integer.");
         } else if (auto* destination = synchronization_slot(value)) {
+            if (!supervised_)  throw std::runtime_error("Startup synchronization requires +supervised as the first argument.");
             constexpr auto error = "Invalid startup synchronization handle.";
             const auto handle = decimal_value<std::uintptr_t>(require_operand(remaining, "a synchronization handle"), error);
-            if (*destination || !handle)  throw std::runtime_error(error);
+            if (*destination || !handle || handle > static_cast<std::uintptr_t>(std::numeric_limits<std::intptr_t>::max()))  throw std::runtime_error(error);
             *destination = handle;
         } else if (value == L"--config") {
             if (!config.empty())  throw std::runtime_error("Supply only one configuration path.");
@@ -200,12 +190,8 @@ void Arguments::parse_options(Options options)
 
 void Arguments::validate() const
 {
-    const bool restarting = restart.parent || restart.ready || restart.cancel || restart.error;
-    const bool monitor_startup = update_startup.ready || update_startup.error;
-    if (monitor_startup && (!update_startup.ready || !update_startup.error)) {
-        throw std::runtime_error("Update startup requires both synchronization handles.");
-    }
-    if (monitor_startup && (embedding_ || restarting || notification_activated || stop ||
+    const bool restarting = restart.parent || restart.ready || restart.cancel;
+    if (update_ready && (embedding_ || restarting || notification_activated || stop ||
             smoke_test || color_demo || adobe_cc_list || !preview.empty())) {
         throw std::runtime_error("Update startup requires a normal Launcher launch.");
     }
@@ -225,7 +211,7 @@ void Arguments::validate() const
         return;
     }
     if (embedding_) { throw std::runtime_error("COM embedding requires notification activation."); }
-    if (restarting && (!restart.parent || !restart.ready || !restart.cancel || !restart.error)) {
+    if (restarting && (!restart.parent || !restart.ready || !restart.cancel)) {
         throw std::runtime_error("Restart requires all synchronization handles.");
     }
     if (restarting && (stop || smoke_test || !preview.empty())) {

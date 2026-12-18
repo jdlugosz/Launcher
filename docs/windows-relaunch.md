@@ -59,8 +59,8 @@ resolved when synthesizing arguments so the response can be used from a new
 working directory. Logging follows the selected configuration's `[logging].file`.
 
 The Restart menu uses exactly the same configured string. Its process handoff
-adds fresh private `--restart-wait`, `--restart-ready`, `--restart-cancel` and
-`--restart-error` inherited handles. Those temporary handles are omitted from
+adds `+supervised`, then fresh `--restart-wait`, `--restart-ready` and
+`--restart-cancel` handles. The mode and these handles are omitted from
 the configured response, as are one-shot commands such as stop, preview and
 smoke test. Restart closes only its own instance after its replacement is ready.
 
@@ -80,19 +80,42 @@ path such as `.\--stop` for a literal filename. Valid unattended commands
 retain their usual behavior.
 
 Restart and the Updater watchdog put `+supervised` ahead of their private
-handles. Updater checks for the `LAUNCHER_SUPERVISED` RCDATA resource in the
-target image first and omits the marker for older installations. Launcher
-still accepts a complete legacy handoff. Supervision ends when the handoff
-succeeds, so the running dock can report subsequent errors normally.
+handles. Launcher rejects those options without supervision. Use matching
+Launcher and Updater builds for monitored starts. A successful handoff
+restores the dock's ordinary interactive error handling.
 
-Both parents supply an inheritable NUL input and point standard output and
-standard error at the same diagnostic pipe writer through `STARTUPINFOEXW`.
-Each distinct handle appears once in the inheritance list. A supervised
-parser error can write a `startup` record to standard error before any numeric
-handles have been read. Reserve the pipe for one diagnostic of at most
-4,096 bytes in UTF-16LE. The parent reads after early exit. Extra output can
-corrupt the diagnostic or block the child. Without a usable pipe Launcher
-can record a parse error in its default log without showing a dialog.
+Each parent creates a duplex message pipe per launch. One synchronous child
+handle occupies all three standard slots in `STARTUPINFOEXW` and appears
+once in the inheritance list. This lets even a parser failure use standard
+error before accepting a numeric handle. The parent posts one overlapped
+read, watches readiness and process exit independently, and cancels and
+drains any outstanding read before freeing its buffer. The child detaches
+all three aliases and closes the handle once. Keep other output off this pipe.
+
+### Startup failure record
+
+One synchronous `WriteFile` sends at most 4,096 bytes of UTF-16LE, without
+a BOM, terminal NUL or length prefix. Windows message boundaries frame the
+record. The first four LF characters separate these fields in order.
+
+| Field | Meaning |
+| --- | --- |
+| Kind | `startup` for general failures or `settings` for a configuration failure. |
+| Source | The full path of the offending settings file if known and small enough. |
+| Position | Optional one-based `line:column` with each value between 1 and 2147483647, no leading zeros. Requires a source. |
+| Report | Reserved and currently empty. Readers ignore this field. |
+| Detail | A nonempty explanation that can span multiple lines. |
+
+For example, `settings\nD:\Work\Launcher.toml\n7:12\n\nInvalid TOML.`
+uses `\n` for LF. The source and position are empty for `startup`. The
+sender reserves at least 512 UTF-16 units for detail, drops metadata
+that cannot fit whole, and truncates long detail at a character boundary
+with an ellipsis. Both parents discard malformed or oversized records and
+report an early exit with the exit code when available. Invalid coordinates
+leave the file editable. The detail never supplies an editor target.
+A standalone `+supervised` caller using a byte pipe must collect the write
+itself. Without a usable pipe Launcher can log a parse error without showing
+a dialog.
 
 Launcher creates its logger on first use. Early entries wait in memory
 until the profile selects the log file. An ordinary fatal error before that
@@ -145,17 +168,15 @@ An empty array leaves Launcher stopped. An array containing one empty string
 requests a default launch. Updater derives the executable path from the verified
 installation receipt. Standalone Setup and older Updaters launch directly.
 
-Updater passes a private ready event and diagnostic pipe as
-`--update-ready` and `--update-error`. Launcher signals ready when its main
-message pump handles the startup notification after initializing and rendering
-the dock. This works with a hidden drawer. A fatal settings error sends a
-`settings` line followed by the diagnostic over the pipe in UTF-16LE. When the
-loader identifies an on-disk source file, it can insert a
-`Settings file: <absolute path>` line and a blank line before the diagnostic.
-If the parser identifies a source position in that file, a
-`Settings location: <line>:<column>` line and a blank line follow the file
-header. Both coordinates are one-based. Updater uses those fields for its
-**Edit** action. Other handled startup failures
-send a `startup` line. Launcher closes both handles after reporting the outcome.
-**Start again** repeats the watchdog for the failed launches of the same
-verified update. Ordinary launches continue to report their own errors.
+Updater supplies `+supervised --update-ready <event>` before the persistent
+arguments. Launcher signals that event when its message pump processes
+the startup notification after the dock renders. A hidden drawer can be
+ready. [Recovery from a saved profile](configuration.md#recover-from-a-bad-edit)
+also counts as ready. The new dock offers **Edit** after signaling the event.
+A staged restart never falls back to a saved profile, so its parent can stay
+open when the edited settings are invalid. Updater checks the event even if the child has already exited.
+For a failed start, **Edit** uses the verified source and coordinates in
+the [startup failure record](#startup-failure-record). Other instances
+continue to be monitored while **Keep waiting** is open. **Start again**
+retries only the failed launches of the same verified update. An instance
+still starting prevents a duplicate retry. Ordinary launches continue to report their own errors.

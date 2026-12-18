@@ -1,6 +1,6 @@
 {
   "name": "launcher",
-  "version-semver": "1.1.0",
+  "version-semver": "1.1.3",
   "description": "Native Windows tabbed launcher",
   "builtin-baseline": "e456309491fd875487bf02b8a0dca76c1b1b00cc",
   "dependencies": [

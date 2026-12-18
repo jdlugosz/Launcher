@@ -19,12 +19,6 @@ struct RestartHandles final {
     std::uintptr_t parent = 0;
     std::uintptr_t ready = 0;
     std::uintptr_t cancel = 0;
-    std::uintptr_t error = 0;
-};
-
-struct UpdateStartupHandles final {
-    std::uintptr_t ready = 0;
-    std::uintptr_t error = 0;
 };
 
 struct SettingsErrorLocation final {
@@ -42,21 +36,6 @@ struct SettingsErrorLocation final {
 LaunchResult restart_launcher(const std::filesystem::path& executable, std::wstring_view arguments,
     std::stop_token stop = {}, std::uintptr_t* cancellation_handle = nullptr,
     SettingsErrorLocation* settings_error = nullptr);
-
-// The child calls this after hidden initialization and before opening the shared
-// log or showing its window. Both child helpers consume the inherited handles.
-LaunchResult complete_restart_handoff(RestartHandles handles);
-void report_restart_failure(RestartHandles handles, std::wstring_view message,
-    std::wstring_view settings_file = {}, std::uint32_t line = 0, std::uint32_t column = 0) noexcept;
-
-// Post-update startup uses the same event and diagnostic pipe as Restart,
-// without a previous process to wait for. Each helper consumes both handles.
-LaunchResult complete_update_startup(UpdateStartupHandles handles);
-void report_update_startup_failure(UpdateStartupHandles handles, bool settings_error, std::wstring_view message,
-    std::wstring_view settings_file = {}, std::uint32_t line = 0, std::uint32_t column = 0) noexcept;
-
-// A supervised command line can fail before the numeric handles are usable.
-bool report_supervised_failure(std::wstring_view message) noexcept;
 
 // Prefix the persistent arguments with argv[0], launch mode and fresh handles.
 std::wstring restart_command_line(const std::filesystem::path& executable, std::wstring_view arguments, RestartHandles handles);

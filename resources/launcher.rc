@@ -103,6 +103,7 @@ BEGIN
             VALUE "FileDescription", "Launcher\0"
             VALUE "FileVersion", LAUNCHER_VERSION_RESOURCE_STRING
             VALUE "InternalName", "Launcher\0"
+            VALUE "SupervisedProtocol", "1\0"
             VALUE "LegalCopyright", LAUNCHER_COPYRIGHT_RESOURCE
             VALUE "OriginalFilename", "Launcher.exe\0"
             VALUE "ProductName", LAUNCHER_PRODUCT_NAME_RESOURCE

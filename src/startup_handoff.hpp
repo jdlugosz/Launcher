@@ -3,29 +3,29 @@
 
 #pragma once
 
-#ifndef __INTELLISENSE__
-import jmd.handle;
-#else
+#ifdef __INTELLISENSE__
 #include <windows.h>
 #include <memory>
-#include <jmd/handle.hpp>
 #endif
 
 #include "launcher/restart.hpp"
 
 namespace launcher {
 
-// The child adopts a complete set of inherited handles only after parsing.
-// A failed handoff retains its channel for the application-level error handler.
+// A controller queues its request before spawning the child. Plain supervised
+// commands need no pipe. The optional process wait is independent of the request.
 class StartupHandoff final {
 public:
     StartupHandoff() = default;
-    StartupHandoff(RestartHandles restart, std::uintptr_t update_ready, HANDLE channel);
+    StartupHandoff(std::uintptr_t wait_before_reveal, HANDLE channel);
+    static HANDLE standard_channel();
 
-    [[nodiscard]] bool restarting() const noexcept { return bool(parent_); }
-    [[nodiscard]] bool updating() const noexcept { return ready_ && !parent_; }
+    [[nodiscard]] bool restarting() const noexcept { return channel_ && request_ == Request::restart; }
+    [[nodiscard]] bool updating() const noexcept { return channel_ && request_ == Request::monitor; }
+    [[nodiscard]] bool delay_reveal() const noexcept { return restarting() || wait_; }
     [[nodiscard]] LaunchResult complete_restart();
     [[nodiscard]] LaunchResult complete_update();
+    void wait_before_reveal();
     bool report_failure(bool settings, std::wstring_view detail, std::wstring_view file = {},
         std::uint32_t line = 0, std::uint32_t column = 0) noexcept;
 
@@ -34,7 +34,9 @@ private:
         void operator()(HANDLE channel) const noexcept;
     };
 
-    jmd::OwnedHandle parent_, ready_, cancel_;
+    enum class Request { none, restart, monitor };
+    Request request_ = Request::none;
+    jmd::OwnedHandle wait_;
     std::unique_ptr<void, CloseChannel> channel_;
     bool terminal_ = false;
 };

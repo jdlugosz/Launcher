@@ -27,19 +27,6 @@ struct Handle final {
     ~Handle() { if (value && value != INVALID_HANDLE_VALUE) { CloseHandle(value); } }
 };
 
-struct RetainedCancellation final {
-    HANDLE value = nullptr;
-    ~RetainedCancellation() { abandon(); }
-
-    void abandon() noexcept {
-        if (value) { SetEvent(value); CloseHandle(value); value = nullptr; }
-    }
-
-    void commit() noexcept {
-        if (value) { CloseHandle(value); value = nullptr; }
-    }
-};
-
 DWORD owned_child(const std::filesystem::path& executable) {
     Handle snapshot{CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)};
     if (snapshot.value == INVALID_HANDLE_VALUE) { return 0; }
@@ -90,7 +77,7 @@ int run(int count, wchar_t** arguments, HINSTANCE instance) {
         Handle edited{OpenEventW(EVENT_MODIFY_STATE, FALSE, arguments[2])};
         return edited.value && SetEvent(edited.value) ? 0 : 2;
     }
-    if (count >= 3 && std::wstring_view(arguments[1]) == L"+supervised") {
+    if (count >= 3 && std::wstring_view(arguments[1]).starts_with(L"+supervised(0x")) {
         const std::wstring_view request(arguments[count - 1]);
         const auto output = GetStdHandle(STD_OUTPUT_HANDLE);
         const auto error = GetStdHandle(STD_ERROR_HANDLE);
@@ -99,13 +86,17 @@ int run(int count, wchar_t** arguments, HINSTANCE instance) {
         DWORD mode = 0;
         if (!GetNamedPipeHandleStateW(output, &mode, nullptr, nullptr, nullptr, nullptr, 0) ||
                 !(mode & PIPE_READMODE_MESSAGE))  return 3;
-        std::wstring message = L"startup\n\n\n\n";
+        wchar_t buffer[16]{};
+        DWORD read = 0;
+        if (!ReadFile(output, buffer, sizeof(buffer), &read, nullptr) ||
+                std::wstring_view(buffer, read / sizeof(wchar_t)) != L"restart")  return 4;
+        std::wstring message = L"startup\ndetails: ";
         if (request == L"--check-stdio")  message += L"All three streams share one message pipe.";
         else  message.resize(request == L"--oversize" ? 2049 : 2048, L'x');
         DWORD written = 0;
         const auto bytes = static_cast<DWORD>(message.size() * sizeof(wchar_t));
         WriteFile(error, message.data(), request == L"--odd" ? bytes - 1 : bytes, &written, nullptr);
-        return 1; // Simulate an early failure before reading any handle options.
+        return 1; // Simulate an early failure after reading the initial request.
     }
     if (count != 7) { return 2; }
     Handle release{OpenEventW(SYNCHRONIZE, FALSE, arguments[4])};
@@ -121,11 +112,9 @@ int run(int count, wchar_t** arguments, HINSTANCE instance) {
         WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, instance, nullptr);
     if (!window) { return 4; }
     const std::filesystem::path executable(arguments[1]);
-    std::uintptr_t cancellation = 0;
+    launcher::PendingRestart replacement;
     const auto normal_arguments = L"--config " + win32::quote_command_argument(arguments[2]) + L" --test-ui";
-    const auto result = launcher::restart_launcher(executable, normal_arguments, {}, &cancellation);
-    RetainedCancellation retained{reinterpret_cast<HANDLE>(cancellation)};
-    if (result.success && !retained.value) { DestroyWindow(window); return 7; }
+    const auto result = replacement.start(executable, normal_arguments);
     if (!receipt(arguments[3], result, result.success ? owned_child(executable) : 0) ||
             !SetEvent(reported.value)) {
         DestroyWindow(window);
@@ -140,11 +129,14 @@ int run(int count, wchar_t** arguments, HINSTANCE instance) {
         const auto handles = aborted ? events.data() + 1 : events.data();
         const DWORD wait = MsgWaitForMultipleObjects(event_count, handles, FALSE, 20000, QS_ALLINPUT);
         if (!aborted && wait == WAIT_OBJECT_0) {
-            retained.abandon();
+            replacement.cancel();
             aborted = true;
             continue;
         }
-        if (wait == WAIT_OBJECT_0 + (aborted ? 0U : 1U)) { retained.commit(); break; }
+        if (wait == WAIT_OBJECT_0 + (aborted ? 0U : 1U)) {
+            if (result.success && !aborted && !replacement.commit().success)  return 7;
+            break;
+        }
         if (wait != WAIT_OBJECT_0 + event_count) { DestroyWindow(window); return 6; }
         MSG message{};
         while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {

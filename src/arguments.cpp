@@ -8,7 +8,6 @@
 import std;
 #else
 #include <algorithm>
-#include <array>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -33,34 +32,24 @@ namespace {
 
 using namespace std::literals::string_view_literals;
 
-template<class Handles>
-struct HandleOption {
-    std::wstring_view name;
-    std::uintptr_t Handles::* member;
-};
-
-template<class Handles, std::size_t N>
-consteval auto handle_table(const HandleOption<Handles> (&entries)[N])
+std::uintptr_t reveal_handle(std::wstring_view text)
 {
-    auto table = std::to_array(entries);
-    constexpr auto key = &HandleOption<Handles>::name;
-    std::ranges::sort(table, {}, key);
-    if (std::ranges::adjacent_find(table, {}, key) != table.end())  throw "Duplicate synchronization option";
-    return table;
-}
-
-constexpr auto restart_options = handle_table<RestartHandles>({
-    {L"wait"sv,   &RestartHandles::parent},
-    {L"ready"sv,  &RestartHandles::ready},
-    {L"cancel"sv, &RestartHandles::cancel},
-});
-
-template<class Handles>
-constexpr std::uintptr_t* find_handle(Handles& handles, const auto& table, std::wstring_view name) noexcept
-{
-    const auto it = std::ranges::lower_bound(table, name, {}, &HandleOption<Handles>::name);
-    if (it == table.end() || it->name != name)  return nullptr;
-    return &(handles.*it->member);
+    constexpr auto error = "Expected +supervised(0x...) with a nonzero process handle.";
+    constexpr auto prefix = L"(0x"sv;
+    if (!text.starts_with(prefix) || !text.ends_with(L')'))  throw std::runtime_error(error);
+    text.remove_prefix(prefix.size());
+    text.remove_suffix(1);
+    std::intptr_t value = 0;
+    for (auto ch : text) {
+        if (ch >= L'A' && ch <= L'F')  ch += L'a' - L'A';
+        const auto digit = ch >= L'0' && ch <= L'9' ? ch - L'0' :
+            ch >= L'a' && ch <= L'f' ? ch - L'a' + 10 : -1;
+        if (digit < 0 || value > (std::numeric_limits<std::intptr_t>::max() >> 4))
+            throw std::runtime_error(error);
+        value = value * 16 + digit;
+    }
+    if (!value)  throw std::runtime_error(error);
+    return static_cast<std::uintptr_t>(value);
 }
 
 template<std::unsigned_integral Number>
@@ -97,8 +86,12 @@ void Arguments::read_launch_mode(Options& remaining)
     std::wstring_view mode = remaining.front();
     if (!mode.starts_with(L'+'))  return;
     mode.remove_prefix(1);
-    if (mode != L"supervised"sv)  throw std::runtime_error("Unknown Launcher launch mode at argument 1.");
-    supervised_ = true;
+    constexpr auto name = L"supervised"sv;
+    const auto word = std::wstring_view(mode.begin(), std::ranges::find(mode, L'('));
+    if (word != name)  throw std::runtime_error("Unknown Launcher launch mode at argument 1.");
+    supervised_ = true; // Malformed process handles also go to the supervisor.
+    mode.remove_prefix(name.size());
+    if (!mode.empty())  wait_before_reveal = reveal_handle(mode);
     remaining.advance(1);
 }
 
@@ -117,18 +110,6 @@ std::wstring_view Arguments::require_operand(Options& remaining, std::string_vie
         throw std::runtime_error(std::format("{} requires {}.", jmd::operator+(utf8(option)), expected));
     }
     return operand;
-}
-
-// Return the address of the destination field, even before it has a value.
-std::uintptr_t* Arguments::synchronization_slot(std::wstring_view option) noexcept
-{
-    constexpr auto restart_prefix = L"--restart-"sv;
-    if (option == L"--update-ready"sv)  return &update_ready;
-    if (option.starts_with(restart_prefix)) {
-        option.remove_prefix(restart_prefix.size());
-        return find_handle(restart, restart_options, option);
-    }
-    return nullptr;
 }
 
 void Arguments::parse_options(Options options)
@@ -169,12 +150,6 @@ void Arguments::parse_options(Options options)
         } else if (value == L"--preview-page") {
             preview_page = decimal_value<std::size_t>(require_operand(remaining, "a page number"),
                 "Preview page must be a zero-based integer.");
-        } else if (auto* destination = synchronization_slot(value)) {
-            if (!supervised_)  throw std::runtime_error("Startup synchronization requires +supervised as the first argument.");
-            constexpr auto error = "Invalid startup synchronization handle.";
-            const auto handle = decimal_value<std::uintptr_t>(require_operand(remaining, "a synchronization handle"), error);
-            if (*destination || !handle || handle > static_cast<std::uintptr_t>(std::numeric_limits<std::intptr_t>::max()))  throw std::runtime_error(error);
-            *destination = handle;
         } else if (value == L"--config") {
             if (!config.empty())  throw std::runtime_error("Supply only one configuration path.");
             config = require_operand(remaining, "a configuration filename");
@@ -190,33 +165,22 @@ void Arguments::parse_options(Options options)
 
 void Arguments::validate() const
 {
-    const bool restarting = restart.parent || restart.ready || restart.cancel;
-    if (update_ready && (embedding_ || restarting || notification_activated || stop ||
-            smoke_test || color_demo || adobe_cc_list || !preview.empty())) {
-        throw std::runtime_error("Update startup requires a normal Launcher launch.");
-    }
     if (adobe_cc_list && (!config.empty() || color_demo || notification_activated ||
-            embedding_ || restarting || stop || smoke_test || test_ui || !scenario.empty() ||
+            embedding_ || stop || smoke_test || test_ui || !scenario.empty() ||
             !preview.empty() || preview_edge || preview_page != 0)) {
         throw std::runtime_error("AdobeCC listing cannot be combined with normal Launcher options.");
     }
-    if (color_demo && (!config.empty() || stop || restarting)) {
-        throw std::runtime_error("--color-demo cannot be combined with a configuration path, stop or restart handoff.");
+    if (color_demo && (!config.empty() || stop)) {
+        throw std::runtime_error("--color-demo cannot be combined with a configuration path or stop.");
     }
     if (notification_activated) {
-        if (!config.empty() || color_demo || restarting || stop || smoke_test || test_ui ||
+        if (!config.empty() || color_demo || stop || smoke_test || test_ui ||
                 !scenario.empty() || !preview.empty() || preview_edge || preview_page != 0) {
             throw std::runtime_error("Notification activation cannot be combined with normal Launcher options.");
         }
         return;
     }
     if (embedding_) { throw std::runtime_error("COM embedding requires notification activation."); }
-    if (restarting && (!restart.parent || !restart.ready || !restart.cancel)) {
-        throw std::runtime_error("Restart requires all synchronization handles.");
-    }
-    if (restarting && (stop || smoke_test || !preview.empty())) {
-        throw std::runtime_error("Restart handoff cannot be combined with stop or smoke-test.");
-    }
     if (preview_edge && preview.empty() && !smoke_test) {
         throw std::runtime_error("--preview-edge requires --render-preview or --smoke-test.");
     }

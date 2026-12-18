@@ -715,9 +715,8 @@ void Window::Impl::start_restart()
     restart_completion_ = completion;
     try {
         restart_worker_ = std::jthread([completion, executable, arguments, notification](std::stop_token stop) {
-            std::uintptr_t cancellation = 0;
             try {
-                completion->result = launcher::restart_launcher(executable, arguments, stop, &cancellation,
+                completion->result = completion->replacement.start(executable, arguments, stop,
                     &completion->settings_error);
             } catch (const std::exception& error) {
                 completion->result.error_code = ERROR_GEN_FAILURE;
@@ -726,7 +725,6 @@ void Window::Impl::start_restart()
                 completion->result.error_code = ERROR_GEN_FAILURE;
                 jmd::diagnostic_failure();
             }
-            completion->cancel = reinterpret_cast<HANDLE>(cancellation);
             completion->ready.store(true, std::memory_order_release);
             if (!SetEvent(notification)) {
                 OutputDebugStringW(L"Launcher: restart completion event failed.\n");
@@ -753,9 +751,9 @@ void Window::Impl::finish_restart()
         log_.write("Configuration changed again during restart. Retrying with the latest settings.");
         return;
     }
-    const auto result = std::move(completion->result);
+    auto result = std::move(completion->result);
+    if (result.success)  result = completion->replacement.commit();
     if (result.success) {
-        completion->committed = true;
         log_.write("Restart ready: replacement initialized and waits for this process to exit.");
         SendMessageW(window_, WM_CLOSE, 0, 0);
         return;

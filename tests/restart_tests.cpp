@@ -24,6 +24,7 @@ import jmd.pipe;
 #include <string>
 #include <system_error>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 #include <jmd/pipe.hpp>
@@ -74,20 +75,33 @@ bool closed(std::uintptr_t handle) {
         GetLastError() == ERROR_INVALID_HANDLE;
 }
 
-struct HandoffChannels final {
-    TestHandle ready{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
-    TestHandle cancel{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
-    TestHandle read;
-    HANDLE writer = nullptr;
-    launcher::RestartHandles child;
+bool send(HANDLE pipe, std::wstring_view command) {
+    const auto bytes = static_cast<DWORD>(command.size() * sizeof(wchar_t));
+    DWORD count = 0;
+    return WriteFile(pipe, command.data(), bytes, &count, nullptr) && count == bytes;
+}
 
-    explicit HandoffChannels(HANDLE parent) {
-        REQUIRE(ready.value != nullptr);
-        REQUIRE(cancel.value != nullptr);
-        REQUIRE(CreatePipe(&read.value, &writer, nullptr, 0));
-        child = {reinterpret_cast<std::uintptr_t>(duplicate(parent)),
-            reinterpret_cast<std::uintptr_t>(duplicate(ready.value)),
-            reinterpret_cast<std::uintptr_t>(duplicate(cancel.value))};
+std::wstring receive(HANDLE pipe, DWORD timeout = 5000) {
+    const auto deadline = GetTickCount64() + timeout;
+    DWORD available = 0;
+    while (PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr) && !available) {
+        if (GetTickCount64() >= deadline)  return {};
+        Sleep(5);
+    }
+    wchar_t message[2048];
+    DWORD count = 0;
+    if (!available || !ReadFile(pipe, message, sizeof(message), &count, nullptr) || count % sizeof(wchar_t))  return {};
+    return {message, count / sizeof(wchar_t)};
+}
+
+struct HandoffChannels final {
+    jmd::OwnedHandle child, controller;
+
+    explicit HandoffChannels(std::wstring_view request) {
+        jmd::Pipewright pipe(L"LauncherHandoffTest");
+        pipe.Bob.overlapped(false);
+        std::tie(child, controller) = pipe();
+        if (!request.empty())  REQUIRE(send(controller.get(), request));
     }
 };
 
@@ -193,7 +207,6 @@ struct TestRecoveryDirectory final {
 };
 
 struct UpdateStartupSession final {
-    TestHandle ready;
     jmd::OwnedHandle channel;
     TestProcess process;
 
@@ -201,16 +214,13 @@ struct UpdateStartupSession final {
         : UpdateStartupSession(test_directory() / L"Launcher.exe", fixture.configuration) {}
 
     UpdateStartupSession(const std::filesystem::path& executable, const std::filesystem::path& configuration) {
-        SECURITY_ATTRIBUTES security{sizeof(security), nullptr, TRUE};
-        ready.value = CreateEventW(&security, TRUE, FALSE, nullptr);
-        REQUIRE(ready.value != nullptr);
         jmd::Pipewright pipe(L"LauncherUpdateTest");
         pipe.Bob.overlapped(false);
         auto [child, parent] = pipe();
         channel = std::move(parent);
         auto command = probe_argument(executable.wstring()) + L" +supervised";
         if (!configuration.empty()) { command += L" --test-ui --config " + probe_argument(configuration.wstring()); }
-        command += L" --update-ready " + std::to_wstring(reinterpret_cast<std::uintptr_t>(ready.value));
+        REQUIRE(send(channel.get(), L"monitor"));
         SIZE_T bytes = 0;
         InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
         REQUIRE(bytes > 0);
@@ -222,7 +232,7 @@ struct UpdateStartupSession final {
         const auto list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
         REQUIRE(InitializeProcThreadAttributeList(list, 1, 0, &bytes));
         attributes.value = list;
-        HANDLE inherited[]{ready.value, child.get()};
+        HANDLE inherited[]{child.get()};
         REQUIRE(UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
             inherited, sizeof(inherited), nullptr, nullptr));
         STARTUPINFOEXW startup{};
@@ -387,41 +397,35 @@ TEST_CASE("Restart preserves quoted Unicode configuration and UI mode", "[restar
     for (const bool test_ui : {false, true}) {
         auto normal_arguments = L"--config " + win32::quote_command_argument(configuration.wstring());
         if (test_ui) { normal_arguments += L" --test-ui"; }
-        const auto command = launcher::restart_command_line(executable, normal_arguments, {42, 43, 44});
+        const auto command = launcher::restart_command_line(executable, normal_arguments, 42);
         int count = 0;
         wchar_t** arguments = CommandLineToArgvW(command.c_str(), &count);
         REQUIRE(arguments != nullptr);
         struct ArgumentOwner { wchar_t** value; ~ArgumentOwner() { LocalFree(value); } } owner{arguments};
-        REQUIRE(count == (test_ui ? 11 : 10));
+        REQUIRE(count == (test_ui ? 5 : 4));
         REQUIRE(std::wstring(arguments[0]) == executable.wstring());
-        REQUIRE(std::wstring(arguments[1]) == L"+supervised");
-        REQUIRE(std::wstring(arguments[2]) == L"--restart-wait");
-        REQUIRE(std::wstring(arguments[3]) == L"42");
-        REQUIRE(std::wstring(arguments[4]) == L"--restart-ready");
-        REQUIRE(std::wstring(arguments[5]) == L"43");
-        REQUIRE(std::wstring(arguments[6]) == L"--restart-cancel");
-        REQUIRE(std::wstring(arguments[7]) == L"44");
-        REQUIRE(std::wstring(arguments[8]) == L"--config");
-        REQUIRE(std::wstring(arguments[9]) == configuration.wstring());
-        if (test_ui) { REQUIRE(std::wstring(arguments[10]) == L"--test-ui"); }
+        REQUIRE(std::wstring(arguments[1]) == L"+supervised(0x2a)");
+        REQUIRE(std::wstring(arguments[2]) == L"--config");
+        REQUIRE(std::wstring(arguments[3]) == configuration.wstring());
+        if (test_ui) { REQUIRE(std::wstring(arguments[4]) == L"--test-ui"); }
     }
 }
 
 TEST_CASE("Restart rejects invalid handoffs and missing executables", "[restart]") {
     REQUIRE_FALSE(launcher::StartupHandoff{}.complete_restart().success);
     REQUIRE_FALSE(launcher::StartupHandoff{}.complete_update().success);
-    REQUIRE_THROWS_AS(launcher::StartupHandoff({}, 0, nullptr), std::runtime_error);
-    REQUIRE_FALSE(launcher::restart_launcher(L"Launcher.exe", L"--config C:\\test.toml").success);
+    REQUIRE_THROWS_AS(launcher::StartupHandoff(1, nullptr), std::runtime_error);
+    REQUIRE_FALSE(launcher::PendingRestart{}.start(L"Launcher.exe", L"--config C:\\test.toml").success);
     const std::wstring invalid(L"--option first\0hidden", 21);
-    REQUIRE(launcher::restart_launcher(L"C:\\Launcher.exe", invalid).error_code == ERROR_INVALID_PARAMETER);
+    REQUIRE(launcher::PendingRestart{}.start(L"C:\\Launcher.exe", invalid).error_code == ERROR_INVALID_PARAMETER);
     const auto absent = std::filesystem::temp_directory_path() /
         (L"Launcher-no-executable-" + std::to_wstring(GetCurrentProcessId()) +
             L"-" + std::to_wstring(GetTickCount64()) + L".exe");
     REQUIRE_FALSE(std::filesystem::exists(absent));
-    const auto result = launcher::restart_launcher(absent, L"--config " + win32::quote_command_argument((absent.parent_path() / L"test.toml").wstring()));
+    const auto result = launcher::PendingRestart{}.start(absent, L"--config " + win32::quote_command_argument((absent.parent_path() / L"test.toml").wstring()));
     REQUIRE_FALSE(result.success);
     REQUIRE(result.error_code != 0);
-    const auto implicit = launcher::restart_launcher(absent, {});
+    const auto implicit = launcher::PendingRestart{}.start(absent, {});
     REQUIRE_FALSE(implicit.success);
     REQUIRE(implicit.error_code != ERROR_INVALID_PARAMETER);
 }
@@ -431,7 +435,7 @@ TEST_CASE("Startup diagnostics keep metadata out of multiline display text", "[r
     Message::Buffer buffer;
     const Message settings{true, L"Invalid TOML.\nSettings file: sample", L"D:\\Work\\Launcher.toml", 7, 12};
     const auto text = settings.encode(buffer);
-    REQUIRE(text == L"settings\nD:\\Work\\Launcher.toml\n7:12\n\nInvalid TOML.\nSettings file: sample");
+    REQUIRE(text == L"settings\nsource: D:\\Work\\Launcher.toml\nposition: 7:12\ndetails: Invalid TOML.\nSettings file: sample");
     const auto parsed = Message::decode(text);
     REQUIRE(parsed);
     CHECK(parsed->settings);
@@ -440,12 +444,23 @@ TEST_CASE("Startup diagnostics keep metadata out of multiline display text", "[r
     CHECK(parsed->column == 12);
     CHECK(parsed->detail == settings.detail);
 
-    for (auto bad : {L"", L"startup\nlegacy", L"unknown\n\n\n\nError", L"startup\n\n\n\n",
+    const auto extended = Message::decode(
+        L"settings\nposition: 3:8\nextra: metadata\nsource: D:\\dir\\test.toml\ndetails: bad\nsource: C:\\other");
+    REQUIRE(extended);
+    CHECK(extended->line == 3);
+    CHECK(extended->source == L"D:\\dir\\test.toml");
+    CHECK(extended->detail == L"bad\nsource: C:\\other");
+
+    for (auto bad : {L"startup\ndetails: ", L"startup\nsource: x\ndetails: x",
+            L"settings\nsource: \nsource: D:\\test.toml\ndetails: bad",
+            L"settings\nposition: 1:1\nposition: 1:2\ndetails: bad",
+            L"settings\nreport: x\ndetails: bad", L"settings\nsource: x", L"startup\nmalformed\ndetails: bad",
+            L"", L"startup\nlegacy", L"unknown\n\n\n\nError", L"startup\n\n\n\n",
             L"\ufeffstartup\n\n\n\nError", L"startup\nD:\\file.toml\n\n\nError", L"startup\n\n7:12\n\nError"}) {
         CHECK_FALSE(Message::decode(bad));
     }
     for (auto invalid : {wchar_t(0), wchar_t(0xd800), wchar_t(0xdc00)}) {
-        const std::wstring malformed = std::wstring(L"startup\n\n\n\nbad") + invalid;
+        const std::wstring malformed = std::wstring(L"startup\ndetails: bad") + invalid;
         CHECK_FALSE(Message::decode(malformed));
         auto safe = Message::decode(Message{true, malformed}.encode(buffer));
         REQUIRE(safe);
@@ -453,7 +468,7 @@ TEST_CASE("Startup diagnostics keep metadata out of multiline display text", "[r
         CHECK(safe->detail == Message::fallback);
     }
     for (auto bad : {L"", L"01:2", L"1:0", L"1:-7", L"7:2147483648", L"7:2:3"}) {
-        const auto record = std::wstring(L"settings\nD:\\file.toml\n") + bad + L"\n\nError";
+        const auto record = std::wstring(L"settings\nsource: D:\\file.toml\nposition: ") + bad + L"\ndetails: Error";
         auto file = Message::decode(record);
         REQUIRE(file);
         CHECK(file->source == L"D:\\file.toml");
@@ -468,8 +483,8 @@ TEST_CASE("Startup diagnostics fit a single message without splitting paths or s
     std::wstring path = L"D:\\";
     path.resize(32760, L'p');
     const auto summary = Message{true, L"Invalid TOML.", path, 1, 1}.encode(buffer);
-    CHECK(summary == L"settings\n\n\n\nInvalid TOML.");
-    path.resize(1524);
+    CHECK(summary == L"settings\ndetails: Invalid TOML.");
+    path.resize(buffer.size() - 512 - std::wstring_view(L"settings\nsource: \ndetails: ").size());
     const std::wstring long_detail(2500, L'x');
     const auto large = Message{true, long_detail, path, 1, 1}.encode(buffer);
     REQUIRE(large.size() == buffer.size());
@@ -480,7 +495,7 @@ TEST_CASE("Startup diagnostics fit a single message without splitting paths or s
     CHECK(parsed->detail.size() == 512);
     CHECK(parsed->detail.ends_with(L"\u2026"));
 
-    std::wstring detail(2035, L'x');
+    std::wstring detail(buffer.size() - std::wstring_view(L"startup\ndetails: ").size() - 2, L'x');
     detail += L"\U0001F537";
     CHECK(Message{false, detail}.encode(buffer).size() == buffer.size());
     detail += L'!';
@@ -490,43 +505,47 @@ TEST_CASE("Startup diagnostics fit a single message without splitting paths or s
     CHECK(Message::decode(truncated).has_value());
 }
 
+TEST_CASE("A disconnected monitor cannot turn successful startup into a failure", "[restart]") {
+    HandoffChannels channels(L"monitor");
+    launcher::StartupHandoff handoff(0, channels.child.release());
+    channels.controller.reset();
+    CHECK(handoff.complete_update().success);
+    CHECK_FALSE(handoff.complete_update().success);
+    CHECK_FALSE(handoff.report_failure(false, L"second"));
+}
+
 TEST_CASE("A broken startup pipe does not trigger a second attempt", "[restart]") {
-    jmd::Pipewright pipe(L"LauncherBrokenPipe");
-    auto [child, parent] = pipe();
-    parent.reset();
-    auto ready = jmd::hold(CreateEventW(nullptr, TRUE, FALSE, nullptr));
-    REQUIRE(ready);
-    launcher::StartupHandoff handoff({}, reinterpret_cast<std::uintptr_t>(ready.release()), child.release());
+    HandoffChannels channels(L"monitor");
+    launcher::StartupHandoff handoff(0, channels.child.release());
+    channels.controller.reset();
     CHECK_FALSE(handoff.report_failure(false, L"error"));
     CHECK_FALSE(handoff.report_failure(false, L"second"));
     CHECK_FALSE(handoff.complete_update().success);
 }
 
+TEST_CASE("Startup rejects missing and invalid requests without taking ownership", "[restart]") {
+    for (auto request : {L"", L"ready", L"monitor\n", L"restart-with-an-oversized-command-that-must-not-fit"}) {
+        HandoffChannels channels(request);
+        REQUIRE_THROWS_AS(launcher::StartupHandoff(0, channels.child.get()), std::runtime_error);
+        DWORD flags = 0;
+        CHECK(GetHandleInformation(channels.child.get(), &flags));
+    }
+}
+
 TEST_CASE("Startup rejects aliases before taking ownership and reports at most once", "[restart]") {
-    TestHandle read;
-    TestHandle write;
-    REQUIRE(CreatePipe(&read.value, &write.value, nullptr, 4096));
-    const auto alias = reinterpret_cast<std::uintptr_t>(write.value);
-    REQUIRE_THROWS_AS(launcher::StartupHandoff({}, alias, write.value), std::runtime_error);
-    TestHandle ready{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
-    const auto value = reinterpret_cast<std::uintptr_t>(ready.value);
-    REQUIRE_THROWS_AS(launcher::StartupHandoff({value, value, value}, 0, write.value), std::runtime_error);
-    REQUIRE(WaitForSingleObject(ready.value, 0) == WAIT_TIMEOUT);
-    launcher::StartupHandoff update({}, value, write.value);
-    ready.value = write.value = nullptr;
+    HandoffChannels channels(L"monitor");
+    const auto alias = reinterpret_cast<std::uintptr_t>(channels.child.get());
+    REQUIRE_THROWS_AS(launcher::StartupHandoff(alias, channels.child.get()), std::runtime_error);
+    launcher::StartupHandoff update(0, channels.child.release());
     auto moved = std::move(update);
     REQUIRE_FALSE(update.updating());
     REQUIRE(moved.updating());
     CHECK(moved.report_failure(false, L"first"));
     CHECK_FALSE(moved.report_failure(false, L"second"));
     CHECK_FALSE(moved.complete_update().success);
-    CHECK(WaitForSingleObject(reinterpret_cast<HANDLE>(value), 0) == WAIT_TIMEOUT);
-    wchar_t buffer[2048]{};
-    DWORD received = 0;
-    REQUIRE(ReadFile(read.value, buffer, sizeof(buffer), &received, nullptr));
-    CHECK(std::wstring_view(buffer, received / sizeof(wchar_t)).ends_with(L"first"));
+    CHECK(receive(channels.controller.get()).ends_with(L"first"));
     DWORD queued = 0;
-    REQUIRE(PeekNamedPipe(read.value, nullptr, 0, nullptr, &queued, nullptr));
+    REQUIRE(PeekNamedPipe(channels.controller.get(), nullptr, 0, nullptr, &queued, nullptr));
     CHECK(queued == 0);
 }
 
@@ -536,22 +555,16 @@ TEST_CASE("Restart preserves implicit configuration lookup without adding a conf
     for (const bool test_ui : {false, true}) {
         std::wstring normal_arguments = test_ui ? L"--test-ui " : L"";
         normal_arguments += win32::quote_command_argument(extra[0]) + L" " + win32::quote_command_argument(extra[1]);
-        const auto command = launcher::restart_command_line(executable, normal_arguments, {42, 43, 44});
+        const auto command = launcher::restart_command_line(executable, normal_arguments, 42);
         int count = 0;
         wchar_t** arguments = CommandLineToArgvW(command.c_str(), &count);
         REQUIRE(arguments != nullptr);
         struct ArgumentOwner { wchar_t** value; ~ArgumentOwner() { LocalFree(value); } } owner{arguments};
-        const int offset = test_ui ? 9 : 8;
+        const int offset = test_ui ? 3 : 2;
         REQUIRE(count == offset + 2);
         REQUIRE(std::wstring(arguments[0]) == executable.wstring());
-        REQUIRE(std::wstring(arguments[1]) == L"+supervised");
-        REQUIRE(std::wstring(arguments[2]) == L"--restart-wait");
-        REQUIRE(std::wstring(arguments[3]) == L"42");
-        REQUIRE(std::wstring(arguments[4]) == L"--restart-ready");
-        REQUIRE(std::wstring(arguments[5]) == L"43");
-        REQUIRE(std::wstring(arguments[6]) == L"--restart-cancel");
-        REQUIRE(std::wstring(arguments[7]) == L"44");
-        if (test_ui) { REQUIRE(std::wstring(arguments[8]) == L"--test-ui"); }
+        REQUIRE(std::wstring(arguments[1]) == L"+supervised(0x2a)");
+        if (test_ui) { REQUIRE(std::wstring(arguments[2]) == L"--test-ui"); }
         REQUIRE(std::wstring(arguments[offset]) == extra[0]);
         REQUIRE(std::wstring(arguments[offset + 1]) == extra[1]);
         for (int index = 0; index < count; ++index) { REQUIRE(std::wstring(arguments[index]) != L"--config"); }
@@ -565,16 +578,16 @@ TEST_CASE("Restart preserves synthesized argument text through Windows command-l
         L"--an-option is part of this one value", L"", L"a\\\"b\\"};
     auto normal_arguments = L"--config " + win32::quote_command_argument(configuration.wstring());
     for (const auto& argument : extra) { normal_arguments += L" " + win32::quote_command_argument(argument); }
-    const auto command = launcher::restart_command_line(executable, normal_arguments, {42, 43, 44});
+    const auto command = launcher::restart_command_line(executable, normal_arguments, 42);
     int count = 0;
     wchar_t** arguments = CommandLineToArgvW(command.c_str(), &count);
     REQUIRE(arguments);
     struct ArgumentOwner { wchar_t** value; ~ArgumentOwner() { LocalFree(value); } } owner{arguments};
-    REQUIRE(static_cast<std::size_t>(count) == 10 + extra.size());
-    for (std::size_t index = 0; index < extra.size(); ++index) { CHECK(std::wstring(arguments[10 + index]) == extra[index]); }
+    REQUIRE(static_cast<std::size_t>(count) == 4 + extra.size());
+    for (std::size_t index = 0; index < extra.size(); ++index) { CHECK(std::wstring(arguments[4 + index]) == extra[index]); }
     const std::wstring invalid(L"first\0hidden", 12);
     REQUIRE_THROWS_AS(launcher::restart_command_line(executable, invalid, {}), std::invalid_argument);
-    const auto rejected = launcher::restart_launcher(executable, invalid);
+    const auto rejected = launcher::PendingRestart{}.start(executable, invalid);
     CHECK_FALSE(rejected.success);
     CHECK(rejected.error_code == ERROR_INVALID_PARAMETER);
 }
@@ -608,69 +621,54 @@ TEST_CASE("Restart wait pins the parent process until exit and closes its handle
     startup.cb = sizeof(startup);
     REQUIRE(CreateProcessW(probe.c_str(), command.data(), nullptr, nullptr, FALSE,
         CREATE_SUSPENDED, nullptr, nullptr, &startup, &child.process));
-    HandoffChannels channels(child.process.hProcess);
-    const auto inherited = channels.child;
-    std::promise<launcher::LaunchResult> completion;
-    auto completed = completion.get_future();
-    std::thread waiter([&completion, inherited, writer = channels.writer] {
-        launcher::StartupHandoff handoff(inherited, 0, writer);
-        completion.set_value(handoff.complete_restart());
-    });
-    const DWORD ready = WaitForSingleObject(channels.ready.value, 5000);
+    HandoffChannels channels(L"monitor");
+    const auto process = reinterpret_cast<std::uintptr_t>(duplicate(child.process.hProcess));
+    const auto pipe = reinterpret_cast<std::uintptr_t>(channels.child.get());
+    launcher::StartupHandoff handoff(process, channels.child.release());
+    REQUIRE(handoff.updating());
+    REQUIRE_FALSE(handoff.restarting());
+    REQUIRE(handoff.complete_update().success);
+    REQUIRE(receive(channels.controller.get()) == L"ready");
+    REQUIRE(handoff.delay_reveal());
+    auto completed = std::async(std::launch::async, [&] { handoff.wait_before_reveal(); });
     const auto before_exit = completed.wait_for(std::chrono::milliseconds(40));
     const DWORD resumed = ResumeThread(child.process.hThread);
-    // This process is the dedicated test probe, never a user application.
-    if (resumed == static_cast<DWORD>(-1)) { TerminateProcess(child.process.hProcess, 99); }
-    waiter.join();
-    const auto result = completed.get();
-    REQUIRE(ready == WAIT_OBJECT_0);
+    if (resumed == static_cast<DWORD>(-1))  TerminateProcess(child.process.hProcess, 99);
+    completed.get();
     REQUIRE(before_exit == std::future_status::timeout);
     REQUIRE(resumed != static_cast<DWORD>(-1));
-    REQUIRE(result.success);
-    REQUIRE(closed(inherited.parent));
-    REQUIRE(closed(inherited.ready));
-    REQUIRE(closed(inherited.cancel));
-    REQUIRE(closed(reinterpret_cast<std::uintptr_t>(channels.writer)));
+    REQUIRE(closed(process));
+    REQUIRE(closed(pipe));
     REQUIRE(std::filesystem::exists(receipt.path));
 }
 
-TEST_CASE("A canceled restart child does not wait for the parent to exit", "[restart]") {
-    RestartFixture fixture;
-    const auto probe = test_directory() / L"LauncherLaunchGuiProbe.exe";
-    TestProcess parent;
-    auto command = probe_argument(probe.wstring()) + L" " + probe_argument(fixture.receipt.wstring());
-    STARTUPINFOW startup{};
-    startup.cb = sizeof(startup);
-    REQUIRE(CreateProcessW(probe.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED,
-        nullptr, nullptr, &startup, &parent.information));
-    parent.suspended = true;
-    HandoffChannels channels(parent.information.hProcess);
-    const auto inherited = channels.child;
-    std::promise<launcher::LaunchResult> completion;
-    auto completed = completion.get_future();
-    std::thread waiter([&completion, inherited, writer = channels.writer] {
-        launcher::StartupHandoff handoff(inherited, 0, writer);
-        completion.set_value(handoff.complete_restart());
-    });
-    const DWORD ready = WaitForSingleObject(channels.ready.value, 5000);
-    const BOOL canceled = SetEvent(channels.cancel.value);
-    const auto before_parent_exit = completed.wait_for(std::chrono::seconds(2));
-    const DWORD parent_state = WaitForSingleObject(parent.information.hProcess, 0);
-    const DWORD resumed = ResumeThread(parent.information.hThread);
-    parent.suspended = false;
-    if (resumed == static_cast<DWORD>(-1)) { TerminateProcess(parent.information.hProcess, 99); }
-    waiter.join();
-    const auto result = completed.get();
-    REQUIRE(ready == WAIT_OBJECT_0);
-    REQUIRE(canceled);
-    REQUIRE(before_parent_exit == std::future_status::ready);
-    REQUIRE(parent_state == WAIT_TIMEOUT);
-    REQUIRE_FALSE(result.success);
-    REQUIRE(result.error_code == ERROR_CANCELLED);
-    REQUIRE(closed(inherited.parent));
-    REQUIRE(closed(inherited.ready));
-    REQUIRE(closed(inherited.cancel));
-    REQUIRE(closed(reinterpret_cast<std::uintptr_t>(channels.writer)));
+TEST_CASE("Only proceed can commit a restart independent of any process wait", "[restart]") {
+    for (std::wstring_view decision : {L"cancel", L"", L"unknown", L"proceed\n", L"proceed"}) {
+        CAPTURE(decision);
+        HandoffChannels channels(L"restart");
+        launcher::StartupHandoff handoff(0, channels.child.release());
+        REQUIRE(handoff.restarting());
+        REQUIRE(handoff.delay_reveal());
+        auto result = std::async(std::launch::async, [&] { return handoff.complete_restart(); });
+        const auto reply = receive(channels.controller.get());
+        const bool sent = decision.empty() || send(channels.controller.get(), decision);
+        channels.controller.reset();
+        const auto completed = result.get();
+        REQUIRE(reply == L"ready");
+        REQUIRE(sent);
+        CHECK(completed.success == (decision == L"proceed"));
+        if (!completed.success)  CHECK(completed.error_code == ERROR_CANCELLED);
+        CHECK_FALSE(handoff.report_failure(false, L"late error"));
+    }
+}
+
+TEST_CASE("A stopped restart cannot spawn or commit a replacement", "[restart]") {
+    launcher::PendingRestart replacement;
+    std::stop_source stop;
+    stop.request_stop();
+    const auto result = replacement.start(test_directory() / L"Launcher.exe", {}, stop.get_token());
+    CHECK(result.error_code == ERROR_CANCELLED);
+    CHECK_FALSE(replacement.commit().success);
 }
 
 TEST_CASE("Supervised startup rejects malformed arguments without waiting for a dialog", "[restart][restart-process]") {
@@ -692,7 +690,7 @@ TEST_CASE("Supervised startup rejects malformed arguments without waiting for a 
 }
 
 TEST_CASE("Restart supplies one duplex message pipe for all standard streams", "[restart][restart-process]") {
-    const auto result = launcher::restart_launcher(test_directory() / L"LauncherRestartProbe.exe", L"--check-stdio");
+    const auto result = launcher::PendingRestart{}.start(test_directory() / L"LauncherRestartProbe.exe", L"--check-stdio");
     CHECK_FALSE(result.success);
     CHECK(result.error_code == ERROR_APP_INIT_FAILURE);
     CHECK(result.message.starts_with(L"All three streams share one message pipe."));
@@ -700,11 +698,11 @@ TEST_CASE("Restart supplies one duplex message pipe for all standard streams", "
 
 TEST_CASE("Restart reads one whole message and rejects partial records", "[restart][restart-process]") {
     const auto probe = test_directory() / L"LauncherRestartProbe.exe";
-    const auto full = launcher::restart_launcher(probe, L"--full");
-    CHECK(full.message.starts_with(std::wstring(2037, L'x')));
+    const auto full = launcher::PendingRestart{}.start(probe, L"--full");
+    CHECK(full.message.starts_with(std::wstring(2048 - std::wstring_view(L"startup\ndetails: ").size(), L'x')));
     for (auto request : {L"--oversize", L"--odd"}) {
         CAPTURE(request);
-        const auto result = launcher::restart_launcher(probe, request);
+        const auto result = launcher::PendingRestart{}.start(probe, request);
         CHECK_FALSE(result.success);
         CHECK(result.message.starts_with(L"The replacement process exited"));
     }
@@ -713,14 +711,14 @@ TEST_CASE("Restart reads one whole message and rejects partial records", "[resta
 TEST_CASE("A supervised parser failure reaches the parent through standard error", "[restart][restart-process]") {
     const auto executable = test_directory() / L"Launcher.exe";
     for (const auto& [options, expected] : {
-            std::pair{L"--unknown", L"Unknown command line option at argument 8."},
+            std::pair{L"--unknown", L"Unknown command line option at argument 2."},
             std::pair{L"--adobe-cc-list-output", L"--adobe-cc-list-output requires an output filename."},
             std::pair{L"--adobe-cc-list-output --stop", L"--adobe-cc-list-output requires an output filename."},
             std::pair{L"--config --unknown", L"--config requires a configuration filename."},
             std::pair{L"--render-preview \"\"", L"--render-preview requires an output filename."},
             std::pair{L"--preview-page -Embedding", L"--preview-page requires a page number."}}) {
         CAPTURE(options);
-        const auto result = launcher::restart_launcher(executable, options);
+        const auto result = launcher::PendingRestart{}.start(executable, options);
         CHECK_FALSE(result.success);
         CHECK(result.error_code == ERROR_APP_INIT_FAILURE);
         CHECK(result.message.starts_with(expected));
@@ -754,7 +752,7 @@ TEST_CASE("Restart sends the failing configuration file and coordinates back to 
     fixture.write("# Broken settings\nbroken = [");
     launcher::SettingsErrorLocation location;
     const auto arguments = L"--config " + win32::quote_command_argument(fixture.configuration.native()) + L" --test-ui";
-    const auto result = launcher::restart_launcher(test_directory() / L"Launcher.exe", arguments, {}, nullptr, &location);
+    const auto result = launcher::PendingRestart{}.start(test_directory() / L"Launcher.exe", arguments, {}, &location);
     CHECK_FALSE(result.success);
     CHECK(result.message.starts_with(L"Invalid TOML:"));
     CHECK(location.file == fixture.configuration);
@@ -767,7 +765,6 @@ TEST_CASE("Monitored update startup reports a usable window or a typed settings 
     const auto failure_diagnostic = [&] {
         UpdateStartupSession session(fixture);
         REQUIRE(WaitForSingleObject(session.process.information.hProcess, 15000) == WAIT_OBJECT_0);
-        REQUIRE(WaitForSingleObject(session.ready.value, 0) == WAIT_TIMEOUT);
         DWORD exit = 0;
         REQUIRE(GetExitCodeProcess(session.process.information.hProcess, &exit));
         REQUIRE(exit != 0);
@@ -793,8 +790,7 @@ color = 'red'
 items = [{ label = 'Folder', icon = { stock = 'folder' } }]
 )");
         UpdateStartupSession session(fixture);
-        const HANDLE handles[]{session.process.information.hProcess, session.ready.value};
-        REQUIRE(WaitForMultipleObjects(2, handles, FALSE, 15000) == WAIT_OBJECT_0 + 1);
+        REQUIRE(receive(session.channel.get(), 15000) == L"ready");
         const HWND window = process_window(session.process.information.dwProcessId, L"Launcher.DrawingPrototype.Window");
         REQUIRE(responsive(window));
         REQUIRE(PostMessageW(window, WM_CLOSE, 0, 0));
@@ -808,8 +804,8 @@ items = [{ label = 'Folder', icon = { stock = 'folder' } }]
         fixture.write(source);
         const auto diagnostic = failure_diagnostic();
         CAPTURE(diagnostic);
-        REQUIRE(diagnostic.starts_with(L"settings\n" + fixture.configuration.wstring() +
-            L"\n2:11\n\nInvalid TOML:"));
+        REQUIRE(diagnostic.starts_with(L"settings\nsource: " + fixture.configuration.wstring() +
+            L"\nposition: 2:11\ndetails: Invalid TOML:"));
         REQUIRE(fixture.read() == source);
     }
     SECTION("a broken palette identifies the secondary file") {
@@ -825,8 +821,8 @@ name = 'Update fixture'
         REQUIRE(output);
         const auto diagnostic = failure_diagnostic();
         CAPTURE(diagnostic);
-        REQUIRE(diagnostic.starts_with(L"settings\n" + palette.wstring() +
-            L"\n1:11\n\nInvalid TOML:"));
+        REQUIRE(diagnostic.starts_with(L"settings\nsource: " + palette.wstring() +
+            L"\nposition: 1:11\ndetails: Invalid TOML:"));
     }
     SECTION("an invalid palette value identifies its own file and location") {
         fixture.write("colors = 'palette-fixture'\n[[tabs]]\nname='Workspace'\n");
@@ -835,29 +831,29 @@ name = 'Update fixture'
         output << "[colors.salmon]\npartial=true\noutline='NEVER_ECHO'\n";
         output.close();
         const auto diagnostic = failure_diagnostic();
-        REQUIRE(diagnostic.starts_with(L"settings\n" + palette.wstring() +
-            L"\n3:9\n\ncolors.outline:"));
+        REQUIRE(diagnostic.starts_with(L"settings\nsource: " + palette.wstring() +
+            L"\nposition: 3:9\ndetails: colors.outline:"));
         CHECK_FALSE(diagnostic.contains(L"NEVER_ECHO"));
     }
     SECTION("a semantic error identifies the value without echoing it") {
         fixture.write("schema_version = 'NEVER_ECHO'\n");
         const auto diagnostic = failure_diagnostic();
-        REQUIRE(diagnostic.starts_with(L"settings\n" + fixture.configuration.wstring() +
-            L"\n1:18\n\nconfiguration: 'schema_version' must be 1"));
+        REQUIRE(diagnostic.starts_with(L"settings\nsource: " + fixture.configuration.wstring() +
+            L"\nposition: 1:18\ndetails: configuration: 'schema_version' must be 1"));
         CHECK_FALSE(diagnostic.contains(L"NEVER_ECHO"));
     }
     SECTION("a malformed byte does not prevent delivery of a typed settings error") {
         fixture.write("# header\nname = 'NEVER_ECHO\xFF'\n");
         const auto diagnostic = failure_diagnostic();
-        REQUIRE(diagnostic.starts_with(L"settings\n" + fixture.configuration.wstring() +
-            L"\n2:"));
+        REQUIRE(diagnostic.starts_with(L"settings\nsource: " + fixture.configuration.wstring() +
+            L"\nposition: 2:"));
         CHECK_FALSE(diagnostic.contains(L"NEVER_ECHO"));
     }
     SECTION("an error without source coordinates still provides the settings file") {
         fixture.write("schema_version = 1\n");
         const auto diagnostic = failure_diagnostic();
-        REQUIRE(diagnostic == L"settings\n" + fixture.configuration.wstring() +
-            L"\n\n\nconfiguration: 'tabs' must contain at least one tab");
+        REQUIRE(diagnostic == L"settings\nsource: " + fixture.configuration.wstring() +
+            L"\ndetails: configuration: 'tabs' must contain at least one tab");
     }
 }
 
@@ -881,8 +877,7 @@ items = []
     fixture.write(jmd::operator+(jmd::cvt_UTF8{}(source)));
     const auto original = fixture.read();
     const auto launch = [](const UpdateStartupSession& session) {
-        const HANDLE handles[]{session.process.information.hProcess, session.ready.value};
-        REQUIRE(WaitForMultipleObjects(2, handles, FALSE, 10000) == WAIT_OBJECT_0 + 1);
+        REQUIRE(receive(session.channel.get(), 15000) == L"ready");
         const HWND dock = process_window(session.process.information.dwProcessId, L"Launcher.DrawingPrototype.Window");
         REQUIRE(dock);
         return dock;
@@ -1182,7 +1177,7 @@ thickness = 2.0
     CHECK(placements == 2);
 }
 
-TEST_CASE("A ready replacement can be abandoned while its parent remains usable", "[restart][restart-process]") {
+TEST_CASE("A ready replacement needs an explicit decision even if its parent exits", "[restart][restart-process]") {
     RestartFixture fixture;
     const std::string source = "[logging]\nfile = 'restart.log'\n[dock]\nauto_hide = false\n[[tabs]]\nname = 'Cancel ready child'\nitems = []\n";
     fixture.write(source);
@@ -1201,20 +1196,42 @@ TEST_CASE("A ready replacement can be abandoned while its parent remains usable"
     REQUIRE(hidden != nullptr);
     REQUIRE_FALSE(IsWindowVisible(hidden));
     REQUIRE(WaitForSingleObject(session.parent.information.hProcess, 0) == WAIT_TIMEOUT);
-    REQUIRE(SetEvent(session.abort.value));
-    REQUIRE(WaitForSingleObject(session.child.value, 5000) == WAIT_OBJECT_0);
-    DWORD child_exit = 0;
-    REQUIRE(GetExitCodeProcess(session.child.value, &child_exit));
-    REQUIRE(child_exit == 1);
-    REQUIRE_FALSE(std::filesystem::exists(fixture.directory / L"restart.log"));
-    REQUIRE(WaitForSingleObject(session.parent.information.hProcess, 0) == WAIT_TIMEOUT);
-    REQUIRE(responsive(process_window(receipt.parent, L"LauncherRestartParentProbe")));
-    REQUIRE(fixture.read() == source);
-    REQUIRE(SetEvent(session.release.value));
-    REQUIRE(WaitForSingleObject(session.parent.information.hProcess, 5000) == WAIT_OBJECT_0);
-    DWORD parent_exit = 99;
-    REQUIRE(GetExitCodeProcess(session.parent.information.hProcess, &parent_exit));
-    REQUIRE(parent_exit == 0);
+    SECTION("process exit without a decision cancels the ready replacement") {
+        // Kill only the disposable parent probe. Its process handle signals
+        // and its pipe closes together, without sending either decision.
+        REQUIRE(TerminateProcess(session.parent.information.hProcess, 98));
+        REQUIRE(WaitForSingleObject(session.parent.information.hProcess, 5000) == WAIT_OBJECT_0);
+        REQUIRE(WaitForSingleObject(session.child.value, 5000) == WAIT_OBJECT_0);
+        DWORD exit = 0;
+        REQUIRE(GetExitCodeProcess(session.child.value, &exit));
+        CHECK(exit == 1);
+        CHECK_FALSE(std::filesystem::exists(fixture.directory / L"restart.log"));
+    }
+    SECTION("a replacement that exits after ready cannot be committed") {
+        REQUIRE(TerminateProcess(session.child.value, 98));
+        REQUIRE(WaitForSingleObject(session.child.value, 5000) == WAIT_OBJECT_0);
+        REQUIRE(SetEvent(session.release.value));
+        REQUIRE(WaitForSingleObject(session.parent.information.hProcess, 5000) == WAIT_OBJECT_0);
+        DWORD exit = 0;
+        REQUIRE(GetExitCodeProcess(session.parent.information.hProcess, &exit));
+        CHECK(exit == 7); // The probe observed a failed commit.
+    }
+    SECTION("a superseding save cancels the replacement and keeps the parent") {
+        REQUIRE(SetEvent(session.abort.value));
+        REQUIRE(WaitForSingleObject(session.child.value, 5000) == WAIT_OBJECT_0);
+        DWORD child_exit = 0;
+        REQUIRE(GetExitCodeProcess(session.child.value, &child_exit));
+        REQUIRE(child_exit == 1);
+        REQUIRE_FALSE(std::filesystem::exists(fixture.directory / L"restart.log"));
+        REQUIRE(WaitForSingleObject(session.parent.information.hProcess, 0) == WAIT_TIMEOUT);
+        REQUIRE(responsive(process_window(receipt.parent, L"LauncherRestartParentProbe")));
+        REQUIRE(fixture.read() == source);
+        REQUIRE(SetEvent(session.release.value));
+        REQUIRE(WaitForSingleObject(session.parent.information.hProcess, 5000) == WAIT_OBJECT_0);
+        DWORD parent_exit = 99;
+        REQUIRE(GetExitCodeProcess(session.parent.information.hProcess, &parent_exit));
+        REQUIRE(parent_exit == 0);
+    }
 }
 
 TEST_CASE("A plain launch reveals the one default drawer for its installation", "[default-drawer][restart-process]") {
@@ -1270,11 +1287,10 @@ items = [{ label = 'Folder', icon = { stock = 'folder' } }]
         require_clean_exit(process);
     };
 
-    // Setup supplies readiness handles even when it relaunches the default drawer.
+    // Setup requests monitoring even when it relaunches the default drawer.
     UpdateStartupSession setup(executable.path, {});
     const TestProcess& owner = setup.process;
-    const HANDLE startup[]{owner.information.hProcess, setup.ready.value};
-    REQUIRE(WaitForMultipleObjects(2, startup, FALSE, 15000) == WAIT_OBJECT_0 + 1);
+    REQUIRE(receive(setup.channel.get(), 15000) == L"ready");
     const HWND original = wait_for_window(owner);
     REQUIRE(original != nullptr);
     RECT collapsed{};

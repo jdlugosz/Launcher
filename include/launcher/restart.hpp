@@ -3,7 +3,10 @@
 
 #pragma once
 
-#ifdef __INTELLISENSE__
+#ifndef __INTELLISENSE__
+import jmd.handle;
+#else
+#include <jmd/handle.hpp>
 #include <cstdint>
 #include <filesystem>
 #include <stop_token>
@@ -15,29 +18,32 @@
 
 namespace launcher {
 
-struct RestartHandles final {
-    std::uintptr_t parent = 0;
-    std::uintptr_t ready = 0;
-    std::uintptr_t cancel = 0;
-};
-
 struct SettingsErrorLocation final {
     std::filesystem::path file;
     std::uint32_t line = 0;
     std::uint32_t column = 0;
 };
 
-// Success means the replacement initialized while hidden and is waiting for
-// this process to exit. Run off the UI thread; cancellation retains the parent.
-// An optional cancellation handle transfers to the caller on success. Signal
-// and close it to abandon a ready replacement, or just close it when committing.
-// Arguments contain the application's synthesized persistent options, without
-// argv[0] or private handoff switches. Their interpretation belongs to the caller.
-LaunchResult restart_launcher(const std::filesystem::path& executable, std::wstring_view arguments,
-    std::stop_token stop = {}, std::uintptr_t* cancellation_handle = nullptr,
-    SettingsErrorLocation* settings_error = nullptr);
+// The worker waits for a hidden replacement. The UI decides whether that
+// particular save is still current. Dropping the decision cancels the restart.
+class PendingRestart final {
+public:
+    PendingRestart() = default;
+    PendingRestart(const PendingRestart&) = delete;
+    PendingRestart& operator=(const PendingRestart&) = delete;
+    ~PendingRestart() { cancel(); }
 
-// Prefix the persistent arguments with argv[0], launch mode and fresh handles.
-std::wstring restart_command_line(const std::filesystem::path& executable, std::wstring_view arguments, RestartHandles handles);
+    [[nodiscard]] LaunchResult start(const std::filesystem::path& executable,
+        std::wstring_view arguments, std::stop_token stop = {}, SettingsErrorLocation* settings_error = nullptr);
+    [[nodiscard]] LaunchResult commit();
+    void cancel() noexcept;
+
+private:
+    jmd::OwnedHandle channel_;
+    jmd::OwnedHandle child_;
+};
+
+std::wstring restart_command_line(const std::filesystem::path& executable,
+    std::wstring_view arguments, std::uintptr_t wait_before_reveal);
 
 } // namespace launcher

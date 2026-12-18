@@ -12,8 +12,8 @@
 
 namespace launcher {
 
-// One UTF-16LE pipe message. The first four LFs separate kind, source,
-// position, reserved report name and detail. Detail can itself span lines.
+// One UTF-16LE message with a kind, optional named metadata and a terminal
+// details field. Everything after its label is display text, including LFs.
 // Views borrow their input. No allocation is needed even on the fatal path.
 struct StartupDiagnostic final {
     static constexpr auto byte_limit = 4096;

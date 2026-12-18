@@ -14,7 +14,6 @@
 #endif
 
 #include "launcher/config.hpp"
-#include "launcher/restart.hpp"
 
 namespace launcher::app {
 
@@ -22,7 +21,6 @@ class Arguments final {
     using Argv = std::span<const wchar_t* const>;
     using Options = std::ranges::subrange<Argv::iterator>;
 
-    std::uintptr_t* synchronization_slot(std::wstring_view option) noexcept;
     void read_launch_mode(Options& remaining);
     static std::wstring_view require_operand(Options& remaining, std::string_view expected);
     void parse_options(Options options);
@@ -48,8 +46,7 @@ public:
     bool color_demo = false;
     bool adobe_cc_list = false;
     std::filesystem::path adobe_cc_output;
-    launcher::RestartHandles restart;
-    std::uintptr_t update_ready = 0;
+    std::uintptr_t wait_before_reveal = 0;
     std::filesystem::path config;
     std::filesystem::path scenario;
     std::filesystem::path preview;

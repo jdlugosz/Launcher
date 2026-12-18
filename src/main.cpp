@@ -208,7 +208,7 @@ private:
     void configure_logging(launcher::ConfigurationFiles& files);
     void initialize_window(Window& window, const Arguments& arguments);
     void finish_profile_startup(Window& window) noexcept;
-    void finish_restart(Window& window, launcher::DefaultDrawer* default_drawer);
+    void finish_delayed_reveal(Window& window, launcher::DefaultDrawer* default_drawer);
     void finish_update_startup(Window& window);
     int run_message_loop(Window& window, HANDLE reveal_event);
 #if LAUNCHER_VERSION_TEST_HOOKS
@@ -266,8 +266,8 @@ int LauncherApplication::run() noexcept
 
 int LauncherApplication::run_requested_mode(const Arguments& arguments)
 {
-    if (arguments.notification_activated) { return activate_filesystem_notification(); }
     apply_launch_options(arguments);
+    if (arguments.notification_activated) { return activate_filesystem_notification(); }
 
     const jmd::ComApartment com(COINIT_APARTMENTTHREADED);
     if (arguments.adobe_cc_list) { return list_adobe_cc(arguments.adobe_cc_output); }
@@ -278,7 +278,7 @@ int LauncherApplication::run_requested_mode(const Arguments& arguments)
         (handoff_.restarting() || handoff_.updating());
     if (arguments.no_arguments || default_handoff) {
         default_drawer.emplace(executable.parent_path());
-        if (!handoff_.restarting() && !default_drawer->start(arguments.no_arguments)) { return 0; }
+        if (!handoff_.restarting() && !default_drawer->start(arguments.no_arguments && !handoff_.updating())) { return 0; }
     }
 
     if (arguments.stop) {
@@ -297,8 +297,12 @@ int LauncherApplication::run_requested_mode(const Arguments& arguments)
 
 void LauncherApplication::apply_launch_options(const Arguments& arguments)
 {
-    if (arguments.restart.parent || arguments.update_ready) {
-        handoff_ = launcher::StartupHandoff(arguments.restart, arguments.update_ready, GetStdHandle(STD_ERROR_HANDLE));
+    if (arguments.supervised()) {
+        handoff_ = launcher::StartupHandoff(arguments.wait_before_reveal, launcher::StartupHandoff::standard_channel());
+        if ((handoff_.restarting() || handoff_.updating()) && (arguments.notification_activated ||
+                arguments.stop || arguments.smoke_test || arguments.color_demo || arguments.adobe_cc_list ||
+                !arguments.preview.empty()))
+            throw std::runtime_error("A monitored startup requires a normal Launcher dock.");
     }
 #if LAUNCHER_VERSION_TEST_HOOKS
     if (!arguments.scenario.empty()) { scenario_ = launcher::VersionScenarios::load(arguments.scenario, arguments.config); }
@@ -351,7 +355,7 @@ int LauncherApplication::run_dock(
     }
     if (arguments.smoke_test) { return SUCCEEDED(window.smoke_test()) ? 0 : 1; }
 
-    if (handoff_.restarting()) { finish_restart(window, default_drawer); }
+    if (handoff_.delay_reveal() && !handoff_.updating())  finish_delayed_reveal(window, default_drawer);
     window.enable_snapshot_hotkey();
     if (!handoff_.updating())  finish_profile_startup(window);
     // Even a fullscreen-suppressed dock renders a first frame. Report
@@ -432,7 +436,7 @@ void LauncherApplication::initialize_window(Window& window, const Arguments& arg
 {
     const bool offscreen = arguments.smoke_test || !arguments.preview.empty();
     const bool report_runtime_errors = !offscreen && arguments.scenario.empty();
-    const HRESULT result = window.initialize(offscreen, arguments.test_ui, handoff_.restarting(), report_runtime_errors,
+    const HRESULT result = window.initialize(offscreen, arguments.test_ui, handoff_.delay_reveal(), report_runtime_errors,
         handoff_.updating());
     settings_phase_ = SettingsPhase::inactive;
     if (FAILED(result)) {
@@ -461,15 +465,21 @@ void LauncherApplication::finish_profile_startup(Window& window) noexcept
     });
 }
 
-void LauncherApplication::finish_restart(Window& window, launcher::DefaultDrawer* default_drawer)
+void LauncherApplication::finish_delayed_reveal(Window& window, launcher::DefaultDrawer* default_drawer)
 {
-    if (default_drawer) { default_drawer->reserve_restart(); }
-    const auto completed = handoff_.complete_restart();
-    if (!completed.success) { throw std::runtime_error(std::string(jmd::operator+(utf8(completed.message)))); }
+    const bool restart = handoff_.restarting();
+    if (restart) {
+        if (default_drawer)  default_drawer->reserve_restart();
+        const auto completed = handoff_.complete_restart();
+        if (!completed.success)  throw std::runtime_error(std::string(jmd::operator+(utf8(completed.message))));
+    }
+    handoff_.wait_before_reveal();
     arguments_.startup_completed();
-    if (default_drawer) { default_drawer->finish_restart(); }
-    log().resume();
-    log().write("Restart handoff complete: previous Launcher exited; replacement is ready.");
+    if (restart) {
+        if (default_drawer)  default_drawer->finish_restart();
+        log().resume();
+        log().write("Restart handoff complete: previous Launcher exited; replacement is ready.");
+    }
     window.reveal_after_restart();
 }
 
@@ -478,6 +488,10 @@ void LauncherApplication::finish_update_startup(Window& window)
     const auto completed = handoff_.complete_update();
     if (!completed.success) { throw std::runtime_error(std::string(jmd::operator+(utf8(completed.message)))); }
     arguments_.startup_completed();
+    if (handoff_.delay_reveal()) {
+        handoff_.wait_before_reveal();
+        window.reveal_after_restart();
+    }
     finish_profile_startup(window);
     window.show_pending_runtime_error();
 }

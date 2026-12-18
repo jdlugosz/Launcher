@@ -35,25 +35,51 @@ namespace {
 
 constexpr DWORD kRestartTimeoutMs = 15000;
 
-// One terminal record per child. The OS can fill this buffer while we wait
-// for readiness, cancellation or process exit. No reader thread is needed.
-class DiagnosticRead final {
+using namespace std::literals;
+constexpr auto restart_request = L"restart"sv;
+constexpr auto monitor_request = L"monitor"sv;
+constexpr auto ready = L"ready"sv;
+constexpr auto proceed = L"proceed"sv;
+constexpr auto cancel_restart = L"cancel"sv;
+
+// Bob is overlapped, including the two short commands. At most one is
+// queued at any time. Never leave a pending write using stack storage.
+bool send_command(HANDLE pipe, std::wstring_view command) noexcept {
+    const auto size = static_cast<DWORD>(command.size() * sizeof(wchar_t));
+    auto done = jmd::hold(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    if (!done)  return false;
+    OVERLAPPED operation{};
+    operation.hEvent = done.get();
+    DWORD sent = 0;
+    if (!WriteFile(pipe, command.data(), size, &sent, &operation)) {
+        if (GetLastError() != ERROR_IO_PENDING)  return false;
+        if (WaitForSingleObject(done.get(), 1000) != WAIT_OBJECT_0)  CancelIoEx(pipe, &operation);
+        if (!GetOverlappedResult(pipe, &operation, &sent, TRUE))  return false;
+    }
+    return sent == size;
+}
+
+// Post one read for either readiness or a diagnostic. A cancellation may
+// race a complete reply. Reap it before releasing the buffer in either case.
+class StartupReply final {
 public:
-    explicit DiagnosticRead(jmd::OwnedHandle pipe) : pipe_(std::move(pipe)) {
+    explicit StartupReply(HANDLE pipe) : pipe_(pipe) {
         if (!event_)  throw jmd::last_error("Cannot create startup read event");
         operation_.hEvent = event_.get();
+        if (!ReadFile(pipe_, buffer_.data(), StartupDiagnostic::byte_limit, &bytes_, &operation_)) {
+            pending_ = GetLastError() == ERROR_IO_PENDING;
+            bytes_ = 0; // Reject partial messages, including ERROR_MORE_DATA.
+        }
+        if (!pending_ && !SetEvent(event_.get()))  throw jmd::last_error("Cannot signal startup read completion");
     }
 
-    DiagnosticRead(const DiagnosticRead&) = delete;
-    DiagnosticRead& operator=(const DiagnosticRead&) = delete;
-    ~DiagnosticRead() { finish(); }
+    StartupReply(const StartupReply&) = delete;
+    StartupReply& operator=(const StartupReply&) = delete;
+    ~StartupReply() { finish(); }
 
-    void begin() noexcept {
-        pending_ = !ReadFile(pipe_.get(), buffer_.data(), StartupDiagnostic::byte_limit, &bytes_, &operation_);
-        if (pending_ && GetLastError() != ERROR_IO_PENDING) {
-            pending_ = false;
-            bytes_ = 0; // Includes ERROR_MORE_DATA. Never trust a partial message.
-        }
+    DWORD wait(HANDLE stop, HANDLE child) const noexcept {
+        const HANDLE handles[]{stop, child, event_.get()};
+        return WaitForMultipleObjects(std::size(handles), handles, FALSE, kRestartTimeoutMs);
     }
 
     std::wstring_view result() noexcept {
@@ -65,14 +91,11 @@ public:
 private:
     void finish() noexcept {
         if (!std::exchange(pending_, false))  return;
-        // The child has finished or we have stopped watching it. Cancellation
-        // may lose a race with a complete message. Reap either outcome before
-        // destroying the buffer, even when another writer still has a handle.
-        CancelIoEx(pipe_.get(), &operation_);
-        if (!GetOverlappedResult(pipe_.get(), &operation_, &bytes_, TRUE))  bytes_ = 0;
+        CancelIoEx(pipe_, &operation_);
+        if (!GetOverlappedResult(pipe_, &operation_, &bytes_, TRUE))  bytes_ = 0;
     }
 
-    jmd::OwnedHandle pipe_;
+    HANDLE pipe_;
     jmd::OwnedHandle event_ = jmd::hold(CreateEventW(nullptr, TRUE, FALSE, nullptr));
     OVERLAPPED operation_{};
     StartupDiagnostic::Buffer buffer_;
@@ -88,26 +111,19 @@ LaunchResult early_exit(HANDLE process, std::wstring_view message, SettingsError
         }
         return {false, ERROR_APP_INIT_FAILURE, std::wstring(report->detail)};
     }
+    // The pipe may close just before the process becomes signaled.
     DWORD code = 0;
+    if (WaitForSingleObject(process, 250) != WAIT_OBJECT_0)
+        return {false, ERROR_APP_INIT_FAILURE, L"The replacement did not send a valid startup reply."};
     return {false, ERROR_APP_INIT_FAILURE, GetExitCodeProcess(process, &code)
         ? std::format(L"The replacement process exited before initialization completed (exit code {}).", code)
         : L"The replacement process exited before initialization completed."};
 }
 
-jmd::OwnedHandle inherited_event() {
-    SECURITY_ATTRIBUTES security{sizeof(security), nullptr, TRUE};
-    auto event = jmd::hold(CreateEventW(&security, TRUE, FALSE, nullptr));
-    if (!event)  throw jmd::last_error("Cannot create restart event");
-    return event;
-}
-
-jmd::OwnedHandle start_replacement(const std::filesystem::path& executable, std::wstring_view arguments,
-        HANDLE ready, HANDLE cancel, HANDLE channel) {
-    auto parent = jmd::hold(OpenProcess(SYNCHRONIZE, TRUE, GetCurrentProcessId()));
+jmd::OwnedHandle start_replacement(const std::filesystem::path& executable, std::wstring_view arguments, HANDLE channel) {
+    auto parent = jmd::hold(OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, TRUE, GetCurrentProcessId()));
     if (!parent)  throw jmd::last_error("Cannot open the previous Launcher process");
-    auto command = restart_command_line(executable, arguments,
-        {reinterpret_cast<std::uintptr_t>(parent.get()), reinterpret_cast<std::uintptr_t>(ready),
-         reinterpret_cast<std::uintptr_t>(cancel)});
+    auto command = restart_command_line(executable, arguments, reinterpret_cast<std::uintptr_t>(parent.get()));
     if (command.size() >= 32767)
         throw std::system_error(ERROR_FILENAME_EXCED_RANGE, std::system_category(), "Restart command is too long");
 
@@ -119,7 +135,7 @@ jmd::OwnedHandle start_replacement(const std::filesystem::path& executable, std:
     if (!InitializeProcThreadAttributeList(list, 1, 0, &size))
         throw jmd::last_error("Cannot prepare restart inheritance");
     const auto owner = jmd::hold<DeleteProcThreadAttributeList>(list);
-    HANDLE inherited[]{parent.get(), ready, cancel, channel};
+    HANDLE inherited[]{parent.get(), channel};
     if (!UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, sizeof(inherited), nullptr, nullptr))
         throw jmd::last_error("Cannot restrict restart handle inheritance");
 
@@ -143,77 +159,118 @@ LaunchResult failure(DWORD error, std::wstring_view message) {
 
 } // namespace
 
-std::wstring restart_command_line(const std::filesystem::path& executable, std::wstring_view arguments, RestartHandles handles) {
-    if (arguments.find(L'\0') != arguments.npos) { throw std::invalid_argument("Restart arguments cannot contain NUL."); }
-    auto command = win32::quote_command_argument(executable.wstring()) + L" +supervised --restart-wait " + std::to_wstring(handles.parent) +
-        L" --restart-ready " + std::to_wstring(handles.ready) +
-        L" --restart-cancel " + std::to_wstring(handles.cancel);
+std::wstring restart_command_line(const std::filesystem::path& executable, std::wstring_view arguments,
+        std::uintptr_t wait_before_reveal) {
+    if (arguments.contains(L'\0'))  throw std::invalid_argument("Restart arguments cannot contain NUL.");
+    auto command = win32::quote_command_argument(executable.wstring()) + std::format(L" +supervised({:#x})", wait_before_reveal);
     if (!arguments.empty()) { command += L" "; command += arguments; }
     return command;
 }
 
-LaunchResult restart_launcher(const std::filesystem::path& executable, std::wstring_view arguments,
-        std::stop_token stop, std::uintptr_t* cancellation_handle, SettingsErrorLocation* settings_error) try {
-    if (cancellation_handle) { *cancellation_handle = 0; }
-    if (settings_error) { *settings_error = {}; }
-    const auto executable_text = executable.wstring();
-    if (!executable.is_absolute() || executable_text.find(L'\0') != std::wstring::npos || arguments.find(L'\0') != arguments.npos) {
+LaunchResult PendingRestart::start(const std::filesystem::path& executable, std::wstring_view arguments,
+        std::stop_token stop, SettingsErrorLocation* settings_error) try {
+    if (channel_)  return failure(ERROR_BUSY, L"A replacement is awaiting a decision.");
+    if (settings_error)  *settings_error = {};
+    if (!executable.is_absolute() || executable.native().contains(L'\0') || arguments.contains(L'\0'))
         return failure(ERROR_INVALID_PARAMETER, L"Restart needs an absolute executable path and argument text without NUL characters.");
-    }
-    const auto ready = inherited_event();
-    auto cancel = inherited_event();
-    std::stop_callback cancellation(stop, [event = cancel.get()] { SetEvent(event); });
+
+    auto stopped = jmd::hold(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    if (!stopped)  throw jmd::last_error("Cannot create local restart stop event");
+    std::stop_callback cancellation(stop, [event = stopped.get()] { SetEvent(event); });
     if (stop.stop_requested())  return failure(ERROR_CANCELLED, L"Restart was cancelled.");
 
     auto [child, parent] = jmd::Pipewright(L"Launcher")();
-    DiagnosticRead diagnostic(std::move(parent));
-    const auto process = start_replacement(executable, arguments, ready.get(), cancel.get(), child.get());
+    if (!send_command(parent.get(), restart_request))  return failure(ERROR_WRITE_FAULT, L"Cannot request restart.");
+    StartupReply reply(parent.get());
+    auto process = start_replacement(executable, arguments, child.get());
     child.reset();
-    diagnostic.begin();
 
-    const std::array wait{cancel.get(), process.get(), ready.get()};
-    const DWORD result = WaitForMultipleObjects(static_cast<DWORD>(wait.size()), wait.data(), FALSE, kRestartTimeoutMs);
-    if (result == WAIT_OBJECT_0 + 2) {
-        if (!diagnostic.result().empty())
-            OutputDebugStringW(L"Launcher signaled readiness after sending a startup diagnostic.\n");
-        if (cancellation_handle) {
-            *cancellation_handle = reinterpret_cast<std::uintptr_t>(cancel.release());
-        }
-        return {true, 0, {}};
-    }
-    const DWORD wait_error = result == WAIT_FAILED ? GetLastError() : ERROR_GEN_FAILURE;
-    SetEvent(cancel.get());
-    if (result == WAIT_OBJECT_0 + 1)  return early_exit(process.get(), diagnostic.result(), settings_error);
-    if (result == WAIT_OBJECT_0) { return failure(ERROR_CANCELLED, L"Restart was cancelled."); }
-    return failure(result == WAIT_TIMEOUT ? ERROR_TIMEOUT : wait_error,
-        L"The replacement process did not finish initializing. The current process is still running.");
+    const DWORD result = reply.wait(stopped.get(), process.get());
+    if (result == WAIT_OBJECT_0)  return failure(ERROR_CANCELLED, L"Restart was cancelled.");
+    if (result == WAIT_TIMEOUT || result == WAIT_FAILED)
+        return failure(result == WAIT_TIMEOUT ? ERROR_TIMEOUT : GetLastError(),
+            L"The replacement process did not finish initializing. The current process is still running.");
+
+    const auto message = reply.result();
+    if (result == WAIT_OBJECT_0 + 1 || message != ready)
+        return early_exit(process.get(), message, settings_error);
+
+    channel_ = std::move(parent);
+    child_ = std::move(process);
+    return {true, 0, {}};
 } catch (const std::system_error& error) {
     return failure(static_cast<DWORD>(error.code().value()), L"Windows could not start the replacement process.");
 }
 
-StartupHandoff::StartupHandoff(RestartHandles restart, std::uintptr_t update_ready, HANDLE channel)
-{
-    const auto ready = reinterpret_cast<HANDLE>(update_ready ? update_ready : restart.ready);
-    const auto parent = reinterpret_cast<HANDLE>(restart.parent);
-    const auto cancel = reinterpret_cast<HANDLE>(restart.cancel);
-    const HANDLE handles[]{channel, ready, parent, cancel};
-    const bool any_restart = restart.parent || restart.ready || restart.cancel;
-    if (any_restart == bool(update_ready) || !channel || channel == INVALID_HANDLE_VALUE ||
-            GetFileType(channel) != FILE_TYPE_PIPE)
-        throw std::runtime_error("Invalid startup handoff.");
+LaunchResult PendingRestart::commit() {
+    auto pipe = std::move(channel_);
+    auto child = std::move(child_);
+    if (!pipe || WaitForSingleObject(child.get(), 0) != WAIT_TIMEOUT || !send_command(pipe.get(), proceed))
+        return failure(ERROR_BROKEN_PIPE, L"The replacement disconnected before restart could be confirmed.");
+    return {true, 0, {}};
+}
 
-    // Validate everything before taking ownership, including aliases of stderr.
-    const auto required = std::span(handles).first(update_ready ? 2 : 4);
-    for (auto i = 1uz; i < required.size(); ++i) {
-        DWORD flags = 0;
-        if (reinterpret_cast<std::intptr_t>(required[i]) <= 0 ||
-                std::ranges::contains(required.first(i), required[i]) || !GetHandleInformation(required[i], &flags))
-            throw std::runtime_error("Invalid or duplicate startup synchronization handle.");
+void PendingRestart::cancel() noexcept {
+    if (channel_)  send_command(channel_.get(), cancel_restart);
+    channel_.reset();
+    child_.reset();
+}
+
+namespace {
+
+// Alice is synchronous. One read consumes exactly one small control message.
+// Reject a truncated, malformed or disconnected command as a whole.
+std::wstring_view receive_command(HANDLE pipe, std::span<wchar_t> buffer) noexcept {
+    DWORD received = 0;
+    if (!ReadFile(pipe, buffer.data(), static_cast<DWORD>(buffer.size_bytes()), &received, nullptr) ||
+            received % sizeof(wchar_t))  return {};
+    return {buffer.data(), received / sizeof(wchar_t)};
+}
+
+bool send_reply(HANDLE pipe, std::wstring_view message) noexcept {
+    const auto bytes = static_cast<DWORD>(message.size() * sizeof(wchar_t));
+    DWORD written = 0;
+    return WriteFile(pipe, message.data(), bytes, &written, nullptr) && written == bytes;
+}
+
+} // namespace
+
+HANDLE StartupHandoff::standard_channel() {
+    const auto pipe = GetStdHandle(STD_ERROR_HANDLE);
+    DWORD mode = 0;
+    if (!pipe || pipe == INVALID_HANDLE_VALUE || pipe != GetStdHandle(STD_INPUT_HANDLE) ||
+            pipe != GetStdHandle(STD_OUTPUT_HANDLE) || GetFileType(pipe) != FILE_TYPE_PIPE)  return nullptr;
+    // A controller may have closed its end during process creation. Never
+    // let that turn a staged restart into an unsupervised, visible dock.
+    if (!GetNamedPipeHandleStateW(pipe, &mode, nullptr, nullptr, nullptr, nullptr, 0))
+        throw jmd::last_error("Cannot inspect the startup pipe");
+    return (mode & PIPE_READMODE_MESSAGE) ? pipe : nullptr;
+}
+
+StartupHandoff::StartupHandoff(std::uintptr_t wait_before_reveal, HANDLE channel)
+{
+    const auto process = reinterpret_cast<HANDLE>(wait_before_reveal);
+    if (process) {
+        const auto id = GetProcessId(process);
+        if (process == channel || !id || id == GetCurrentProcessId() ||
+                WaitForSingleObject(process, 0) == WAIT_FAILED)
+            throw std::runtime_error("Invalid process handle for delayed reveal.");
     }
-    channel_.reset(channel);
-    ready_.reset(ready);
-    parent_.reset(parent);
-    cancel_.reset(cancel);
+
+    if (channel) {
+        // A prequeued request distinguishes the conversation without requiring
+        // the application to block on input from a standalone caller.
+        DWORD available = 0;
+        if (!PeekNamedPipe(channel, nullptr, 0, nullptr, &available, nullptr) || !available)
+            throw std::runtime_error("Missing startup request.");
+        wchar_t buffer[32];
+        const auto command = receive_command(channel, buffer);
+        if (command == restart_request)  request_ = Request::restart;
+        else if (command == monitor_request)  request_ = Request::monitor;
+        else  throw std::runtime_error("Unknown startup request.");
+        channel_.reset(channel);
+    }
+    wait_.reset(process);
 }
 
 void StartupHandoff::CloseChannel::operator()(HANDLE channel) const noexcept
@@ -233,36 +290,45 @@ bool StartupHandoff::report_failure(bool settings, std::wstring_view detail, std
     if (!pipe || pipe == INVALID_HANDLE_VALUE || GetFileType(pipe) != FILE_TYPE_PIPE)  return false;
     StartupDiagnostic::Buffer buffer;
     const auto message = StartupDiagnostic{settings, detail, file, line, column}.encode(buffer);
-    const auto bytes = static_cast<DWORD>(message.size() * sizeof(wchar_t));
-    DWORD written = 0;
-    return WriteFile(pipe, message.data(), bytes, &written, nullptr) && written == bytes;
+    return send_reply(pipe, message);
 }
 
 LaunchResult StartupHandoff::complete_restart()
 {
     if (terminal_ || !restarting())  return failure(ERROR_INVALID_HANDLE, L"No restart is pending.");
-    if (WaitForSingleObject(cancel_.get(), 0) == WAIT_OBJECT_0)
-        return failure(ERROR_CANCELLED, L"Restart was cancelled.");
-    if (!SetEvent(ready_.get()))  return failure(GetLastError(), L"Cannot signal restart readiness.");
-
-    // A canceled replacement must stay hidden even if the parent has also exited.
-    const HANDLE wait[]{cancel_.get(), parent_.get()};
-    const DWORD result = WaitForMultipleObjects(std::size(wait), wait, FALSE, INFINITE);
-    if (result != WAIT_OBJECT_0 + 1)
-        return failure(result == WAIT_OBJECT_0 ? ERROR_CANCELLED : GetLastError(),
-            L"The replacement process could not complete the restart handoff.");
-    *this = {};
     terminal_ = true;
+    if (!send_reply(channel_.get(), ready))  return failure(GetLastError(), L"Cannot signal restart readiness.");
+    // A lost connection is never permission to reveal, even if the parent
+    // process has already exited. Only an explicit commitment releases us.
+    wchar_t buffer[32];
+    const auto decision = receive_command(channel_.get(), buffer);
+    if (decision != proceed)
+        return failure(ERROR_CANCELLED, decision == cancel_restart ? L"Restart was cancelled." :
+            L"Restart ended without confirmation.");
+    channel_.reset();
     return {true, 0, {}};
 }
 
 LaunchResult StartupHandoff::complete_update()
 {
     if (terminal_ || !updating())  return failure(ERROR_INVALID_HANDLE, L"No update is pending.");
-    if (!SetEvent(ready_.get()))  return failure(GetLastError(), L"Cannot signal update startup readiness.");
-    *this = {};
     terminal_ = true;
+    auto channel = std::move(channel_);
+    // Review update lets the observer leave while a healthy dock starts.
+    if (!send_reply(channel.get(), ready)) {
+        const auto error = GetLastError();
+        if (error != ERROR_BROKEN_PIPE && error != ERROR_NO_DATA && error != ERROR_PIPE_NOT_CONNECTED)
+            return failure(error, L"Cannot signal update startup readiness.");
+    }
     return {true, 0, {}};
+}
+
+void StartupHandoff::wait_before_reveal()
+{
+    if (!wait_)  return;
+    if (WaitForSingleObject(wait_.get(), INFINITE) != WAIT_OBJECT_0)
+        throw jmd::last_error("Cannot wait for the previous process to exit");
+    wait_.reset();
 }
 
 } // namespace launcher

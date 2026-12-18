@@ -20,6 +20,9 @@ namespace {
 using namespace std::literals;
 constexpr auto startup = L"startup"sv;
 constexpr auto settings_error = L"settings"sv;
+constexpr auto source_label = L"source: "sv;
+constexpr auto position_label = L"position: "sv;
+constexpr auto details_label = L"details: "sv;
 constexpr auto max_coordinate = std::numeric_limits<std::int32_t>::max();
 
 bool high_surrogate(wchar_t ch) noexcept { return ch >= 0xd800 && ch <= 0xdbff; }
@@ -61,21 +64,28 @@ std::wstring_view StartupDiagnostic::encode(Buffer& buffer) const noexcept {
     };
     append(settings ? settings_error : startup);
     append(L"\n"sv);
-    // Budget the remaining delimiters and summary before accepting a path.
-    constexpr auto reserved = 512uz + 3;
-    const bool include_source = settings && source.size() <= room.size() - reserved &&
+    // Reserve space for a complete details label and at least 512 code units.
+    constexpr auto reserved = details_label.size() + 512uz;
+    const bool include_source = settings && source.size() <= room.size() - reserved - source_label.size() - 1 &&
         valid_source(source) && valid_text(source);
-    if (include_source)  append(source);
-    append(L"\n"sv);
+    if (include_source) {
+        append(source_label);
+        append(source);
+        append(L"\n"sv);
+    }
     if (include_source && line && column && line <= max_coordinate && column <= max_coordinate) {
         char digits[21]; // Two ten-digit positive integers and the colon.
         const auto end = std::end(digits);
         auto colon = std::to_chars(digits, end, line).ptr;
         *colon = ':';
         const std::string_view position{digits, std::to_chars(colon + 1, end, column).ptr};
-        if (position.size() <= room.size() - (reserved - 1))  append(position);
+        if (position_label.size() + position.size() + 1 <= room.size() - reserved) {
+            append(position_label);
+            append(position);
+            append(L"\n"sv);
+        }
     }
-    append(L"\n\n"sv); // No separate report for ordinary startup failures.
+    append(details_label);
 
     auto body = detail;
     const bool truncate = body.size() > room.size();
@@ -94,16 +104,36 @@ std::wstring_view StartupDiagnostic::encode(Buffer& buffer) const noexcept {
 
 std::optional<StartupDiagnostic> StartupDiagnostic::decode(std::wstring_view message) noexcept {
     if (message.size() > byte_limit / sizeof(wchar_t) || !valid_text(message))  return {};
-    std::wstring_view fields[4];
-    for (auto& field : fields) {
-        const auto length = message.find(L'\n');
-        if (length == message.npos)  return {};
-        field = {message.data(), length};
-        message.remove_prefix(length + 1);
+    const auto take_line = [&message]() noexcept {
+        const auto end = message.find(L'\n');
+        if (end == message.npos)  return std::wstring_view{};
+        const std::wstring_view text{message.data(), end};
+        message.remove_prefix(end + 1);
+        return text;
+    };
+    const auto kind = take_line();
+    if (kind != startup && kind != settings_error)  return {};
+    std::wstring_view source, position;
+    while (!message.starts_with(details_label)) {
+        const auto field = take_line();
+        const auto colon = field.find(L": "sv);
+        if (!colon || colon == field.npos)  return {};
+        const std::wstring_view name{field.data(), colon};
+        if (name == L"report")  return {}; // Reserved for a future file transfer.
+        if (field.starts_with(source_label)) {
+            if (kind != settings_error || source.data())  return {};
+            source = field;
+            source.remove_prefix(source_label.size());
+        } else if (field.starts_with(position_label)) {
+            if (kind != settings_error || position.data())  return {};
+            position = field;
+            position.remove_prefix(position_label.size());
+        } else if (!std::ranges::all_of(name, [](wchar_t c) { return (L'a' <= c && c <= L'z') || c == L'-'; })) {
+            return {};
+        }
     }
-    const auto& [kind, source, position, report] = fields;
-    if (message.empty() || (kind != startup && kind != settings_error))  return {};
-    if (kind == startup && (!source.empty() || !position.empty()))  return {};
+    message.remove_prefix(details_label.size());
+    if (message.empty())  return {};
     StartupDiagnostic result{kind == settings_error, message};
     if (!valid_source(source))  return result;
     result.source = source;

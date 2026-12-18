@@ -226,14 +226,7 @@ struct RestartCompletion final {
     std::atomic<bool> ready = false;
     launcher::LaunchResult result;
     launcher::SettingsErrorLocation settings_error;
-    HANDLE cancel = nullptr;
-    bool committed = false;
-    ~RestartCompletion() {
-        if (cancel) {
-            if (!committed) { SetEvent(cancel); }
-            CloseHandle(cancel);
-        }
-    }
+    launcher::PendingRestart replacement;
 };
 
 struct PendingVersionLaunch final {

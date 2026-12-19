@@ -18,11 +18,14 @@ maintenance manifest and Updater verify that file.
    Create the first and only instance of
    `\\.\pipe\Launcher-<controller-pid>-<dock-pid>-<serial>` in message mode.
    All three numbers are unsigned decimal. Restrict it to this logon and
-   reject remote connections.
+   reject remote connections. Native callers obtain the controller PID
+   and serial from `Pipewright::listen(dock_pid)`. The factory builds the
+   name and holds the server handle until `wait_for_Alice` succeeds.
 2. Post the registered message `Dlugosz.Launcher.Connect.v1` to the dock.
    `wParam` contains the controller PID and `lParam` a nonzero 32-bit serial.
    The dock derives the name from those numbers and its own PID.
-3. A dock worker opens the client endpoint with identification-only access.
+3. A dock starts one service loop on the first invitation. The loop uses
+   `open_Alice` to open the client endpoint with identification-only access.
    It checks the server PID, user, logon, desktop session and integrity level
    before handling requests. The controller checks the connected client PID
    and the window owner again. An invitation alone grants no access.
@@ -30,7 +33,10 @@ maintenance manifest and Updater verify that file.
    Disconnecting after a query leaves the dock running. The controller's
    deadline covers connection and all exchanges, normally five seconds.
    The dock accepts up to four simultaneous conversations, each limited to
-   30 seconds. It cancels outstanding operations on window destruction.
+   30 seconds. The `jmd.pipe.service` completion port dispatches one message
+   at a time on the service thread. A pending read or reply on one pipe
+   leaves other conversations free to progress. Window destruction stops
+   the loop, drains cancelled I/O and joins the thread.
 
 Each message is one UTF-16LE write without a BOM or terminating NUL. In the
 table, `\n` represents one LF. Commands fit in 64 UTF-16 code units. Replies

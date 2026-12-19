@@ -8,8 +8,6 @@
 import std;
 import jmd.pipe;
 #else
-#include <format>
-#include <jmd/pipe.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -18,6 +16,7 @@ import jmd.pipe;
 #include <string>
 #include <string_view>
 #include <utility>
+#include <jmd/pipe.hpp>
 #endif
 
 #include "launcher/instance_pipe.hpp"
@@ -32,9 +31,9 @@ struct Probe final {
 // Deliberately faulty peers for both controller implementations. Only the
 // fixture blocks its UI thread to deliver a single malformed reply.
 void bad_reply(std::wstring_view mode, DWORD controller, DWORD request) {
-    jmd::Pipewright pipe(std::format(L"Launcher-{}-{}-{}", controller, GetCurrentProcessId(), request));
+    jmd::Pipewright pipe(L"Launcher");
     pipe.Alice.inherit(false);
-    auto endpoint = pipe.connect();
+    auto endpoint = pipe.open_Alice(jmd::PipeInvitation{controller, request});
     if (mode == L"disconnect")  return;
     wchar_t command[64]{};
     DWORD transferred = 0;

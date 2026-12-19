@@ -42,65 +42,39 @@ constexpr auto ready = L"ready"sv;
 constexpr auto proceed = L"proceed"sv;
 constexpr auto cancel_restart = L"cancel"sv;
 
-// Bob is overlapped, including the two short commands. At most one is
-// queued at any time. Never leave a pending write using stack storage.
-bool send_command(HANDLE pipe, std::wstring_view command) noexcept {
-    const auto size = static_cast<DWORD>(command.size() * sizeof(wchar_t));
-    auto done = jmd::hold(CreateEventW(nullptr, TRUE, FALSE, nullptr));
-    if (!done)  return false;
-    OVERLAPPED operation{};
-    operation.hEvent = done.get();
-    DWORD sent = 0;
-    if (!WriteFile(pipe, command.data(), size, &sent, &operation)) {
-        if (GetLastError() != ERROR_IO_PENDING)  return false;
-        if (WaitForSingleObject(done.get(), 1000) != WAIT_OBJECT_0)  CancelIoEx(pipe, &operation);
-        if (!GetOverlappedResult(pipe, &operation, &sent, TRUE))  return false;
-    }
-    return sent == size;
+// Writes are bounded even when the replacement stops reading. Cancellation
+// waits until Windows has finished with the caller's buffer.
+bool send_command(HANDLE pipe, std::wstring_view command) noexcept try {
+    const auto bytes = std::as_bytes(std::span(command));
+    return jmd::write_async(pipe, bytes).get(GetTickCount64() + 1000) == bytes.size();
+} catch (...) {
+    return false;
 }
 
-// Post one read for either readiness or a diagnostic. A cancellation may
-// race a complete reply. Reap it before releasing the buffer in either case.
+// Child exit can win the wait while the final diagnostic is already queued.
+// Collect the actual read result, including a completion racing cancellation.
 class StartupReply final {
 public:
-    explicit StartupReply(HANDLE pipe) : pipe_(pipe) {
-        if (!event_)  throw jmd::last_error("Cannot create startup read event");
-        operation_.hEvent = event_.get();
-        if (!ReadFile(pipe_, buffer_.data(), StartupDiagnostic::byte_limit, &bytes_, &operation_)) {
-            pending_ = GetLastError() == ERROR_IO_PENDING;
-            bytes_ = 0; // Reject partial messages, including ERROR_MORE_DATA.
-        }
-        if (!pending_ && !SetEvent(event_.get()))  throw jmd::last_error("Cannot signal startup read completion");
-    }
-
-    StartupReply(const StartupReply&) = delete;
-    StartupReply& operator=(const StartupReply&) = delete;
-    ~StartupReply() { finish(); }
+    explicit StartupReply(HANDLE pipe)
+        : read_(jmd::read_async(pipe, std::as_writable_bytes(std::span(buffer_)))) {}
 
     DWORD wait(HANDLE stop, HANDLE child) const noexcept {
-        const HANDLE handles[]{stop, child, event_.get()};
+        const HANDLE handles[]{stop, child, read_.event()};
         return WaitForMultipleObjects(std::size(handles), handles, FALSE, kRestartTimeoutMs);
     }
 
-    std::wstring_view result() noexcept {
-        finish();
-        if (bytes_ % sizeof(wchar_t))  return {};
-        return {buffer_.data(), bytes_ / sizeof(wchar_t)};
+    std::wstring_view result() noexcept try {
+        read_.cancel();
+        const auto bytes = read_.get();
+        if (bytes % sizeof(wchar_t))  return {};
+        return {buffer_.data(), bytes / sizeof(wchar_t)};
+    } catch (...) {
+        return {};
     }
 
 private:
-    void finish() noexcept {
-        if (!std::exchange(pending_, false))  return;
-        CancelIoEx(pipe_, &operation_);
-        if (!GetOverlappedResult(pipe_, &operation_, &bytes_, TRUE))  bytes_ = 0;
-    }
-
-    HANDLE pipe_;
-    jmd::OwnedHandle event_ = jmd::hold(CreateEventW(nullptr, TRUE, FALSE, nullptr));
-    OVERLAPPED operation_{};
     StartupDiagnostic::Buffer buffer_;
-    DWORD bytes_ = 0;
-    bool pending_ = false;
+    jmd::OverlappedOperation read_;
 };
 
 LaunchResult early_exit(HANDLE process, std::wstring_view message, SettingsErrorLocation* location) {

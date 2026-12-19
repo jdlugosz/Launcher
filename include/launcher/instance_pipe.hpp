@@ -38,8 +38,8 @@ private:
     jmd::OwnedHandle process_;
 };
 
-// A live dock accepts invitations at its existing window. No pipe, listener
-// thread or reply window is needed when there are no active conversations.
+// The first invitation starts a single service loop for this dock. Its
+// callbacks never run on the window thread. Destruction stops and joins it.
 class InstanceService final {
 public:
     InstanceService(HWND window, std::wstring arguments, InstanceProfile profile);

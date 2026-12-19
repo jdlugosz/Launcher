@@ -477,7 +477,7 @@ target_link_libraries(LauncherFileAccess PUBLIC LauncherOptions PRIVATE bcrypt)
 launcher_use_std_module(LauncherFileAccess)
 # files and updater (via process) both import jmd.handle. Give that module
 # one provider across the library and executable targets.
-jmd_use_modules(LauncherFileAccess PUBLIC files files.watch updater pipe)
+jmd_use_modules(LauncherFileAccess PUBLIC files files.watch updater pipe.service)
 
 find_package(tomlplusplus CONFIG REQUIRED)
 add_library(LauncherCore STATIC

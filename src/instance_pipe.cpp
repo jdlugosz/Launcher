@@ -6,20 +6,20 @@
 #ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
-import jmd.pipe;
+import jmd.pipe.service;
 #else
-#include <atomic>
 #include <cstddef>
-#include <cstdint>
+#include <cstring>
 #include <format>
 #include <memory>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <thread>
 #include <utility>
-#include <jmd/pipe.hpp>
+#include <jmd/pipe.service.hpp>
 #endif
 
 #include "launcher/instance_pipe.hpp"
@@ -35,6 +35,7 @@ constexpr auto arguments_header = L"restart-arguments\narguments: "sv;
 constexpr auto profile_header = L"profile\nrecovered: "sv;
 constexpr auto source_label = L"\nsource: "sv;
 constexpr auto closing = L"closing"sv;
+constexpr auto command_limit = 64uz;
 constexpr auto text_limit = 32766uz;
 constexpr auto record_limit = text_limit + 128;
 constexpr DWORD lifetime_ms = 30000;
@@ -49,74 +50,15 @@ UINT invitation() {
     return id;
 }
 
-std::wstring label(DWORD controller, DWORD dock, DWORD request) {
-    return std::format(L"Launcher-{}-{}-{}", controller, dock, request);
-}
-
 bool valid_text(std::wstring_view text) {
     if (text.empty() || text.contains(L'\0') || text.size() > record_limit)  return false;
     return WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()),
         nullptr, 0, nullptr, nullptr) != 0;
 }
 
-// Each request, reply and connection uses a private OVERLAPPED. On timeout
-// cancel and reap before letting either the buffer or the event go away.
-class Transfer final {
-public:
-    Transfer(HANDLE pipe, ULONGLONG deadline, HANDLE stop = nullptr)
-        : pipe_(pipe), deadline_(deadline), stop_(stop) {
-        if (!done_)  fail("Create instance pipe event");
-        operation_.hEvent = done_.get();
-    }
-
-    void connect() {
-        if (ConnectNamedPipe(pipe_, &operation_))  return;
-        const auto error = GetLastError();
-        if (error != ERROR_PIPE_CONNECTED)  finish(error);
-    }
-
-    void write(std::wstring_view message) {
-        const auto size = static_cast<DWORD>(message.size() * sizeof(wchar_t));
-        DWORD sent = 0;
-        if (!WriteFile(pipe_, message.data(), size, &sent, &operation_))  sent = finish(GetLastError());
-        if (sent != size)  fail("Incomplete instance pipe write", ERROR_WRITE_FAULT);
-    }
-
-    std::wstring read(std::size_t limit) {
-        std::wstring message(limit, L'\0');
-        DWORD bytes = 0;
-        if (!ReadFile(pipe_, message.data(), static_cast<DWORD>(limit * sizeof(wchar_t)), &bytes, &operation_))
-            bytes = finish(GetLastError());
-        message.resize(bytes / sizeof(wchar_t));
-        if (bytes % sizeof(wchar_t) || !valid_text(message))  fail("Invalid instance message", ERROR_INVALID_DATA);
-        return message;
-    }
-
-private:
-    DWORD finish(DWORD error) {
-        if (error != ERROR_IO_PENDING)  fail("Instance pipe operation", error);
-        const auto now = GetTickCount64();
-        const HANDLE events[]{done_.get(), stop_};
-        const auto result = WaitForMultipleObjects(stop_ ? 2 : 1, events, FALSE,
-            now < deadline_ ? static_cast<DWORD>(deadline_ - now) : 0);
-        DWORD bytes = 0;
-        if (result != WAIT_OBJECT_0) {
-            const auto code = result == WAIT_TIMEOUT ? ERROR_TIMEOUT :
-                result == WAIT_FAILED ? GetLastError() : ERROR_CANCELLED;
-            CancelIoEx(pipe_, &operation_);
-            GetOverlappedResult(pipe_, &operation_, &bytes, TRUE);
-            fail("Instance pipe wait", code);
-        }
-        if (!GetOverlappedResult(pipe_, &operation_, &bytes, FALSE))  fail("Complete instance pipe operation");
-        return bytes;
-    }
-
-    HANDLE pipe_;
-    ULONGLONG deadline_;
-    HANDLE stop_;
-    jmd::OwnedHandle done_ = jmd::hold(CreateEventW(nullptr, TRUE, FALSE, nullptr));
-    OVERLAPPED operation_{};
-};
+std::span<const std::byte> as_bytes(std::wstring_view text) {
+    return std::as_bytes(std::span(text));
+}
 
 void check_window(HWND window, DWORD expected) {
     DWORD actual = 0;
@@ -168,13 +110,10 @@ InstanceConnection::InstanceConnection(HWND window, DWORD process_id, DWORD time
     process_ = jmd::hold(OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process_id));
     if (!process_)  fail("Pin running Launcher");
     check_window(window, process_id);
-    static std::atomic<DWORD> next{1};
-    auto request = next.fetch_add(1, std::memory_order_relaxed);
-    if (!request)  request = next.fetch_add(1, std::memory_order_relaxed);
-    const auto controller = GetCurrentProcessId();
-    pipe_ = jmd::Pipewright(label(controller, process_id, request)).listen();
-    if (!PostMessageW(window, invitation(), controller, request))  fail("Invite running Launcher");
-    Transfer(pipe_.get(), deadline_, process_.get()).connect();
+    jmd::Pipewright factory(L"Launcher");
+    const auto invite = factory.listen(process_id);
+    if (!PostMessageW(window, invitation(), invite.server, invite.serial))  fail("Invite running Launcher");
+    pipe_ = factory.wait_for_Alice(deadline_, process_.get());
     ULONG peer = 0;
     if (!GetNamedPipeClientProcessId(pipe_.get(), &peer) || peer != process_id)
         fail("Unexpected pipe client", ERROR_ACCESS_DENIED);
@@ -183,8 +122,14 @@ InstanceConnection::InstanceConnection(HWND window, DWORD process_id, DWORD time
 
 std::wstring InstanceConnection::exchange(std::wstring_view request, std::wstring_view prefix) {
     if (GetTickCount64() >= deadline_)  fail("Instance pipe expired", ERROR_TIMEOUT);
-    Transfer(pipe_.get(), deadline_, process_.get()).write(request);
-    auto reply = Transfer(pipe_.get(), deadline_, process_.get()).read(record_limit);
+    const auto bytes = as_bytes(request);
+    if (jmd::write_async(pipe_.get(), bytes).get(deadline_, process_.get()) != bytes.size())
+        fail("Incomplete instance pipe write", ERROR_WRITE_FAULT);
+    std::wstring reply(record_limit, L'\0');
+    auto read = jmd::read_async(pipe_.get(), std::as_writable_bytes(std::span(reply)));
+    const auto size = read.get(deadline_, process_.get());
+    reply.resize(size / sizeof(wchar_t));
+    if (size % sizeof(wchar_t) || !valid_text(reply))  fail("Invalid instance message", ERROR_INVALID_DATA);
     if (!reply.starts_with(prefix))  fail("Unexpected instance reply", ERROR_INVALID_DATA);
     reply.erase(0, prefix.size());
     return reply;
@@ -218,51 +163,64 @@ struct InstanceService::State {
     const HWND window;
     const std::wstring arguments;
     const InstanceProfile profile;
-    const jmd::OwnedHandle stop = jmd::hold(CreateEventW(nullptr, TRUE, FALSE, nullptr));
-
-    // Stop all I/O before joining. Jobs are destroyed first so their references
-    // to this immutable snapshot and to the stop event remain valid.
-    struct Job {
-        std::atomic<bool> busy = false;
-        std::jthread worker;
-    };
-    Job jobs[4];
+    // The worker must join before the loop or the snapshot it reads is destroyed.
+    jmd::PipeService service{command_limit * sizeof(wchar_t), 4};
+    std::jthread worker;
 
     State(HWND dock, std::wstring text, InstanceProfile info)
         : window(dock), arguments(std::move(text)), profile(std::move(info)) {
-        if (!stop)  fail("Create instance shutdown event");
         if (arguments.size() > text_limit || (!arguments.empty() && !valid_text(arguments)) ||
                 profile.path.size() > 32767 || !valid_text(profile.path) || profile.path.find_first_of(L"\r\n") != profile.path.npos)
             throw std::invalid_argument("Invalid Launcher instance information.");
     }
 
-    ~State() { SetEvent(stop.get()); }
+    ~State() { service.stop(); }
 
-    void serve(DWORD controller, DWORD request) const {
-        const auto deadline = GetTickCount64() + lifetime_ms;
-        jmd::Pipewright endpoint(label(controller, GetCurrentProcessId(), request));
-        endpoint.Alice.inherit(false).overlapped(true);
-        const auto pipe = endpoint.connect();
-        check_controller(pipe.get(), controller);
-        const auto transfer = [&] { return Transfer(pipe.get(), deadline, stop.get()); };
-        while (GetTickCount64() < deadline && WaitForSingleObject(stop.get(), 0) == WAIT_TIMEOUT) {
-            const auto command = transfer().read(64);
-            if (command == get_arguments) {
-                transfer().write(std::format(L"{}{}", arguments_header, arguments));
-            } else if (command == get_profile) {
-                transfer().write(std::format(L"{}{}{}{}", profile_header, profile.recovered ? L"yes" : L"no",
-                                             source_label, profile.path));
-            } else if (command == shutdown_request) {
-                // WM_DESTROY joins this worker before destroying its state.
-                // Only acknowledge a request that made it onto the UI queue.
-                const bool queued = PostMessageW(window, WM_CLOSE, 0, 0) != FALSE;
-                transfer().write(queued ? closing : L"refused"sv);
-                return;
-            } else {
-                transfer().write(L"unsupported");
-                return;
-            }
+    static jmd::OwnedHandle open_controller(jmd::PipeInvitation invite) {
+        jmd::Pipewright factory(L"Launcher");
+        factory.Alice.inherit(false).overlapped(true);
+        auto pipe = factory.open_Alice(invite);
+        check_controller(pipe.get(), invite.server);
+        return pipe;
+    }
+
+    void respond(jmd::PipeService::Message& request) const {
+        const auto bytes = request.bytes;
+        wchar_t buffer[command_limit];
+        if (bytes.empty() || bytes.size() > sizeof(buffer) || bytes.size() % sizeof(wchar_t))  return request.close();
+        std::memcpy(buffer, bytes.data(), bytes.size());
+        const std::wstring_view command(buffer, bytes.size() / sizeof(wchar_t));
+        if (!valid_text(command))  return request.close();
+
+        if (command == get_arguments) {
+            request.reply(as_bytes(std::format(L"{}{}", arguments_header, arguments)));
+        } else if (command == get_profile) {
+            request.reply(as_bytes(std::format(L"{}{}{}{}", profile_header, profile.recovered ? L"yes" : L"no",
+                                              source_label, profile.path)));
+        } else if (command == shutdown_request) {
+            const bool queued = PostMessageW(window, WM_CLOSE, 0, 0) != FALSE;
+            request.reply(as_bytes(queued ? closing : L"refused"sv));
+            request.close();
+        } else {
+            request.reply(as_bytes(L"unsupported"));
+            request.close();
         }
+    }
+
+    void run() noexcept try {
+        service.run([this](jmd::PipeService::Message& request) {
+            try { respond(request); }
+            catch (...) { request.close(); }
+        });
+    } catch (...) {
+        OutputDebugStringW(L"Launcher instance service stopped unexpectedly.\n");
+    }
+
+    void invite(jmd::PipeInvitation peer) {
+        if (!peer.server || !peer.serial)  return;
+        if (!worker.joinable())  worker = std::jthread([this] { run(); });
+        // A full service ignores excess invitations. The caller has a deadline.
+        (void)service.watch(peer.server, [peer] { return open_controller(peer); }, GetTickCount64() + lifetime_ms);
     }
 };
 
@@ -275,20 +233,8 @@ const std::wstring& InstanceService::restart_arguments() const noexcept { return
 
 bool InstanceService::handle(UINT message, WPARAM controller, LPARAM request) noexcept {
     if (message != state_->message)  return false;
-    if (!controller || !request)  return true;
-    for (auto& job : state_->jobs) {
-        if (job.busy.exchange(true))  continue;
-        try {
-            job.worker = std::jthread([state = state_.get(), &job, controller, request] {
-                try { state->serve(static_cast<DWORD>(controller), static_cast<DWORD>(request)); }
-                catch (...) {} // A vanished or untrusted caller cannot affect the UI.
-                job.busy = false;
-            });
-        } catch (...) {
-            job.busy = false;
-        }
-        break;
-    }
+    try { state_->invite({static_cast<DWORD>(controller), static_cast<DWORD>(request)}); }
+    catch (...) { OutputDebugStringW(L"Launcher could not queue a pipe invitation.\n"); }
     return true;
 }
 

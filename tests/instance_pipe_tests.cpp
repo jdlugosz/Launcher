@@ -14,6 +14,7 @@ import jmd.pipe;
 #include <cstdint>
 #include <filesystem>
 #include <format>
+#include <span>
 #include <jmd/pipe.hpp>
 #include <stdexcept>
 #include <string>
@@ -96,7 +97,7 @@ struct Probe final {
 
     ~Probe() { if (window) { PostMessageW(window, WM_CLOSE, 0, 0); } }
 
-    launcher::InstanceConnection connect(DWORD timeout = 5000) const {
+    launcher::InstanceConnection open_session(DWORD timeout = 5000) const {
         return launcher::InstanceConnection(window, process.information.dwProcessId, timeout);
     }
 };
@@ -106,7 +107,7 @@ struct Probe final {
 TEST_CASE("One conversation queries a running dock and closes it", "[instance-pipe]") {
     const std::wstring arguments = L"--config \"C:\\資料\\two docks\\右.toml\" --label \"🛠 café\"";
     Probe dock(L"reply", arguments);
-    auto connection = dock.connect();
+    auto connection = dock.open_session();
     CHECK(connection.restart_arguments() == arguments);
     const auto profile = connection.profile();
     CHECK_FALSE(profile.recovered);
@@ -119,20 +120,47 @@ TEST_CASE("One conversation queries a running dock and closes it", "[instance-pi
 
 TEST_CASE("Empty, long and simultaneous instance replies preserve exact arguments", "[instance-pipe]") {
     Probe empty(L"reply"), maximum(L"max");
-    auto first = maximum.connect();
-    auto second = maximum.connect();
+    auto first = maximum.open_session();
+    auto second = maximum.open_session();
     CHECK(first.restart_arguments() == std::wstring(32766, L'x'));
-    CHECK(empty.connect().restart_arguments().empty());
+    CHECK(empty.open_session().restart_arguments().empty());
     CHECK(second.restart_arguments() == std::wstring(32766, L'x'));
+}
+
+TEST_CASE("A stalled reply does not delay another controller or dock shutdown", "[instance-pipe]") {
+    using namespace std::literals;
+    Probe dock(L"max");
+    jmd::Pipewright controller(L"Launcher");
+    const auto invitation = controller.listen(dock.process.information.dwProcessId);
+    REQUIRE(PostMessageW(dock.window, RegisterWindowMessageW(launcher::instance_invitation),
+                         invitation.server, invitation.serial));
+    const auto deadline = GetTickCount64() + 5000;
+    auto stalled = controller.wait_for_Alice(deadline);
+    const auto request = std::as_bytes(std::span(L"get-restart-arguments"sv));
+    REQUIRE(jmd::write_async(stalled.get(), request).get(deadline) == request.size());
+
+    // Leave a maximum-size response in the pipe without consuming any of it.
+    DWORD queued = 0;
+    do {
+        REQUIRE(PeekNamedPipe(stalled.get(), nullptr, 0, nullptr, &queued, nullptr));
+        REQUIRE(GetTickCount64() < deadline);
+        if (!queued)  Sleep(10);
+    } while (!queued);
+
+    auto second = dock.open_session();
+    CHECK(second.profile().path == L"D:\\資料\\profile.toml");
+    second.shutdown();
+    REQUIRE(WaitForSingleObject(dock.process.information.hProcess, 3000) == WAIT_OBJECT_0);
+    dock.window = nullptr;
 }
 
 TEST_CASE("Idle connections do not hold up a dock closing", "[instance-pipe]") {
     Probe dock(L"reply");
-    auto first = dock.connect();
-    auto second = dock.connect();
-    auto third = dock.connect();
-    auto fourth = dock.connect();
-    REQUIRE_THROWS_AS(dock.connect(150), std::system_error);
+    auto first = dock.open_session();
+    auto second = dock.open_session();
+    auto third = dock.open_session();
+    auto fourth = dock.open_session();
+    REQUIRE_THROWS_AS(dock.open_session(150), std::system_error);
     first.shutdown();
     REQUIRE(WaitForSingleObject(dock.process.information.hProcess, 2000) == WAIT_OBJECT_0);
     dock.window = nullptr;
@@ -143,16 +171,16 @@ TEST_CASE("Untrusted or expired instance replies are rejected", "[instance-pipe]
     for (auto mode : {L"disconnect", L"nul", L"odd", L"surrogate", L"oversize", L"long", L"wrong-kind"}) {
         CAPTURE(mode);
         Probe peer(mode);
-        REQUIRE_THROWS_AS(peer.connect().restart_arguments(), std::system_error);
+        REQUIRE_THROWS_AS(peer.open_session().restart_arguments(), std::system_error);
     }
     Probe malformed(L"bad-profile");
-    REQUIRE_THROWS_AS(malformed.connect().profile(), std::system_error);
+    REQUIRE_THROWS_AS(malformed.open_session().profile(), std::system_error);
     Probe silent(L"ignore");
-    REQUIRE_THROWS_AS(silent.connect(100), std::system_error);
+    REQUIRE_THROWS_AS(silent.open_session(100), std::system_error);
     REQUIRE_THROWS_AS(launcher::InstanceConnection(silent.window, GetCurrentProcessId()), std::system_error);
     REQUIRE_THROWS_AS(launcher::InstanceConnection(nullptr, GetCurrentProcessId()), std::system_error);
     Probe dock(L"reply");
-    auto expired = dock.connect(200);
+    auto expired = dock.open_session(200);
     Sleep(250);
     REQUIRE_THROWS_AS(expired.profile(), std::system_error);
 }
@@ -162,35 +190,27 @@ TEST_CASE("A posted invitation cannot vouch for another process", "[instance-pip
     const auto claimed = other.process.information.dwProcessId;
     const auto target = dock.process.information.dwProcessId;
     constexpr DWORD serial = 73;
-    auto pipe = jmd::Pipewright(std::format(L"Launcher-{}-{}-{}", claimed, target, serial)).listen();
-    auto event = jmd::hold(CreateEventW(nullptr, TRUE, FALSE, nullptr));
-    REQUIRE(event);
-    OVERLAPPED accept{};
-    accept.hEvent = event.get();
+    // Intentionally forge another server's PID. Pipewright always supplies
+    // our real PID, so build this invalid endpoint directly in the fixture.
+    const auto name = std::format(LR"(\\.\pipe\Launcher-{}-{}-{})", claimed, target, serial);
+    auto pipe = jmd::hold(CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+        PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_REJECT_REMOTE_CLIENTS, 1, 4096, 4096, 0, nullptr));
+    REQUIRE(pipe);
     REQUIRE(PostMessageW(dock.window, RegisterWindowMessageW(launcher::instance_invitation), claimed, serial));
-    if (!ConnectNamedPipe(pipe.get(), &accept)) {
-        const auto error = GetLastError();
-        if (error == ERROR_IO_PENDING) {
-            DWORD bytes = 0;
-            const bool done = WaitForSingleObject(event.get(), 3000) == WAIT_OBJECT_0;
-            if (!done)  CancelIoEx(pipe.get(), &accept);
-            const auto result = GetOverlappedResult(pipe.get(), &accept, &bytes, TRUE);
-            REQUIRE(done);
-            REQUIRE(result);
-        } else {
-            REQUIRE((error == ERROR_PIPE_CONNECTED || error == ERROR_NO_DATA));
+
+    // Without a command from us the dock must open, reject and disconnect.
+    // Observing the broken pipe distinguishes rejection from a missed invitation.
+    const auto deadline = GetTickCount64() + 3000;
+    for (;;) {
+        if (!PeekNamedPipe(pipe.get(), nullptr, 0, nullptr, nullptr, nullptr)) {
+            const auto error = GetLastError();
+            if (error == ERROR_BROKEN_PIPE || error == ERROR_NO_DATA)  break;
+            REQUIRE((error == ERROR_BAD_PIPE || error == ERROR_PIPE_LISTENING));
         }
-    }
-    // The real server is this test process. The dock must disconnect even
-    // without a command, then accept a correctly addressed invitation.
-    const auto deadline = GetTickCount64() + 2000;
-    while (PeekNamedPipe(pipe.get(), nullptr, 0, nullptr, nullptr, nullptr)) {
         REQUIRE(GetTickCount64() < deadline);
         Sleep(10);
     }
-    const auto error = GetLastError();
-    REQUIRE((error == ERROR_BROKEN_PIPE || error == ERROR_NO_DATA));
-    CHECK(dock.connect().restart_arguments().empty());
+    CHECK(dock.open_session().restart_arguments().empty());
 }
 
 TEST_CASE("Instance services validate the configured reply before accepting requests", "[instance-pipe]") {

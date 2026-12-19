@@ -1072,15 +1072,19 @@ if ([LauncherSetup.DeploymentFixture]::CreateSymbolicLinkW($linkCandidate, 'Laun
 }
 
 $retired = Join-Path $run 'obsolete stock demos'
+# Use the exact historical files from 1f5a869. Today's examples can change
+# without expanding the set of files the installer is allowed to delete.
+$stockDemos = Join-Path $PSScriptRoot 'fixtures\obsolete-demos'
 $retiredWrapper = Join-Path $retired 'examples\demo_many_colors.cmd'
-WriteText $retiredWrapper ([IO.File]::ReadAllText((Join-Path $PackageDirectory 'examples\demo_many_colors.cmd')))
+[void][IO.Directory]::CreateDirectory((Split-Path -Parent $retiredWrapper))
+Copy-Item -LiteralPath (Join-Path $stockDemos 'demo_many_colors.cmd') -Destination $retiredWrapper
 $retiredEdited = Join-Path $retired 'examples\demo_many_colors.toml'
 WriteText $retiredEdited '# Keep my edited demo.'
 $retiredHash = Hash $retiredEdited
 $retiredWarnings = @(Remove-LauncherObsoleteStockDemos -InstallDirectory $retired)
 Check (![IO.File]::Exists($retiredWrapper)) 'A known stock CMD remained after obsolete-demo cleanup.'
 Check ((Hash $retiredEdited) -ceq $retiredHash -and $retiredWarnings.Count -eq 1) 'Obsolete-demo cleanup deleted an edited demo or failed to report its preservation.'
-WriteText $retiredEdited ([IO.File]::ReadAllText((Join-Path $PackageDirectory 'examples\demo_many_colors.toml')))
+Copy-Item -LiteralPath (Join-Path $stockDemos 'demo_many_colors.toml') -Destination $retiredEdited
 $retiredWarnings = @(Remove-LauncherObsoleteStockDemos -InstallDirectory $retired)
 Check (![IO.File]::Exists($retiredEdited) -and !$retiredWarnings.Count) 'A known stock TOML remained after obsolete-demo cleanup.'
 

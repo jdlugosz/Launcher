@@ -2,3 +2,5 @@
 # <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
 
 /build.cmd text eol=crlf
+# Installer cleanup recognizes the original distribution bytes by SHA-256.
+/tests/fixtures/obsolete-demos/* -text

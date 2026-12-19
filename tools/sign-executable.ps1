@@ -59,14 +59,14 @@ try {
     } else {
         $temporary = $entry + '.' + [Guid]::NewGuid().ToString('N') + '.tmp'
         [void][IO.Directory]::CreateDirectory($temporary)
-        $candidate = Join-Path $temporary $name
-        [IO.File]::Copy($sourcePath, $candidate)
-        if ((Get-Sha256 $candidate) -cne $unsignedHash) { throw 'The unsigned executable changed while signing was starting.' }
+        $temporaryExe = Join-Path $temporary $name
+        [IO.File]::Copy($sourcePath, $temporaryExe)
+        if ((Get-Sha256 $temporaryExe) -cne $unsignedHash) { throw 'The unsigned executable changed while signing was starting.' }
         $global:LASTEXITCODE = 0
-        & $Signer $candidate
+        & $Signer $temporaryExe
         if (!$? -or $LASTEXITCODE -ne 0) { throw "Signing failed: $name $Version" }
-        Assert-SignedExecutable $candidate
-        $record = [ordered]@{ Unsigned = $unsignedHash; Signed = Get-Sha256 $candidate }
+        Assert-SignedExecutable $temporaryExe
+        $record = [ordered]@{ Unsigned = $unsignedHash; Signed = Get-Sha256 $temporaryExe }
         [IO.File]::WriteAllText((Join-Path $temporary 'hashes.json'), ($record | ConvertTo-Json))
         [IO.Directory]::Move($temporary, $entry)
         $temporary = $null

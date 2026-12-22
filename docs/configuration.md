@@ -89,7 +89,7 @@ arguments = ['--reuse-window', '--goto', '{file}:{line}:{column}']
 `edit` opens configuration files, available-color reports, Adobe CC lists,
 drawer reports and filesystem error logs. The running dock uses its active profile. A startup
 error about an unknown color uses the editor from the profile being loaded.
-The standalone `--adobe-cc-list` and `--show-all-report` commands and a notification
+The standalone `+adobe-list` and `+show-all --report` commands and a notification
 opened after Launcher exits look for the editor in the existing default
 `Launcher.toml`.
 If that profile is absent or unreadable, Launcher uses the built-in choices.
@@ -126,8 +126,8 @@ you left them. **Restart / Reload** rereads just the selected drawer's files.
 
 ### Find all your drawers
 
-Add `--show-all` to a shortcut to reveal every drawer in this installation.
-Use `--show-all-report` to also open a list of their full TOML paths in the
+Add `+show-all` to a shortcut to reveal every drawer in this installation.
+Use `+show-all --report` to also open a list of their full TOML paths in the
 [preferred editor](#choose-a-preferred-editor). The list identifies the
 editable original even when a drawer is using a recovery copy. Neither
 command opens a new drawer. The [file-location guide](file-locations.md#selecting-and-creating-the-main-configuration)

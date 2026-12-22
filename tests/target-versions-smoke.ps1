@@ -95,7 +95,7 @@ items = [
 ]
 "@
     $versionLog = FixturePath 'target-versions.log'
-    $versionProcess = Start-Process -FilePath $versionLauncher -ArgumentList @('+supervised', '--smoke-test', '--config', ('"' + $versionConfig + '"')) -WorkingDirectory $versionRun -WindowStyle Hidden -PassThru
+    $versionProcess = Start-Process -FilePath $versionLauncher -ArgumentList @('+supervised', '+smoke-test', '--config', ('"' + $versionConfig + '"')) -WorkingDirectory $versionRun -WindowStyle Hidden -PassThru
     try {
         if (!$versionProcess.WaitForExit(20000)) {
             $versionProcess.Kill(); $versionProcess.WaitForExit()

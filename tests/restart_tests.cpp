@@ -711,7 +711,7 @@ TEST_CASE("Supervised startup rejects malformed arguments without waiting for a 
     const auto executable = test_directory() / L"Launcher.exe";
     // The mode must work even if none of the inherited handles can be parsed.
     for (const auto arguments : {L"--restart-wait invalid", L"--restart-ready", L"--restart-cancel 1",
-                                 L"--unknown --restart-error 1", L"--preview-page --restart-ready 1"}) {
+                                 L"--unknown --restart-error 1", L"--page --restart-ready 1"}) {
         CAPTURE(arguments);
         auto command = probe_argument(executable.native()) + L" +supervised --test-ui " + arguments;
         STARTUPINFOW startup{sizeof(STARTUPINFOW)};
@@ -747,12 +747,16 @@ TEST_CASE("Restart reads one whole message and rejects partial records", "[resta
 TEST_CASE("A supervised parser failure reaches the parent through standard error", "[restart][restart-process]") {
     const auto executable = test_directory() / L"Launcher.exe";
     for (const auto& [options, expected] : {
-            std::pair{L"--unknown", L"Unknown command line option at argument 2."},
-            std::pair{L"--adobe-cc-list-output", L"--adobe-cc-list-output requires an output filename."},
-            std::pair{L"--adobe-cc-list-output --stop", L"--adobe-cc-list-output requires an output filename."},
+            std::pair{L"--unknown", L"Argument 2 is not valid for ordinary dock startup."},
+            std::pair{L"+stop work.toml", L"Argument 3 is not valid for +stop."},
+            std::pair{L"+stop +smoke-test", L"Unexpected mode at argument 3."},
+            std::pair{L"+show-all --page 0", L"Argument 3 is not valid for +show-all."},
+            std::pair{L"+preview", L"+preview requires --output"},
+            std::pair{L"+adobe-list --output", L"--output requires an output filename."},
+            std::pair{L"+adobe-list --output +stop", L"--output requires an output filename."},
             std::pair{L"--config --unknown", L"--config requires a configuration filename."},
-            std::pair{L"--render-preview \"\"", L"--render-preview requires an output filename."},
-            std::pair{L"--preview-page -Embedding", L"--preview-page requires a page number."}}) {
+            std::pair{L"+preview --output \"\"", L"--output requires an output filename."},
+            std::pair{L"+preview --page -Embedding", L"--page requires a page number."}}) {
         CAPTURE(options);
         const auto result = launcher::PendingRestart{}.start(executable, options);
         CHECK_FALSE(result.success);
@@ -1460,7 +1464,7 @@ items = [{{ label = 'Folder', icon = {{ stock = 'folder' }} }}]
     REQUIRE(expanded(original));
     CHECK(IsIconic(independent));
     hide(original);
-    const auto list = L"+supervised --show-all-output " + probe_argument(report.wstring());
+    const auto list = L"+supervised +show-all --output " + probe_argument(report.wstring());
     const auto read_report = [&] {
         std::ifstream stream(report, std::ios::binary);
         REQUIRE(stream);
@@ -1471,7 +1475,7 @@ items = [{{ label = 'Folder', icon = {{ stock = 'folder' }} }}]
     REQUIRE(expanded(independent));
     auto expected = fixture.configuration.native() + L"\r\n" + separate.native() + L"\r\n";
     CHECK(read_report() == "\xEF\xBB\xBF" + std::string(jmd::operator+(jmd::cvt_UTF8{}(expected))));
-    invoke(L"--show-all-report");
+    invoke(L"+show-all --report");
     REQUIRE(WaitForSingleObject(opened.value, 5000) == WAIT_OBJECT_0);
     CHECK(IsIconic(foreign));
     close(outsider, foreign);
@@ -1490,7 +1494,7 @@ items = [{{ label = 'Folder', icon = {{ stock = 'folder' }} }}]
     REQUIRE(expanded(selected));
     CHECK(connect_to(selected).restart_arguments() == named);
     hide(selected);
-    invoke(L"--show-all");
+    invoke(L"+show-all");
     REQUIRE(expanded(selected));
     close(explicit_config, selected);
 

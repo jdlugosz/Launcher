@@ -27,16 +27,8 @@ if not exist "%TEMP%\." (
     exit /b 1
 )
 
-rem --stop checks the full executable path and waits for graceful shutdown.
-for %%C in (Debug Release RelWithDebInfo) do (
-    if exist "%~dp0build\windows-x64\%%C\Launcher.exe" (
-        "%~dp0build\windows-x64\%%C\Launcher.exe" --stop
-        if errorlevel 1 (
-            echo Launcher could not close cleanly. The build has been canceled.
-            exit /b 1
-        )
-    )
-)
+pwsh.exe -NoProfile -File "%~dp0tools\stop-build-launchers.ps1"
+if errorlevel 1 exit /b 1
 
 if not defined VCPKG_ROOT (
     for /f "tokens=2,*" %%A in ('reg query "HKCU\Environment" /v VCPKG_ROOT 2^>nul') do set "VCPKG_ROOT=%%B"

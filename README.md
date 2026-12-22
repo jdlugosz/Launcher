@@ -40,7 +40,7 @@ Extractor. The starter configuration opens the offline documentation from its
 Each configuration gets one drawer in this installation. Starting Launcher
 again opens or reveals the default `Launcher.toml`. To keep a second drawer,
 give a shortcut the path to a different TOML file. To find all your drawers,
-use a shortcut to `Launcher.exe --show-all-report`. It reveals them and opens
+use a shortcut to `Launcher.exe +show-all --report`. It reveals them and opens
 a list of their configuration files. See [choosing a profile](docs/configuration.md#select-a-different-profile).
 
 The starter's **Examples** page includes **Try the many-colors demo**. It opens

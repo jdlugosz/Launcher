@@ -243,7 +243,7 @@ function Stop-LauncherExecutables([string[]] $Paths) {
     }
     foreach ($process in $running) {
         if (!$process.ExecutablePath -or $candidates -notcontains $process.ExecutablePath) { continue }
-        $stopped = Start-Process -FilePath $process.ExecutablePath -ArgumentList '--stop' -WindowStyle Hidden -Wait -PassThru
+        $stopped = Start-Process -FilePath $process.ExecutablePath -ArgumentList '+supervised','+stop' -WindowStyle Hidden -Wait -PassThru
         if ($stopped.ExitCode -ne 0) { throw "Launcher could not close cleanly: $($process.ExecutablePath)" }
     }
 }

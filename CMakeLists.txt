@@ -637,7 +637,7 @@ set(ENV{TMPDIR} "$ENV{TEMP}")
     set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${CMAKE_CURRENT_BINARY_DIR}/launcher-test-temp.cmake")
 
     function(add_launcher_smoke_test name timeout)
-        add_test(NAME "${name}" COMMAND Launcher +supervised --smoke-test ${ARGN})
+        add_test(NAME "${name}" COMMAND Launcher +supervised +smoke-test ${ARGN})
         set_tests_properties("${name}" PROPERTIES
             WORKING_DIRECTORY "$<TARGET_FILE_DIR:Launcher>"
             TIMEOUT "${timeout}"
@@ -812,17 +812,17 @@ set(ENV{TMPDIR} "$ENV{TEMP}")
     add_launcher_smoke_test(Launcher.ThicknessFittingSmoke 10
         --config "${CMAKE_CURRENT_SOURCE_DIR}/tests/thickness-fitting.toml")
     foreach(edge IN ITEMS left right top bottom)
-        add_launcher_smoke_test(Launcher.Scroll-${edge} 45 --preview-edge ${edge}
+        add_launcher_smoke_test(Launcher.Scroll-${edge} 45 --edge ${edge}
             --config "${CMAKE_CURRENT_SOURCE_DIR}/tests/scroll.toml")
         if(edge STREQUAL "right")
             set(orientation_fixture "prism-reversed-right.toml")
         else()
             set(orientation_fixture "prism-reversed-left.toml")
         endif()
-        add_launcher_smoke_test(Launcher.Reversed-${edge} 10 --preview-edge ${edge}
+        add_launcher_smoke_test(Launcher.Reversed-${edge} 10 --edge ${edge}
             --config "${CMAKE_CURRENT_SOURCE_DIR}/tests/${orientation_fixture}")
     endforeach()
-    add_launcher_smoke_test(Launcher.InvalidPreviewEdge 10 --preview-edge diagonal)
+    add_launcher_smoke_test(Launcher.InvalidPreviewEdge 10 --edge diagonal)
     set_tests_properties(Launcher.InvalidPreviewEdge PROPERTIES WILL_FAIL TRUE)
     find_program(LAUNCHER_TEST_POWERSHELL NAMES powershell.exe REQUIRED)
     if(LAUNCHER_VERSION_TEST_HOOKS)

@@ -182,12 +182,12 @@ struct StartupPaths {
 int show_all(const Arguments& arguments, const std::filesystem::path& installation)
 {
     const auto drawers = launcher::reveal_all_drawers(launcher::StartupMutex(installation));
-    if (arguments.show_all_report) {
+    if (arguments.show_all_report || !arguments.output.empty()) {
         std::u8string report;
         for (const auto& path : drawers.paths)  report += utf8(path) + u8"\r\n";
         if (drawers.unavailable)  report += u8"Some Launcher drawers did not respond.\r\n";
         if (report.empty())  report = u8"No Launcher drawers are running.\r\n";
-        publish_report(report, arguments.show_all_output);
+        publish_report(report, arguments.output);
     }
     if (drawers.unavailable)  throw std::runtime_error("Some Launcher drawers did not respond.");
     return 0;
@@ -294,7 +294,7 @@ int LauncherApplication::run_requested_mode(const Arguments& arguments)
     if (arguments.operation() == Operation::notification)  return activate_filesystem_notification();
 
     const jmd::ComApartment com(COINIT_APARTMENTTHREADED);
-    if (arguments.operation() == Operation::list_adobe_cc)  return list_adobe_cc(arguments.adobe_cc_output);
+    if (arguments.operation() == Operation::list_adobe_cc)  return list_adobe_cc(arguments.output);
 
     const auto executable = jmd::module_filename();
     if (arguments.operation() == Operation::stop) {
@@ -306,9 +306,9 @@ int LauncherApplication::run_requested_mode(const Arguments& arguments)
         throw std::runtime_error("Windows COM initialization failed.");
     }
     if (arguments.operation() == Operation::show_all)  return show_all(arguments, executable.parent_path());
-    // Smoke tests use the same disposable directory for logs and profile
-    // lookup. Test UI can still open a real profile for interactive debugging.
-    const StartupPaths paths{executable, arguments.smoke_test ? initial_log().file.parent_path() : user_data_directory()};
+    // Smoke tests and isolated previews share a disposable directory for logs
+    // and profile lookup. Test UI can still open a real profile for debugging.
+    const StartupPaths paths{executable, arguments.isolated ? initial_log().file.parent_path() : user_data_directory()};
     return run_dock(arguments, paths);
 }
 
@@ -339,7 +339,7 @@ const LogDestination& LauncherApplication::initial_log()
         return initial_log_;
     }
 #endif
-    if (kScenarioBuild || arguments_.smoke_test || arguments_.test_ui) {
+    if (kScenarioBuild || arguments_.isolated || arguments_.test_ui) {
         if (const auto directory = test_directory_override(L"LAUNCHER_TEST_LOG_DIRECTORY")) {
             initial_log_ = {*directory / L"launcher.log", true};
         } else {
@@ -369,7 +369,7 @@ int LauncherApplication::run_dock(
         );
     initialize_window(window, arguments);
     if (arguments.operation() == Operation::preview) {
-        return SUCCEEDED(window.render_preview(arguments.preview, arguments.preview_page.value_or(0))) ? 0 : 1;
+        return SUCCEEDED(window.render_preview(arguments.output, arguments.preview_page)) ? 0 : 1;
     }
     if (arguments.operation() == Operation::smoke_test)  return SUCCEEDED(window.smoke_test()) ? 0 : 1;
 

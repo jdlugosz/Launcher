@@ -24,18 +24,21 @@ class Arguments final {
     using Argv = std::span<const wchar_t* const>;
     using Options = std::ranges::subrange<Argv::iterator>;
 
-    void read_launch_mode(Options& remaining);
+    void read_supervision(Options& remaining);
     static std::wstring_view require_operand(Options& remaining, std::string_view expected);
-    struct Requests;
-    Requests parse_options(Options options);
-    Operation select_operation(const Requests& requests) const;
+    bool read_option(Operation operation, Options& remaining);
+    bool read_test_ui(std::wstring_view option);
+    bool read_output(Options& remaining);
+    bool read_render_option(Options& remaining);
+    bool read_profile_option(Options& remaining);
+    void validate(Operation operation) const;
 
     Operation operation_ = Operation::dock;
     bool supervised_ = false;
 
 public:
-    // argv includes the executable. Only the launch mode takes effect
-    // before validation succeeds. All retained values are owned.
+    // argv includes the executable. Supervision applies even to parse errors.
+    // Commit the operation only after validating the entire command line.
     void read_command_line(Argv argv);
     [[nodiscard]] Operation operation() const noexcept { return operation_; }
     [[nodiscard]] bool offscreen() const noexcept { return operation_ == Operation::preview || operation_ == Operation::smoke_test; }
@@ -45,16 +48,14 @@ public:
     void startup_completed() noexcept { supervised_ = false; }
 
     bool show_all_report = false;
-    std::filesystem::path show_all_output;
-    bool smoke_test = false; // Also isolates files when rendering a preview.
+    bool isolated = false;
     bool test_ui = false;
     bool color_demo = false;
-    std::filesystem::path adobe_cc_output;
+    std::filesystem::path output;
     std::uintptr_t wait_before_reveal = 0;
     std::filesystem::path config;
     std::filesystem::path scenario;
-    std::filesystem::path preview;
-    std::optional<std::size_t> preview_page;
+    std::size_t preview_page = 0;
     std::optional<launcher::Edge> preview_edge;
 };
 

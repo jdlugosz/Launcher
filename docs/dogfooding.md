@@ -134,7 +134,7 @@ process over its [instance pipe](windows-relaunch.md#contacting-a-running-dock).
 The returned `Recovered` flag identifies a dock using its last working copy.
 `Close()` ends the query and leaves the drawer running. Always dispose the
 local handles, including on failure. For an interactive check that also
-reveals every drawer, use `Launcher.exe --show-all-report`.
+reveals every drawer, use `Launcher.exe +show-all --report`.
 
 ```powershell
 foreach ($entry in Read-DogfoodInstances) {

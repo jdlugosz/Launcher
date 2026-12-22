@@ -122,7 +122,7 @@ milestone sections below record decisions from earlier implementations.
   remains a future enhancement; current dispatch chooses the newest executable.
   A successful catalog with unmatched configured Adobe targets opens a temporary
   commented, pasteable Adobe tab in the profile's editor once per unmatched target/session.
-  `--adobe-cc-list` opens that report on demand; `--adobe-cc-list-output <file>`
+  `+adobe-list` opens that report on demand; `+adobe-list --output <file>`
   exports it without opening an editor or loading a configuration.
   `root_path` on an Adobe item accepts a directory or list of directories, adding
   per-product search hints to the automatic roots. Cache keys distinguish these

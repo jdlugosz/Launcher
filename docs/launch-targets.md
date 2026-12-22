@@ -363,8 +363,8 @@ a dock, use either command below. The first opens the ready-to-paste tab in
 the default profile's editor. The second writes it to a file without opening it.
 
 ```cmd
-Launcher.exe --adobe-cc-list
-Launcher.exe --adobe-cc-list-output "D:\AdobeCC.toml"
+Launcher.exe +adobe-list
+Launcher.exe +adobe-list --output "D:\AdobeCC.toml"
 ```
 
 The source checkout includes an [Adobe configuration example](../examples/Adobe-CC.toml)

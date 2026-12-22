@@ -56,7 +56,7 @@ Multiple newly observed faults in one collection batch share one notification re
 
 Activation validates the application identity and an absolute filesystem-journal path, then stores that path in an owned bounded inbox. It signals its activation Event and, while the dock runs, a duplicated completion Event. The callback retains no Window pointer. The UI drains the inbox. A worker opens the journal using its own copy of the active profile's editor settings and configuration directory.
 
-After Launcher exits, COM can start the executable with `--notification-activated` and its appended `-Embedding` argument. This startup mode registers and pumps its activator immediately. Once COM supplies a validated journal path, Launcher checks the existing default profile for an editor. It can open the journal without a usable profile, a scenario fixture or another dock.
+After Launcher exits, COM can start the executable with `+notification-activated` and its appended `-Embedding` argument. This startup mode registers and pumps its activator immediately. Once COM supplies a validated journal path, Launcher checks the existing default profile for an editor. It can open the journal without a usable profile, a scenario fixture or another dock.
 
 @source src/app_notification.cpp | HRESULT AppNotification::register_server(
 @source src/app_notification.cpp | HRESULT AppNotification::show(

@@ -407,7 +407,7 @@ file = "native.log"
         Check ($restoredPlan.Count -eq 2 -and (($restoredPlan.Arguments | Sort-Object) -join '|') -ceq
             (($expectedArguments | Sort-Object) -join '|')) 'Each relaunched instance must report the same persistent options as before shutdown.'
         # The executable path belongs exclusively to this disposable fixture.
-        $stop = Start-Process -FilePath $nativeExe -ArgumentList '--stop','--test-ui' -WindowStyle Hidden -PassThru
+        $stop = Start-Process -FilePath $nativeExe -ArgumentList '+supervised','+stop','--test-ui' -WindowStyle Hidden -PassThru
         try {
             Check ($stop.WaitForExit(15000) -and $stop.ExitCode -eq 0) 'The native stop command failed.'
             foreach ($owned in $restoredProcesses) {

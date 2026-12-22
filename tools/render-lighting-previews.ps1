@@ -35,9 +35,9 @@ foreach ($previewEdge in $Edges) {
         # Pass the original configuration: relative icons and adjacent color
         # files retain their normal meaning. The native override only changes
         # the in-memory edge; no configuration or runtime file is rewritten.
-        $previewArguments = @('--config', ('"' + $previewConfiguration + '"'),
-            '--preview-edge', $previewEdge, '--preview-page', $previewPage,
-            '--render-preview', ('"' + $previewPng + '"'))
+        $previewArguments = @('+supervised', '+preview', '--config', ('"' + $previewConfiguration + '"'),
+            '--edge', $previewEdge, '--page', $previewPage,
+            '--output', ('"' + $previewPng + '"'))
         $previewProcess = Start-Process -FilePath $previewExecutable -ArgumentList $previewArguments -WindowStyle Hidden -Wait -PassThru
         if ($previewProcess.ExitCode -ne 0) { throw "Preview failed: $previewEdge/page$previewPage" }
         Write-Output $previewPng

@@ -17,11 +17,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Launcher CMake configuration failed.' }
     }
     if ($Action -eq 'Build') {
-        $launcherOutput = Join-Path $launcherProject 'build\windows-x64\Release\Launcher.exe'
-        if (Test-Path -LiteralPath $launcherOutput) {
-            $launcherStop = Start-Process -FilePath $launcherOutput -ArgumentList '--stop' -WindowStyle Hidden -Wait -PassThru
-            if ($launcherStop.ExitCode -ne 0) { throw 'The build-directory Launcher could not close cleanly.' }
-        }
+        & (Join-Path $PSScriptRoot 'stop-build-launchers.ps1') -Configuration Release
         & cmake.exe --build --preset release --target Launcher
         if ($LASTEXITCODE -ne 0) { throw 'Launcher Release build failed.' }
         Write-Host 'Release application built. Tests and WIP installation are separate actions.'

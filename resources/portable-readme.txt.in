@@ -40,7 +40,7 @@ Launcher.default.toml to Launcher.toml beside the versioned EXE before starting.
 Otherwise the AppData profile is used when no adjacent Launcher.toml exists.
 Opening the same TOML again reveals its drawer, even after Hide. To open
 a second drawer, give the executable a different TOML filename. Add
---show-all-report to a shortcut to reveal every drawer in this installation
++show-all --report to a shortcut to reveal every drawer in this installation
 and open a list of their editable files in the preferred editor.
 
 Save the active TOML to reload it automatically. With auto_reload = false,

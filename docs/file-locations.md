@@ -107,12 +107,12 @@ the default lookup follow the same rule, even for two hard links to one
 file. Other drawers keep their current visibility. A second configuration
 opens a separate drawer.
 
-- `Launcher.exe --show-all` reveals every drawer in this installation.
-- `Launcher.exe --show-all-report` also opens a temporary list of their full
+- `Launcher.exe +show-all` reveals every drawer in this installation.
+- `Launcher.exe +show-all --report` also opens a temporary list of their full
   configuration filenames in the [default profile's preferred editor](configuration.md#choose-a-preferred-editor).
   The built-in choices are registered Notepad++ followed by Windows Notepad.
   A recovered drawer lists its editable original.
-- `Launcher.exe +supervised --show-all-output "C:\Temp\drawers.txt"` writes
+- `Launcher.exe +supervised +show-all --output "C:\Temp\drawers.txt"` writes
   the same UTF-8 report to the specified file without opening an editor.
   The file is overwritten. Use a separate output filename.
 

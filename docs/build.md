@@ -242,7 +242,7 @@ test project. The version-scenario preset is separate and uses an instrumented
 executable.
 
 - Launcher calls its native integration checks **smoke tests**.
-  `Launcher.exe +supervised --smoke-test --config <path>` initializes and draws a dock,
+  `Launcher.exe +supervised +smoke-test --config <path>` initializes and draws a dock,
   then checks native geometry, icons, tooltips, input handling, tab selection,
   and drawing recovery. CTest runs it against dedicated or generated TOML
   fixtures and the repository's starter, examples, and color demo. These
@@ -263,7 +263,7 @@ executable.
   `<build>/test-logs/<configuration>/<test>/launcher.log`. Scripted cases
   that supply their own diagnostic filename keep their logs beside their
   generated fixtures. Smoke tests also use a separate settings fallback
-  directory. For a standalone `--smoke-test` run, set
+  directory. For a standalone `+smoke-test` run, set
   `LAUNCHER_TEST_LOG_DIRECTORY` to an absolute output directory to choose
   the log explicitly. Without a configured log, a standalone run uses a
   per-process directory under `%TEMP%\Launcher-test-logs`.
@@ -275,7 +275,7 @@ executable.
 ### Interactive probes
 
 - `Launcher.exe --test-ui` gives the window a taskbar entry for automation and
-  logs event counts after five seconds and on exit. `Launcher.exe --stop`
+  logs event counts after five seconds and on exit. `Launcher.exe +stop`
   closes running copies from the same executable path. The test UI, version
   scenarios, smoke tests and previews bypass normal profile matching.
 - `LauncherFullscreenProbe.exe --display primary --duration-ms 2000` creates a

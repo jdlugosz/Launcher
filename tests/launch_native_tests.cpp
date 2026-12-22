@@ -388,7 +388,7 @@ TEST_CASE("An early failure without a supervisor pipe opens the fallback log", "
     Fixture fixture;
     TemporaryEnvironment logs(L"LAUNCHER_TEST_LOG_DIRECTORY", fixture.directory().native());
     const auto executable = test_executable_directory() / L"Launcher.exe";
-    std::wstring command = L"Launcher.exe +supervised --smoke-test --adobe-cc-list-output --stop";
+    std::wstring command = L"Launcher.exe +supervised +preview --isolated --output +stop";
     STARTUPINFOW startup{sizeof(STARTUPINFOW)};
     PROCESS_INFORMATION process{};
     REQUIRE(CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE,
@@ -401,8 +401,8 @@ TEST_CASE("An early failure without a supervisor pipe opens the fallback log", "
     std::ifstream input(fixture.path(L"launcher.log"), std::ios::binary);
     REQUIRE(input);
     const std::string text{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
-    CHECK(text.contains("Fatal: --adobe-cc-list-output requires an output filename."));
-    CHECK_FALSE(fs::exists(fixture.path(L"--stop")));
+    CHECK(text.contains("Fatal: --output requires an output filename."));
+    CHECK_FALSE(fs::exists(fixture.path(L"+stop")));
 }
 
 TEST_CASE("Ordinal comparisons respect view boundaries and embedded NULs", "[launch][native]") {

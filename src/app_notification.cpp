@@ -190,7 +190,7 @@ HRESULT AppNotification::register_server(const std::filesystem::path& executable
         const std::wstring clsid_text = test_identity ? test_clsid : normal_clsid;
         CLSID clsid{};
         check_hresult(CLSIDFromString(clsid_text.c_str(), &clsid));
-        const std::wstring server = L"\"" + executable.native() + L"\" --notification-activated";
+        const std::wstring server = L"\"" + executable.native() + L"\" +notification-activated";
         if (server.size() >= 32767) { return E_INVALIDARG; }
         // Microsoft desktop notification compatibility registration uses these
         // per-user keys; no Start-menu shortcut or package identity is required.

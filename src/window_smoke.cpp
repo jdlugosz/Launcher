@@ -27,7 +27,7 @@ namespace launcher::app {
 
 namespace {
 
-// Used only by --smoke-test. Inspect the face chosen by actual text layout,
+// Used only by +smoke-test. Inspect the face chosen by actual text layout,
 // rather than merely trusting the requested format's automatic-axis flag.
 class FontAxisInspector final : public IDWriteTextRenderer {
 public:

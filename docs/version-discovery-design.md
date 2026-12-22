@@ -1263,7 +1263,7 @@ COM activation validates the app identity and journal argument, then stores the
 path in an owned, bounded inbox. It retains no Window pointer and signals its
 activation event plus the duplicated shared completion event while the dock is
 running. Collection opens the journal in the active profile's editor on a
-registered STA worker. Cold `--notification-activated` startup handles COM's
+registered STA worker. Cold `+notification-activated` startup handles COM's
 appended `-Embedding` argument and registers/pumps its activator before loading
 configuration or requiring any scenario fixture. Once a validated journal arrives,
 it reads editor settings from the existing default profile when available.

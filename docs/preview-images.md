@@ -124,12 +124,14 @@ The corresponding native command is:
 
 ```powershell
 & .\build\windows-x64\Release\Launcher.exe `
-    --config (Resolve-Path .\examples\preview.toml).Path `
-    --preview-edge left --preview-page 1 `
-    --render-preview .\build\prism-left.png
+    +preview --config (Resolve-Path .\examples\preview.toml).Path `
+    --edge left --page 1 `
+    --output .\build\prism-left.png
 ```
 
-`--preview-edge` only applies with export or smoke mode. To start Launcher
+`--edge` applies to `+preview` and `+smoke-test`. Only `+preview` accepts
+`--page` and requires an output path. Add `--isolated` to give a preview the
+disposable log and profile lookup directory used by smoke tests. To start Launcher
 interactively for development, see
 [Use an installed development build](dogfooding.md#use-an-installed-development-build).
 

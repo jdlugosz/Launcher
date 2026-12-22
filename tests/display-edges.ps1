@@ -42,7 +42,7 @@ foreach ($displayScreen in $displayScreens) {
         $displayText += "`n[logging]`nfile = 'display-$displayIndex-$displayEdge.log'`n"
         [IO.File]::WriteAllText($displayConfig, $displayText, [Text.UTF8Encoding]::new($false))
         $displayProcess = Start-Process -FilePath $displayLauncher -ArgumentList @(
-            '+supervised', '--smoke-test', '--config', ('"' + $displayConfig + '"')) -WindowStyle Hidden -PassThru
+            '+supervised', '+smoke-test', '--config', ('"' + $displayConfig + '"')) -WindowStyle Hidden -PassThru
         try {
             if (!$displayProcess.WaitForExit(10000)) {
                 $displayProcess.Kill()

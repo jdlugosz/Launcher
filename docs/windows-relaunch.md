@@ -69,7 +69,7 @@ protocol uses a separate pipe and has no such command.
 
 A controller must wait for the pinned process to exit before replacing its
 files, even after `closing`. If a reply is lost, check the process before
-deciding what closed. `Launcher --stop` targets docks running from that
+deciding what closed. `Launcher +stop` targets docks running from that
 same executable path. Ordinary Setup and maintenance use the pipe too.
 Elevated maintenance can run under another logon. It sends `WM_CLOSE` directly
 to each reverified window and waits for exit. It never requests profile
@@ -121,44 +121,57 @@ replacement is ready and the running dock has committed the handoff.
 
 ## Launch mode and early errors
 
-Only the first argument after the executable can select a launch mode. A
-leading `+` reserves that argument for a mode name. The only defined name is
-`supervised`. Launcher consumes `+supervised` before reading the ordinary
-arguments. The marker is local to this launch and never goes in a saved
-restart string. Use `.\+work.toml` or `--config +work.toml` for a profile
-whose name begins with a plus sign.
+The command line has three parts, in order.
 
-An ordinary command line error gets a message box, even if the command
-included `--smoke-test` or another unattended operation. A required operand
-must be nonempty and cannot begin with `--` or be `-Embedding`. Use an explicit
-path such as `.\--stop` for a literal filename. Valid unattended commands
-retain their usual behavior.
+```text
+Launcher.exe [+supervised] [+operation] [options and profile]
+```
+
+Only the first argument can select supervision. It routes errors to the
+caller even if parsing later fails. An ordinary malformed command line gets
+a message box, even for an otherwise unattended operation. A restarting
+parent can supply `+supervised(0x...)` to delay a dock's reveal until it exits.
+
+An operation must precede its options. Omitting it selects ordinary dock
+startup. A bare filename such as `stop` names a profile. Only `+stop` requests
+shutdown. Use a path such as `.\+work.toml` or `.\--stop` to name a file that
+looks like an operation or switch, including after `--config` or `--output`.
 
 ### Operation selection
 
-[Arguments](../src/arguments.cpp) selects the operation after consuming
-the operands. A leading `+supervised` controls reporting independently.
-Use one operation per invocation. Launcher reserves the process handle in
-`+supervised(0x...)` for a delayed reveal.
+[Arguments](../src/arguments.cpp) validates the entire command before
+dispatch. A second operation, unknown switch or option from another
+operation is an error. The former operation switches such as `--stop` and
+`--render-preview` have been retired. Update existing shortcuts and scripts.
 
-| Request | Effect |
+| Operation | Options and effect |
 | --- | --- |
-| No filename, a positional filename, or `--config <file>` | Resolve a profile and start or reveal its drawer. |
-| `--color-demo` | Resolve the many-colors demo through the [demo file policy](file-locations.md#file-operations-and-exact-destinations). |
-| `--show-all` | Reveal every participating drawer in this installation, user account and session. |
-| `--show-all-report` | Also open a temporary list of the editable filenames in the default profile's preferred editor. |
-| `--show-all-output <file>` | Reveal the drawers and overwrite the selected output file with the UTF-8 list. No editor opens. |
-| `--stop` | Request shutdown of running drawers at the same executable path and wait for exit. |
-| `--adobe-cc-list` or `--adobe-cc-list-output <file>` | Open or save the [Adobe CC report](launch-targets.md#adobe-creative-cloud). |
-| `--render-preview <file>` | Render a [preview](preview-images.md) and exit. Page indices start at zero. |
-| `--smoke-test` | Run the [native checks](build.md#automated-checks) and exit. |
-| `--notification-activated` | Run the COM notification activator. Windows can append `-Embedding`. |
+| Ordinary dock (no operation) | Start or reveal a drawer. Accepts a profile and `--test-ui`. |
+| `+stop` | Shut down every drawer at the same executable path and wait for exit. Accepts `--test-ui` for test logging. A profile is an error. |
+| `+show-all` | Reveal all participating drawers for this installation, user and session. Add `--report` to open a list of editable filenames in the preferred editor or `--output <file>` to save it as UTF-8. These two options are mutually exclusive. |
+| `+adobe-list` | Open the [Adobe CC report](launch-targets.md#adobe-creative-cloud) in the editor, or use `--output <file>` to save it. |
+| `+preview` | Render a [preview](preview-images.md) and exit. Requires `--output <file>`. Accepts a profile, `--edge`, zero-based `--page` (default 0), and `--isolated` for disposable log and profile lookup directories. |
+| `+smoke-test` | Run the [native checks](build.md#automated-checks) with disposable storage and exit. Accepts a profile, `--edge` and `--test-ui`. |
+| `+notification-activated` | Run the COM notification activator. Windows can append `-Embedding`. |
 
-`--test-ui` is a dock modifier for automation. The instrumented executable
-also accepts [version scenarios](../tests/version-scenarios.md). Neither
-participates in normal drawer discovery. A monitored update or restart
-requires a regular dock. Standalone scripts can use `+supervised` without a
-protocol pipe, for example to write a drawer list without error dialogs.
+Supply one profile as a bare filename, `--config <file>`, or
+[`--color-demo`](file-locations.md#file-operations-and-exact-destinations).
+Omit it to use normal lookup. The last valid `--edge`, `--page` or `--output`
+wins. Every occurrence needs a valid operand. Repeating a flag has no
+additional effect. The edge names are `top`, `right`, `bottom` and `left`.
+
+```text
+Launcher.exe work.toml
+Launcher.exe +show-all --report
+Launcher.exe +supervised +preview work.toml --edge left --page 1 --output left.png
+Launcher.exe +supervised +adobe-list --output AdobeCC.toml
+```
+
+The instrumented dock requires [`--version-scenario`](../tests/version-scenarios.md)
+and an explicit configuration, both absolute paths. Test UI and scenario
+docks stay out of ordinary discovery. A monitored update or restart
+requires a regular dock. Standalone scripts can use `+supervised` without
+a protocol pipe to suppress error dialogs.
 
 ### Supervised protocol 2
 
@@ -281,7 +294,7 @@ launch is removed from the pending list so retrying Finish after another launch
 fails cannot duplicate it.
 
 Source and selected-destination processes remain the only affected instances;
-other installations and portable copies are not closed. `Launcher.exe --stop`
+other installations and portable copies are not closed. `Launcher.exe +stop`
 continues to close every matching instance from its own executable path and
 does not select instances by configuration.
 

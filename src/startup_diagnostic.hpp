@@ -12,12 +12,13 @@
 
 namespace launcher {
 
-// One UTF-16LE message with a kind, optional named metadata and a terminal
-// details field. Everything after its label is display text, including LFs.
-// Views borrow their input. No allocation is needed even on the fatal path.
+// Supervised protocol 2. The wire buffer holds one UTF-8 message. Decoded
+// field views borrow the caller's UTF-16 buffer, even for multiline details.
+// Neither direction needs an allocation on the fatal path.
 struct StartupDiagnostic final {
     static constexpr auto byte_limit = 4096;
-    using Buffer = std::array<wchar_t, byte_limit / sizeof(wchar_t)>;
+    using Buffer = std::array<char8_t, byte_limit>;
+    using TextBuffer = std::array<wchar_t, byte_limit>; // ASCII is the worst case.
     static constexpr auto fallback = L"Launcher could not report the error details.";
 
     bool settings;
@@ -26,8 +27,8 @@ struct StartupDiagnostic final {
     std::uint32_t line = 0;
     std::uint32_t column = 0;
 
-    [[nodiscard]] std::wstring_view encode(Buffer& buffer) const noexcept;
-    [[nodiscard]] static std::optional<StartupDiagnostic> decode(std::wstring_view message) noexcept;
+    [[nodiscard]] std::u8string_view encode(Buffer& buffer) const noexcept;
+    [[nodiscard]] static std::optional<StartupDiagnostic> decode(std::u8string_view bytes, TextBuffer& storage) noexcept;
 };
 
 } // namespace launcher

@@ -34,6 +34,7 @@ import jmd.pipe;
 #include "../src/startup_handoff.hpp"
 #include "../src/startup_diagnostic.hpp"
 #include "launcher/settings.hpp"
+#include "launcher/jmd_text.hpp"
 #include "launcher/instance_pipe.hpp"
 #include "win32/command_argument.hpp"
 
@@ -83,29 +84,29 @@ bool closed(std::uintptr_t handle) {
         GetLastError() == ERROR_INVALID_HANDLE;
 }
 
-bool send(HANDLE pipe, std::wstring_view command) {
-    const auto bytes = static_cast<DWORD>(command.size() * sizeof(wchar_t));
+bool send(HANDLE pipe, std::u8string_view command) {
+    const auto bytes = static_cast<DWORD>(command.size());
     DWORD count = 0;
     return WriteFile(pipe, command.data(), bytes, &count, nullptr) && count == bytes;
 }
 
-std::wstring receive(HANDLE pipe, DWORD timeout = 5000) {
+std::u8string receive(HANDLE pipe, DWORD timeout = 5000) {
     const auto deadline = GetTickCount64() + timeout;
     DWORD available = 0;
     while (PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr) && !available) {
         if (GetTickCount64() >= deadline)  return {};
         Sleep(5);
     }
-    wchar_t message[2048];
+    char8_t message[4096];
     DWORD count = 0;
-    if (!available || !ReadFile(pipe, message, sizeof(message), &count, nullptr) || count % sizeof(wchar_t))  return {};
-    return {message, count / sizeof(wchar_t)};
+    if (!available || !ReadFile(pipe, message, sizeof(message), &count, nullptr))  return {};
+    return {message, count};
 }
 
 struct HandoffChannels final {
     jmd::OwnedHandle child, controller;
 
-    explicit HandoffChannels(std::wstring_view request) {
+    explicit HandoffChannels(std::u8string_view request) {
         jmd::Pipewright pipe(L"LauncherHandoffTest");
         pipe.Bob.overlapped(false);
         std::tie(child, controller) = pipe();
@@ -228,7 +229,7 @@ struct UpdateStartupSession final {
         channel = std::move(parent);
         auto command = probe_argument(executable.wstring()) + L" +supervised";
         if (!configuration.empty()) { command += L" --test-ui --config " + probe_argument(configuration.wstring()); }
-        REQUIRE(send(channel.get(), L"monitor"));
+        REQUIRE(send(channel.get(), u8"monitor"));
         SIZE_T bytes = 0;
         InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
         REQUIRE(bytes > 0);
@@ -441,10 +442,11 @@ TEST_CASE("Restart rejects invalid handoffs and missing executables", "[restart]
 TEST_CASE("Startup diagnostics keep metadata out of multiline display text", "[restart]") {
     using Message = launcher::StartupDiagnostic;
     Message::Buffer buffer;
-    const Message settings{true, L"Invalid TOML.\nSettings file: sample", L"D:\\Work\\Launcher.toml", 7, 12};
+    Message::TextBuffer storage;
+    const Message settings{true, L"Invalid TOML. 🛠\nSettings file: sample", L"D:\\資料\\Launcher.toml", 7, 12};
     const auto text = settings.encode(buffer);
-    REQUIRE(text == L"settings\nsource: D:\\Work\\Launcher.toml\nposition: 7:12\ndetails: Invalid TOML.\nSettings file: sample");
-    const auto parsed = Message::decode(text);
+    REQUIRE(text == u8"settings\nsource: D:\\資料\\Launcher.toml\nposition: 7:12\ndetails: Invalid TOML. 🛠\nSettings file: sample");
+    const auto parsed = Message::decode(text, storage);
     REQUIRE(parsed);
     CHECK(parsed->settings);
     CHECK(parsed->source == settings.source);
@@ -453,31 +455,37 @@ TEST_CASE("Startup diagnostics keep metadata out of multiline display text", "[r
     CHECK(parsed->detail == settings.detail);
 
     const auto extended = Message::decode(
-        L"settings\nposition: 3:8\nextra: metadata\nsource: D:\\dir\\test.toml\ndetails: bad\nsource: C:\\other");
+        u8"settings\nposition: 3:8\nextra: metadata\nsource: D:\\dir\\test.toml\ndetails: bad\nsource: C:\\other", storage);
     REQUIRE(extended);
     CHECK(extended->line == 3);
     CHECK(extended->source == L"D:\\dir\\test.toml");
     CHECK(extended->detail == L"bad\nsource: C:\\other");
 
-    for (auto bad : {L"startup\ndetails: ", L"startup\nsource: x\ndetails: x",
-            L"settings\nsource: \nsource: D:\\test.toml\ndetails: bad",
-            L"settings\nposition: 1:1\nposition: 1:2\ndetails: bad",
-            L"settings\nreport: x\ndetails: bad", L"settings\nsource: x", L"startup\nmalformed\ndetails: bad",
-            L"", L"startup\nlegacy", L"unknown\n\n\n\nError", L"startup\n\n\n\n",
-            L"\ufeffstartup\n\n\n\nError", L"startup\nD:\\file.toml\n\n\nError", L"startup\n\n7:12\n\nError"}) {
-        CHECK_FALSE(Message::decode(bad));
+    for (auto bad : {u8"startup\ndetails: ", u8"startup\nsource: x\ndetails: x",
+            u8"settings\nsource: \nsource: D:\\test.toml\ndetails: bad",
+            u8"settings\nposition: 1:1\nposition: 1:2\ndetails: bad",
+            u8"settings\nreport: x\ndetails: bad", u8"settings\nsource: x", u8"startup\nmalformed\ndetails: bad",
+            u8"", u8"startup\nlegacy", u8"unknown\n\n\n\nError", u8"startup\n\n\n\n",
+            u8"\ufeffstartup\ndetails: Error", u8"startup\nD:\\file.toml\n\n\nError", u8"startup\n\n7:12\n\nError"}) {
+        CHECK_FALSE(Message::decode(bad, storage));
+    }
+    for (const auto& bad : {std::u8string{0}, std::u8string{0xed, 0xa0, 0x80}, std::u8string{0xc0, 0x80},
+                           std::u8string{0xf0, 0x9f, 0x98}, std::u8string{0xff}}) {
+        CHECK_FALSE(Message::decode(u8"startup\ndetails: bad" + bad, storage));
+        CHECK_FALSE(Message::decode(u8"settings\nextra: " + bad + u8"\ndetails: bad", storage));
     }
     for (auto invalid : {wchar_t(0), wchar_t(0xd800), wchar_t(0xdc00)}) {
-        const std::wstring malformed = std::wstring(L"startup\ndetails: bad") + invalid;
-        CHECK_FALSE(Message::decode(malformed));
-        auto safe = Message::decode(Message{true, malformed}.encode(buffer));
+        const std::wstring malformed = std::wstring(L"bad") + invalid;
+        auto safe = Message::decode(Message{true, malformed}.encode(buffer), storage);
         REQUIRE(safe);
         CHECK(safe->settings);
         CHECK(safe->detail == Message::fallback);
+        const auto path = L"D:\\" + malformed;
+        CHECK(Message{true, L"Error", path, 1, 2}.encode(buffer) == u8"settings\ndetails: Error");
     }
-    for (auto bad : {L"", L"01:2", L"1:0", L"1:-7", L"7:2147483648", L"7:2:3"}) {
-        const auto record = std::wstring(L"settings\nsource: D:\\file.toml\nposition: ") + bad + L"\ndetails: Error";
-        auto file = Message::decode(record);
+    for (auto bad : {u8"", u8"01:2", u8"1:0", u8"1:-7", u8"7:2147483648", u8"7:2:3"}) {
+        const auto record = std::u8string(u8"settings\nsource: D:\\file.toml\nposition: ") + bad + u8"\ndetails: Error";
+        auto file = Message::decode(record, storage);
         REQUIRE(file);
         CHECK(file->source == L"D:\\file.toml");
         CHECK(file->line == 0);
@@ -485,36 +493,54 @@ TEST_CASE("Startup diagnostics keep metadata out of multiline display text", "[r
     }
 }
 
-TEST_CASE("Startup diagnostics fit a single message without splitting paths or surrogate pairs", "[restart]") {
+TEST_CASE("Startup diagnostics fit a single UTF-8 message without splitting paths or characters", "[restart]") {
     using Message = launcher::StartupDiagnostic;
+    using namespace std::literals;
     Message::Buffer buffer;
+    Message::TextBuffer storage;
     std::wstring path = L"D:\\";
     path.resize(32760, L'p');
     const auto summary = Message{true, L"Invalid TOML.", path, 1, 1}.encode(buffer);
-    CHECK(summary == L"settings\ndetails: Invalid TOML.");
-    path.resize(buffer.size() - 512 - std::wstring_view(L"settings\nsource: \ndetails: ").size());
-    const std::wstring long_detail(2500, L'x');
+    CHECK(summary == u8"settings\ndetails: Invalid TOML.");
+    path.resize(buffer.size() - 512 - u8"settings\nsource: \ndetails: "sv.size());
+    const std::wstring long_detail(4096, L'x');
     const auto large = Message{true, long_detail, path, 1, 1}.encode(buffer);
     REQUIRE(large.size() == buffer.size());
-    const auto parsed = Message::decode(large);
+    const auto parsed = Message::decode(large, storage);
     REQUIRE(parsed);
     CHECK(parsed->source == path);
     CHECK(parsed->line == 0);
-    CHECK(parsed->detail.size() == 512);
+    CHECK(parsed->detail.size() == 512 - 3 + 1); // UTF-8 ellipsis takes three bytes.
     CHECK(parsed->detail.ends_with(L"\u2026"));
 
-    std::wstring detail(buffer.size() - std::wstring_view(L"startup\ndetails: ").size() - 2, L'x');
-    detail += L"\U0001F537";
-    CHECK(Message{false, detail}.encode(buffer).size() == buffer.size());
-    detail += L'!';
-    const auto truncated = Message{false, detail}.encode(buffer);
-    CHECK(truncated.size() == buffer.size() - 1);
-    CHECK(truncated.ends_with(L"x\u2026"));
-    CHECK(Message::decode(truncated).has_value());
+    // The path fits by Windows unit count, but not after UTF-8 conversion.
+    path.back() = L'界';
+    CHECK(Message{true, L"Error", path, 1, 1}.encode(buffer) == u8"settings\ndetails: Error");
+    constexpr auto header = u8"startup\ndetails: "sv;
+    const auto budget = buffer.size() - header.size();
+    for (auto spare = 0uz; spare < 4; ++spare) {
+        auto detail = std::wstring(budget - 4 - spare, L'x') + L"🔷";
+        detail.append(spare, L'y');
+        const auto exact = Message{false, detail}.encode(buffer);
+        CHECK(exact.size() == buffer.size());
+        const auto complete = Message::decode(exact, storage);
+        REQUIRE(complete);
+        CHECK(complete->detail == detail);
+        detail += L'!';
+        const auto truncated = Message{false, detail}.encode(buffer);
+        const auto decoded = Message::decode(truncated, storage);
+        REQUIRE(decoded);
+        CHECK(truncated.size() <= buffer.size());
+        CHECK(truncated.ends_with(u8"\u2026"));
+        std::wstring expected(budget - 4 - spare, L'x');
+        if (spare == 3)  expected += L"🔷";
+        CHECK(decoded->detail == expected + L"\u2026");
+    }
+    CHECK_FALSE(Message::decode(std::u8string(header) + std::u8string(budget + 1, u8'x'), storage));
 }
 
 TEST_CASE("A disconnected monitor cannot turn successful startup into a failure", "[restart]") {
-    HandoffChannels channels(L"monitor");
+    HandoffChannels channels(u8"monitor");
     launcher::StartupHandoff handoff(0, channels.child.release());
     channels.controller.reset();
     CHECK(handoff.complete_update().success);
@@ -523,7 +549,7 @@ TEST_CASE("A disconnected monitor cannot turn successful startup into a failure"
 }
 
 TEST_CASE("A broken startup pipe does not trigger a second attempt", "[restart]") {
-    HandoffChannels channels(L"monitor");
+    HandoffChannels channels(u8"monitor");
     launcher::StartupHandoff handoff(0, channels.child.release());
     channels.controller.reset();
     CHECK_FALSE(handoff.report_failure(false, L"error"));
@@ -532,7 +558,9 @@ TEST_CASE("A broken startup pipe does not trigger a second attempt", "[restart]"
 }
 
 TEST_CASE("Startup rejects missing and invalid requests without taking ownership", "[restart]") {
-    for (auto request : {L"", L"ready", L"monitor\n", L"restart-with-an-oversized-command-that-must-not-fit"}) {
+    using namespace std::literals;
+    for (auto request : {u8""sv, u8"ready"sv, u8"monitor\n"sv, u8"monitor\0"sv, u8"\ufeffmonitor"sv,
+                         u8"m\0o\0n\0i\0t\0o\0r\0"sv, u8"restart-with-an-oversized-command-that-must-not-fit"sv}) {
         HandoffChannels channels(request);
         REQUIRE_THROWS_AS(launcher::StartupHandoff(0, channels.child.get()), std::runtime_error);
         DWORD flags = 0;
@@ -541,7 +569,7 @@ TEST_CASE("Startup rejects missing and invalid requests without taking ownership
 }
 
 TEST_CASE("Startup rejects aliases before taking ownership and reports at most once", "[restart]") {
-    HandoffChannels channels(L"monitor");
+    HandoffChannels channels(u8"monitor");
     const auto alias = reinterpret_cast<std::uintptr_t>(channels.child.get());
     REQUIRE_THROWS_AS(launcher::StartupHandoff(alias, channels.child.get()), std::runtime_error);
     launcher::StartupHandoff update(0, channels.child.release());
@@ -551,7 +579,7 @@ TEST_CASE("Startup rejects aliases before taking ownership and reports at most o
     CHECK(moved.report_failure(false, L"first"));
     CHECK_FALSE(moved.report_failure(false, L"second"));
     CHECK_FALSE(moved.complete_update().success);
-    CHECK(receive(channels.controller.get()).ends_with(L"first"));
+    CHECK(receive(channels.controller.get()).ends_with(u8"first"));
     DWORD queued = 0;
     REQUIRE(PeekNamedPipe(channels.controller.get(), nullptr, 0, nullptr, &queued, nullptr));
     CHECK(queued == 0);
@@ -629,14 +657,14 @@ TEST_CASE("Restart wait pins the parent process until exit and closes its handle
     startup.cb = sizeof(startup);
     REQUIRE(CreateProcessW(probe.c_str(), command.data(), nullptr, nullptr, FALSE,
         CREATE_SUSPENDED, nullptr, nullptr, &startup, &child.process));
-    HandoffChannels channels(L"monitor");
+    HandoffChannels channels(u8"monitor");
     const auto process = reinterpret_cast<std::uintptr_t>(duplicate(child.process.hProcess));
     const auto pipe = reinterpret_cast<std::uintptr_t>(channels.child.get());
     launcher::StartupHandoff handoff(process, channels.child.release());
     REQUIRE(handoff.updating());
     REQUIRE_FALSE(handoff.restarting());
     REQUIRE(handoff.complete_update().success);
-    REQUIRE(receive(channels.controller.get()) == L"ready");
+    REQUIRE(receive(channels.controller.get()) == u8"ready");
     REQUIRE(handoff.delay_reveal());
     auto completed = std::async(std::launch::async, [&] { handoff.wait_before_reveal(); });
     const auto before_exit = completed.wait_for(std::chrono::milliseconds(40));
@@ -651,9 +679,9 @@ TEST_CASE("Restart wait pins the parent process until exit and closes its handle
 }
 
 TEST_CASE("Only proceed can commit a restart independent of any process wait", "[restart]") {
-    for (std::wstring_view decision : {L"cancel", L"", L"unknown", L"proceed\n", L"proceed"}) {
+    for (std::u8string_view decision : {u8"cancel", u8"", u8"unknown", u8"proceed\n", u8"proceed"}) {
         CAPTURE(decision);
-        HandoffChannels channels(L"restart");
+        HandoffChannels channels(u8"restart");
         launcher::StartupHandoff handoff(0, channels.child.release());
         REQUIRE(handoff.restarting());
         REQUIRE(handoff.delay_reveal());
@@ -662,9 +690,9 @@ TEST_CASE("Only proceed can commit a restart independent of any process wait", "
         const bool sent = decision.empty() || send(channels.controller.get(), decision);
         channels.controller.reset();
         const auto completed = result.get();
-        REQUIRE(reply == L"ready");
+        REQUIRE(reply == u8"ready");
         REQUIRE(sent);
-        CHECK(completed.success == (decision == L"proceed"));
+        CHECK(completed.success == (decision == u8"proceed"));
         if (!completed.success)  CHECK(completed.error_code == ERROR_CANCELLED);
         CHECK_FALSE(handoff.report_failure(false, L"late error"));
     }
@@ -707,8 +735,8 @@ TEST_CASE("Restart supplies one duplex message pipe for all standard streams", "
 TEST_CASE("Restart reads one whole message and rejects partial records", "[restart][restart-process]") {
     const auto probe = test_directory() / L"LauncherRestartProbe.exe";
     const auto full = launcher::PendingRestart{}.start(probe, L"--full");
-    CHECK(full.message.starts_with(std::wstring(2048 - std::wstring_view(L"startup\ndetails: ").size(), L'x')));
-    for (auto request : {L"--oversize", L"--odd"}) {
+    CHECK(full.message.starts_with(std::wstring(4096 - std::u8string_view(u8"startup\ndetails: ").size(), L'x')));
+    for (auto request : {L"--oversize", L"--truncated", L"--surrogate"}) {
         CAPTURE(request);
         const auto result = launcher::PendingRestart{}.start(probe, request);
         CHECK_FALSE(result.success);
@@ -776,11 +804,9 @@ TEST_CASE("Monitored update startup reports a usable window or a typed settings 
         DWORD exit = 0;
         REQUIRE(GetExitCodeProcess(session.process.information.hProcess, &exit));
         REQUIRE(exit != 0);
-        wchar_t buffer[2048]{};
-        DWORD bytes = 0;
-        REQUIRE(ReadFile(session.channel.get(), buffer, sizeof(buffer), &bytes, nullptr));
-        REQUIRE(bytes % sizeof(wchar_t) == 0);
-        return std::wstring(buffer, bytes / sizeof(wchar_t));
+        const auto bytes = receive(session.channel.get());
+        REQUIRE_FALSE(bytes.empty());
+        return jmd::cvt_UTF16{}(bytes);
     };
     SECTION("the main message pump signals readiness") {
         fixture.write(R"(schema_version = 1
@@ -798,7 +824,7 @@ color = 'red'
 items = [{ label = 'Folder', icon = { stock = 'folder' } }]
 )");
         UpdateStartupSession session(fixture);
-        REQUIRE(receive(session.channel.get(), 15000) == L"ready");
+        REQUIRE(receive(session.channel.get(), 15000) == u8"ready");
         const HWND window = process_window(session.process.information.dwProcessId, L"Launcher.DrawingPrototype.Window");
         REQUIRE(responsive(window));
         auto control = connect_to(window);
@@ -901,7 +927,7 @@ items = []
     fixture.write(jmd::operator+(jmd::cvt_UTF8{}(source)));
     const auto original = fixture.read();
     const auto launch = [](const UpdateStartupSession& session) {
-        REQUIRE(receive(session.channel.get(), 15000) == L"ready");
+        REQUIRE(receive(session.channel.get(), 15000) == u8"ready");
         const HWND dock = process_window(session.process.information.dwProcessId, L"Launcher.DrawingPrototype.Window");
         REQUIRE(dock);
         return dock;
@@ -1373,7 +1399,7 @@ items = [{{ label = 'Folder', icon = {{ stock = 'folder' }} }}]
     // Setup requests monitoring even when it relaunches the default drawer.
     UpdateStartupSession setup(executable.path, {});
     const TestProcess& owner = setup.process;
-    REQUIRE(receive(setup.channel.get(), 15000) == L"ready");
+    REQUIRE(receive(setup.channel.get(), 15000) == u8"ready");
     const HWND original = wait_for_window(owner);
     REQUIRE(original != nullptr);
     RECT collapsed{};

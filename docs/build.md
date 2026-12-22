@@ -209,7 +209,7 @@ The separate filesystem journal retains its JSON encoding.
 The first logging request creates the logger. Early messages stay buffered
 until the profile supplies the destination. An ordinary startup failure
 before that point uses the initial log. A staged replacement reports failure
-to the running drawer over the [startup pipe](windows-relaunch.md#supervised-protocol-1).
+to the running drawer over the [startup pipe](windows-relaunch.md#supervised-protocol-2).
 If a diagnostic itself throws, the fallback uses `OutputDebugStringW` with
 the source location of the failed reporting call. Look in the debugger's
 output window. This location identifies the reporting code. A TOML file,
@@ -227,7 +227,7 @@ To exercise [startup, recovery and running-drawer commands](windows-relaunch.md)
 after a Release build, run the following from the checkout.
 
 ```powershell
-ctest --preset release -R 'Launcher\.(RestartHandoffNative|InstancePipe)|Connect v2|instance repl|Closing the conversation|A close reply|Show-all' --output-on-failure
+ctest --preset release -R 'Launcher\.(RestartHandoffNative|InstancePipe)|Startup diagnostics|Startup rejects|Connect v2|instance repl|Closing the conversation|A close reply|Show-all' --output-on-failure
 ```
 
 The native fixture uses isolated profiles and temporary executable copies.
@@ -235,8 +235,11 @@ It checks simultaneous launches, hard links, installation boundaries, long
 paths and the preferred editor. The pipe tests check the v2 invitation, exact
 UTF-8 bytes, malformed messages and maximum-size replies with native and
 Setup callers. They also distinguish ending a query from shutting down the
-application. The version-scenario preset is separate
-and uses an instrumented executable.
+application. Startup tests cover UTF-8 diagnostics, message boundaries and
+restart decisions. For a cross-language check, set `LAUNCHER_TEST_EXECUTABLE`
+to the absolute path of the Release EXE and run the Shared Updater Client
+test project. The version-scenario preset is separate and uses an instrumented
+executable.
 
 - Launcher calls its native integration checks **smoke tests**.
   `Launcher.exe +supervised --smoke-test --config <path>` initializes and draws a dock,

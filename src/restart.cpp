@@ -36,15 +36,15 @@ namespace {
 constexpr DWORD kRestartTimeoutMs = 15000;
 
 using namespace std::literals;
-constexpr auto restart_request = L"restart"sv;
-constexpr auto monitor_request = L"monitor"sv;
-constexpr auto ready = L"ready"sv;
-constexpr auto proceed = L"proceed"sv;
-constexpr auto cancel_restart = L"cancel"sv;
+constexpr auto restart_request = u8"restart"sv;
+constexpr auto monitor_request = u8"monitor"sv;
+constexpr auto ready = u8"ready"sv;
+constexpr auto proceed = u8"proceed"sv;
+constexpr auto cancel_restart = u8"cancel"sv;
 
 // Writes are bounded even when the replacement stops reading. Cancellation
 // waits until Windows has finished with the caller's buffer.
-bool send_command(HANDLE pipe, std::wstring_view command) noexcept try {
+bool send_command(HANDLE pipe, std::u8string_view command) noexcept try {
     const auto bytes = std::as_bytes(std::span(command));
     return jmd::write_async(pipe, bytes).get(GetTickCount64() + 1000) == bytes.size();
 } catch (...) {
@@ -63,11 +63,10 @@ public:
         return WaitForMultipleObjects(std::size(handles), handles, FALSE, kRestartTimeoutMs);
     }
 
-    std::wstring_view result() noexcept try {
+    std::u8string_view result() noexcept try {
         read_.cancel();
         const auto bytes = read_.get();
-        if (bytes % sizeof(wchar_t))  return {};
-        return {buffer_.data(), bytes / sizeof(wchar_t)};
+        return {buffer_.data(), bytes};
     } catch (...) {
         return {};
     }
@@ -77,8 +76,9 @@ private:
     jmd::OverlappedOperation read_;
 };
 
-LaunchResult early_exit(HANDLE process, std::wstring_view message, SettingsErrorLocation* location) {
-    if (const auto report = StartupDiagnostic::decode(message)) {
+LaunchResult early_exit(HANDLE process, std::u8string_view message, SettingsErrorLocation* location) {
+    StartupDiagnostic::TextBuffer storage;
+    if (const auto report = StartupDiagnostic::decode(message, storage)) {
         if (location && !report->source.empty()) {
             const std::filesystem::path path(report->source);
             if (path.is_absolute())  *location = {path, report->line, report->column};
@@ -194,15 +194,14 @@ namespace {
 
 // Alice is synchronous. One read consumes exactly one small control message.
 // Reject a truncated, malformed or disconnected command as a whole.
-std::wstring_view receive_command(HANDLE pipe, std::span<wchar_t> buffer) noexcept {
+std::u8string_view receive_command(HANDLE pipe, std::span<char8_t> buffer) noexcept {
     DWORD received = 0;
-    if (!ReadFile(pipe, buffer.data(), static_cast<DWORD>(buffer.size_bytes()), &received, nullptr) ||
-            received % sizeof(wchar_t))  return {};
-    return {buffer.data(), received / sizeof(wchar_t)};
+    if (!ReadFile(pipe, buffer.data(), static_cast<DWORD>(buffer.size()), &received, nullptr))  return {};
+    return {buffer.data(), received};
 }
 
-bool send_reply(HANDLE pipe, std::wstring_view message) noexcept {
-    const auto bytes = static_cast<DWORD>(message.size() * sizeof(wchar_t));
+bool send_reply(HANDLE pipe, std::u8string_view message) noexcept {
+    const auto bytes = static_cast<DWORD>(message.size());
     DWORD written = 0;
     return WriteFile(pipe, message.data(), bytes, &written, nullptr) && written == bytes;
 }
@@ -237,7 +236,7 @@ StartupHandoff::StartupHandoff(std::uintptr_t wait_before_reveal, HANDLE channel
         DWORD available = 0;
         if (!PeekNamedPipe(channel, nullptr, 0, nullptr, &available, nullptr) || !available)
             throw std::runtime_error("Missing startup request.");
-        wchar_t buffer[32];
+        char8_t buffer[32];
         const auto command = receive_command(channel, buffer);
         if (command == restart_request)  request_ = Request::restart;
         else if (command == monitor_request)  request_ = Request::monitor;
@@ -274,7 +273,7 @@ LaunchResult StartupHandoff::complete_restart()
     if (!send_reply(channel_.get(), ready))  return failure(GetLastError(), L"Cannot signal restart readiness.");
     // A lost connection is never permission to reveal, even if the parent
     // process has already exited. Only an explicit commitment releases us.
-    wchar_t buffer[32];
+    char8_t buffer[32];
     const auto decision = receive_command(channel_.get(), buffer);
     if (decision != proceed)
         return failure(ERROR_CANCELLED, decision == cancel_restart ? L"Restart was cancelled." :

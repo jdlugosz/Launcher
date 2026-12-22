@@ -9,6 +9,7 @@ import std;
 #include <charconv>
 #include <iterator>
 #include <limits>
+#include <ranges>
 #include <span>
 #endif
 
@@ -44,24 +45,56 @@ std::uint32_t coordinate(std::wstring_view text) noexcept {
     return value <= max_coordinate ? static_cast<std::uint32_t>(value) : 0;
 }
 
+// Bounded copies normally replace decoder errors. The protocol forbids both
+// malformed text and NUL, so ask the encoder to stop with copy_status::invalid.
+constexpr auto strict_text = std::views::transform([](char32_t c) -> char32_t {
+    if (!c || jmd::is_decode_error(c))  return 0x110000; // Outside the Unicode scalar range.
+    return c;
+});
+
+auto put_text(std::span<char8_t> room, std::wstring_view text) noexcept {
+    auto characters = text | jmd::decode_utf16 | strict_text;
+    const auto result = jmd::copy_utf8(characters.begin(), characters.end(), room);
+    return std::pair{result.written, result.status};
+}
+
+std::size_t put_details(std::span<char8_t> room, std::wstring_view detail) noexcept {
+    const auto [written, status] = put_text(room, detail);
+    if (!written || status == jmd::copy_status::invalid)
+        return put_text(room, StartupDiagnostic::fallback).first;
+    if (status == jmd::copy_status::done)  return written;
+
+    // Preserve an exact fit. Only a truncated record needs a three-byte ellipsis.
+    constexpr auto ellipsis = u8"\u2026"sv;
+    auto end = room.size() - ellipsis.size();
+    while (end < written && (room[end] & 0xc0) == 0x80)  --end;
+    std::ranges::copy(ellipsis, room.data() + end);
+    return end + ellipsis.size();
+}
+
 } // namespace
 
-std::wstring_view StartupDiagnostic::encode(Buffer& buffer) const noexcept {
-    std::span<wchar_t> room = buffer;
-    const auto append = [&room](auto text) {
-        std::ranges::copy(text, room.begin());
+std::u8string_view StartupDiagnostic::encode(Buffer& buffer) const noexcept {
+    std::span<char8_t> room = buffer;
+    const auto append_ascii = [&room](auto text) {
+        std::ranges::transform(text, room.begin(), [](auto c) { return static_cast<char8_t>(c); });
         room = room.subspan(text.size());
     };
-    append(settings ? settings_error : startup);
-    append(L"\n"sv);
-    // Reserve space for a complete details label and at least 512 code units.
+    append_ascii(settings ? settings_error : startup);
+    append_ascii("\n"sv);
+
+    // Stage the complete path after its label. Commit neither if it doesn't fit.
     constexpr auto reserved = details_label.size() + 512uz;
-    const bool include_source = settings && source.size() <= room.size() - reserved - source_label.size() - 1 &&
-        valid_source(source) && jmd::valid_utf16_without_nul(source);
-    if (include_source) {
-        append(source_label);
-        append(source);
-        append(L"\n"sv);
+    bool include_source = false;
+    if (settings && source.size() <= room.size() - reserved - source_label.size() - 1 && valid_source(source)) {
+        const auto path = room.subspan(source_label.size(), room.size() - reserved - source_label.size() - 1);
+        const auto [written, status] = put_text(path, source);
+        if (status == jmd::copy_status::done) {
+            append_ascii(source_label);
+            room = room.subspan(written);
+            append_ascii("\n"sv);
+            include_source = true;
+        }
     }
     if (include_source && line && column && line <= max_coordinate && column <= max_coordinate) {
         char digits[21]; // Two ten-digit positive integers and the colon.
@@ -70,30 +103,21 @@ std::wstring_view StartupDiagnostic::encode(Buffer& buffer) const noexcept {
         *colon = ':';
         const std::string_view position{digits, std::to_chars(colon + 1, end, column).ptr};
         if (position_label.size() + position.size() + 1 <= room.size() - reserved) {
-            append(position_label);
-            append(position);
-            append(L"\n"sv);
+            append_ascii(position_label);
+            append_ascii(position);
+            append_ascii("\n"sv);
         }
     }
-    append(details_label);
-
-    auto body = detail;
-    const bool truncate = body.size() > room.size();
-    if (truncate) {
-        body.remove_suffix(body.size() - room.size() + 1);
-        if (jmd::is_high_surrogate(body.back()))  body.remove_suffix(1);
-    }
-    if (body.empty() || !jmd::valid_utf16_without_nul(body)) {
-        append(std::wstring_view(fallback));
-    } else {
-        append(body);
-        if (truncate)  append(L"\u2026"sv);
-    }
-    return {buffer.data(), room.data()};
+    append_ascii(details_label);
+    return {buffer.data(), room.data() + put_details(room, detail)};
 }
 
-std::optional<StartupDiagnostic> StartupDiagnostic::decode(std::wstring_view message) noexcept {
-    if (message.size() > byte_limit / sizeof(wchar_t) || !jmd::valid_utf16_without_nul(message))  return {};
+std::optional<StartupDiagnostic> StartupDiagnostic::decode(std::u8string_view bytes, TextBuffer& storage) noexcept {
+    if (bytes.size() > byte_limit)  return {};
+    auto characters = bytes | jmd::decode_utf8 | strict_text;
+    const auto decoded = jmd::copy_utf16(characters.begin(), characters.end(), std::span(storage));
+    if (decoded.status != jmd::copy_status::done)  return {};
+    std::wstring_view message(storage.data(), decoded.written);
     const auto take_line = [&message]() noexcept {
         const auto end = message.find(L'\n');
         if (end == message.npos)  return std::wstring_view{};

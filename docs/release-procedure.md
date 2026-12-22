@@ -154,9 +154,9 @@ completed ZIP separately when publishing it for archive recovery.
 
 ## Shared Updater Client
 
-Check [startup protocol compatibility](windows-relaunch.md#supervised-protocol-1)
+Check [startup protocol compatibility](windows-relaunch.md#supervised-protocol-2)
 when changing either side of the Launcher handoff. The EXE advertises
-`SupervisedProtocol` in its version resource independently of the product
+`SupervisedProtocol` value `2` in its version resource independently of the product
 version. The running-drawer query protocol and the Setup startup-plan schema
 are separate contracts.
 

@@ -100,16 +100,17 @@ int run(int count, wchar_t** arguments, HINSTANCE instance) {
         DWORD mode = 0;
         if (!GetNamedPipeHandleStateW(output, &mode, nullptr, nullptr, nullptr, nullptr, 0) ||
                 !(mode & PIPE_READMODE_MESSAGE))  return 3;
-        wchar_t buffer[16]{};
+        char8_t buffer[16]{};
         DWORD read = 0;
         if (!ReadFile(output, buffer, sizeof(buffer), &read, nullptr) ||
-                std::wstring_view(buffer, read / sizeof(wchar_t)) != L"restart")  return 4;
-        std::wstring message = L"startup\ndetails: ";
-        if (request == L"--check-stdio")  message += L"All three streams share one message pipe.";
-        else  message.resize(request == L"--oversize" ? 2049 : 2048, L'x');
+                std::u8string_view(buffer, read) != u8"restart")  return 4;
+        std::u8string message = u8"startup\ndetails: ";
+        if (request == L"--check-stdio")  message += u8"All three streams share one message pipe.";
+        else if (request == L"--truncated")  message.append({0xf0, 0x9f, 0x98});
+        else if (request == L"--surrogate")  message.append({0xed, 0xa0, 0x80});
+        else  message.resize(request == L"--oversize" ? 4097 : 4096, u8'x');
         DWORD written = 0;
-        const auto bytes = static_cast<DWORD>(message.size() * sizeof(wchar_t));
-        WriteFile(error, message.data(), request == L"--odd" ? bytes - 1 : bytes, &written, nullptr);
+        WriteFile(error, message.data(), static_cast<DWORD>(message.size()), &written, nullptr);
         return 1; // Simulate an early failure after reading the initial request.
     }
     if (count != 7) { return 2; }

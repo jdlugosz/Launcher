@@ -51,8 +51,8 @@ paths must contain 1 to 32,767 UTF-16 units and no CR or LF. Arguments may
 be empty and are limited to 32,766 units. Odd byte counts are valid.
 Reject partial or oversized messages, embedded NULs, malformed UTF-8 and
 unexpected replies. A malformed command ends the conversation without a
-reply. The inherited [supervised protocol](#supervised-protocol-1) retains
-its own encoding, size limit and version.
+reply. The inherited [supervised protocol](#supervised-protocol-2) uses
+the same encoding with its own size limit and independent version.
 
 | Command | Reply | Meaning |
 | --- | --- | --- |
@@ -160,13 +160,14 @@ participates in normal drawer discovery. A monitored update or restart
 requires a regular dock. Standalone scripts can use `+supervised` without a
 protocol pipe, for example to write a drawer list without error dialogs.
 
-### Supervised protocol 1
+### Supervised protocol 2
 
 The `VERSIONINFO` string `\\StringFileInfo\\040904b0\\SupervisedProtocol`
-has value `1`. The product version is independent. Updater checks this
+has value `2`. The product version is independent. Updater checks this
 value in the verified executable before starting the group. If the field
 is absent or unsupported, Updater asks the user to open Launcher manually.
-Protocol 1 supports the following conversations.
+Updater sends no startup commands to a v1 executable. The Setup plan
+remains JSON schema version 1. Connect invitations are versioned separately.
 
 | Controller | First argument | Queued request | Successful exchange |
 | --- | --- | --- | --- |
@@ -204,9 +205,11 @@ or failed commit leaves the old dock running. After `proceed` the child
 still waits for the optional process handle before revealing. The process
 exiting on its own cannot authorize a restart.
 
-Each message is a single write of UTF-16LE without a BOM, terminal NUL or
+Each message is a single UTF-8 write without a BOM, terminal NUL or
 length prefix. Commands and `ready` consist of exactly the lower-case word.
-Windows message boundaries frame records in both directions.
+Windows message boundaries frame records in both directions. This includes
+`restart`, `monitor`, `proceed`, `cancel` and any diagnostic sent through
+standard error before the child recognizes the startup pipe.
 
 ### Startup failure record
 
@@ -229,13 +232,15 @@ Check the closing bracket.
 * Both metadata fields are optional, appear at most once in either order
   and apply only to `settings`. Omit unused fields. Readers ignore unfamiliar
   optional names made of lower-case ASCII letters and hyphens. The name
-  `report` is reserved for a future file transfer and rejected in version 1.
+  `report` is reserved for a future file transfer and rejected in version 2.
 * `details` is required and consumes all remaining text, including line
   breaks. No line within it can supply an editor target.
 
-The sender reserves 512 UTF-16 code units for the explanation, drops
-metadata that cannot fit whole, and truncates at a character boundary with
-an ellipsis. Both controllers discard malformed or oversized records.
+The sender reserves at least 512 bytes for the explanation, drops
+metadata that cannot fit whole, and truncates at a complete UTF-8 character
+with a three-byte ellipsis only when needed. An exact 4,096-byte fit passes
+unchanged. Both controllers discard malformed UTF-8, embedded NULs and
+partial or oversized records. Odd byte counts are valid.
 Invalid coordinates leave the file editable. A standalone caller using a
 byte pipe must collect the write itself. Without a usable pipe Launcher
 can log a parse error silently.

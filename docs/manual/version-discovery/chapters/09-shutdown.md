@@ -42,7 +42,7 @@ A file change and **Restart / Reload** use the same handoff. The current drawer 
 
 The child replies with `ready` or a settings or startup diagnostic. The worker publishes its result and signals the shared completion event. The outer message loop makes the decision after modal UI returns. A newer save can supersede a pending restart. The parent sends `cancel` to abandon the attempt or `proceed` to commit and close. A lost pipe never authorizes a reveal.
 
-After `proceed`, the replacement waits for the parent's process to exit before resuming its log and revealing. A failed reload leaves the old dock running. The restart worker observes stop requests and joins during window cleanup. The [supervised protocol](../../../windows-relaunch.md#supervised-protocol-1) describes this handoff. The separate running-drawer command `close` ends a query without quitting the application.
+After `proceed`, the replacement waits for the parent's process to exit before resuming its log and revealing. A failed reload leaves the old dock running. The restart worker observes stop requests and joins during window cleanup. The [supervised protocol](../../../windows-relaunch.md#supervised-protocol-2) describes this handoff. The separate running-drawer command `close` ends a query without quitting the application.
 
 @source src/restart.cpp | LaunchResult StartupHandoff::complete_restart()
 @source src/window.cpp | void Window::Impl::finish_restart()

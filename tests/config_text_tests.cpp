@@ -9,10 +9,12 @@ import std;
 #include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iterator>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
 #endif
 
@@ -121,6 +123,54 @@ TEST_CASE("Config text parser reports its filename and original line number", "[
 TEST_CASE("Config text builder rejects a missing input file", "[config-text][storage]") {
     TemporaryTomlFile file;
     REQUIRE_THROWS_AS(launcher::config_text_builder(file.path()), launcher::ConfigError);
+}
+
+TEST_CASE("Config text locates the first byte of malformed UTF-8", "[config-text][storage]") {
+    TemporaryTomlFile file;
+    const auto check = [&](std::string prefix, std::string_view suffix, unsigned line, unsigned column) {
+        const auto offset = prefix.size();
+        prefix += suffix;
+        file.write(prefix);
+        try {
+            (void)launcher::load_configuration(file.path());
+            FAIL("Expected a UTF-8 diagnostic");
+        } catch (const launcher::ConfigError& error) {
+            const std::string_view message = error.what();
+            CAPTURE(message);
+            CHECK(error.source_file == file.path());
+            CHECK(error.source_line == line);
+            CHECK(error.source_column == column);
+            CHECK(message.starts_with(std::format("Invalid UTF-8 at line {}, column {} (byte offset {})", line, column, offset)));
+            CHECK(message.contains("document.toml"));
+            CHECK(message.contains("Save the file as UTF-8"));
+            CHECK_FALSE(message.contains("NEVER_ECHO"));
+        }
+        CHECK(file.read() == prefix);
+    };
+    check("", "\xff\xfe", 1, 1);
+    check("# heading\n", "\xff", 2, 1);
+    check("# heading\r\n", "\x80", 2, 1);
+    check("# heading\nname = 'NEVER_ECHO", "\xff'", 2, 19);
+    check("# heading\nname = 'abc", "\xf0\x9f\x98", 2, 12);
+    check("\xef\xbb\xbf# 資😀", "\xed\xa0\x80", 1, 5);
+    check("# 😀\r\n#\t", "\xc0\xaf", 2, 3);
+    check("#" + std::string(30, 'x'), "\xe2\x82!", 1, 32);
+    check("#" + std::string(31, 'x'), "\xff", 1, 33);
+}
+
+TEST_CASE("Config text keeps syntax diagnostics separate from encoding faults", "[config-text]") {
+    const auto ignored = launcher::config_text_builder::from_text("answer=42\n%STOP\n\xff").parse();
+    CHECK(ignored["answer"].value<int>() == 42);
+    try {
+        (void)launcher::config_text_builder::from_text("name = [}\n%STOP\n\xff").parse();
+        FAIL("Expected a syntax diagnostic");
+    } catch (const launcher::ConfigError& error) {
+        const std::string_view message = error.what();
+        CHECK(message.starts_with("Invalid TOML:"));
+        CHECK_FALSE(message.contains("UTF-8"));
+        CHECK(error.source_line == 1);
+        CHECK(error.source_column == 9);
+    }
 }
 
 TEST_CASE("Profile diagnostics identify bad input without copying the offending bytes", "[config-text][config]") {

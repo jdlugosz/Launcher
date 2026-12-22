@@ -822,6 +822,16 @@ items = [{ label = 'Folder', icon = { stock = 'folder' } }]
             L"\nposition: 2:11\ndetails: Invalid TOML:"));
         REQUIRE(fixture.read() == source);
     }
+    SECTION("an encoding error after a newline identifies the first byte on the new line") {
+        fixture.write("colors = 'palette-fixture'\n[[tabs]]\nname='Workspace'\n");
+        const auto palette = fixture.directory / L"colors-palette-fixture.toml";
+        std::ofstream(palette, std::ios::binary) << "# heading\r\n\xff" "NEVER_ECHO\n";
+        const auto diagnostic = failure_diagnostic();
+        CAPTURE(diagnostic);
+        REQUIRE(diagnostic.starts_with(L"settings\nsource: " + palette.wstring() +
+            L"\nposition: 2:1\ndetails: Invalid UTF-8 at line 2, column 1 (byte offset 11)"));
+        CHECK_FALSE(diagnostic.contains(L"NEVER_ECHO"));
+    }
     SECTION("a broken palette identifies the secondary file") {
         fixture.write(R"(schema_version = 1
 colors = 'palette-fixture'

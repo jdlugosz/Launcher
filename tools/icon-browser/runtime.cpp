@@ -16,8 +16,7 @@ import std;
 
 #include "runtime.hpp"
 #include "launcher/jmd_files.hpp"
-
-#include <toml++/toml.hpp>
+#include "launcher/toml_encoding.hpp"
 
 namespace launcher::browser {
 namespace {
@@ -61,6 +60,16 @@ std::optional<WindowPosition> read_position(const toml::table& document)
     return WindowPosition{{*left, *top, *right, *bottom}, window["maximized"].value_or(false)};
 }
 
+toml::table parse_runtime(std::u8string_view text) try
+{
+    return toml::parse(text);
+} catch (const toml::parse_error& error) {
+    const auto position = error.source().begin;
+    if (const auto fault = locate_encoding_error(text, position))  throw std::runtime_error(fault->message());
+    throw std::runtime_error(std::format("Invalid TOML at line {}, column {}. Check syntax.",
+        position.line, position.column));
+}
+
 } // namespace
 
 path runtime_path()
@@ -68,11 +77,11 @@ path runtime_path()
     return jmd::known_folder(FOLDERID_LocalAppData, KF_FLAG_DONT_VERIFY) / LR"(Długosz\Launcher\IconBrowser.runtime.toml)";
 }
 
-RuntimeSettings read_runtime(const path& file) try
+RuntimeSettings read_runtime(const path& file)
 {
     const auto text = jmd::TextSource::from_file(file).try_load();
     if (!text) { return {}; }
-    const auto document = toml::parse(std::u8string_view(*text));
+    const auto document = parse_runtime(*text);
     RuntimeSettings settings;
     const auto zoom = document["gallery_size_dip"].value_or(settings.gallery_size_dip);
     if (std::isfinite(zoom) && zoom > 0) { settings.gallery_size_dip = zoom; }
@@ -83,10 +92,6 @@ RuntimeSettings read_runtime(const path& file) try
         }
     }
     return settings;
-} catch (const toml::parse_error& error) {
-    const auto position = error.source().begin;
-    throw std::runtime_error(std::format("Invalid TOML at line {}, column {}. {}",
-        position.line, position.column, error.description()));
 }
 
 void write_runtime(const path& file, std::span<const Source> sources,

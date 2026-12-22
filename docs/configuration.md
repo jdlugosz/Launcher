@@ -13,6 +13,13 @@ the file. The submenu labeled with the active filename, such as **Launcher.toml 
 contains the file's Windows commands, including **Open with** and any installed
 Git commands available for that file.
 
+Save TOML files as UTF-8. If Launcher reports **Invalid UTF-8**, the line
+and column identify the start of the malformed sequence. Both count from
+one, with one column per Unicode code point. The byte offset counts from
+zero and includes any initial UTF-8 byte order mark. If your editor opened
+the file using the wrong encoding, reopen it with the original encoding
+before saving as UTF-8.
+
 Save the active TOML file to reload that drawer automatically. Launcher groups
 quick saves together and waits for you to close any open menu or dialog,
 including **Adjust sizes**. It then reads the latest saved version.

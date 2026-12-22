@@ -15,6 +15,7 @@ import std;
 #include "launcher/config_text.hpp"
 #include "launcher/config.hpp"
 #include "launcher/file_lookup.hpp"
+#include "launcher/toml_encoding.hpp"
 
 namespace launcher {
 
@@ -105,7 +106,14 @@ toml::table config_text_builder::parse() {
         return toml::parse(std::u8string_view(source), jmd::operator+(source_name_));
     } catch (const toml::parse_error& error) {
         // toml++ can include the offending token in its description.
-        throw error_at(error.source(), "Invalid TOML", "check syntax and UTF-8 encoding");
+        const auto& region = error.source();
+        if (const auto fault = locate_encoding_error(source, region.begin)) {
+            ConfigError diagnostic(fault->message(jmd::operator+(source_name_)));
+            diagnostic.source_line = fault->position.line;
+            diagnostic.source_column = fault->position.column;
+            throw diagnostic;
+        }
+        throw error_at(region, "Invalid TOML", "check syntax");
     }
 }
 

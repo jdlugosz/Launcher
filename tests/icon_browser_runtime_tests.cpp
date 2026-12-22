@@ -53,6 +53,16 @@ TEST_CASE("Icon Browser distinguishes absent, malformed and unreadable runtime s
         CHECK(jmd::operator+(jmd::TextSource::from_file(settings).load()) == malformed);
     }
 
+    SECTION("An encoding failure at the start of a line points into that line") {
+        std::ofstream(settings, std::ios::binary) << "# heading\n\xff";
+        try {
+            (void)read_runtime(settings);
+            FAIL("Expected a UTF-8 diagnostic");
+        } catch (const std::runtime_error& error) {
+            CHECK(std::string_view(error.what()).starts_with("Invalid UTF-8 at line 2, column 1 (byte offset 10)"));
+        }
+    }
+
     SECTION("A directory at the settings path is a read failure") {
         CHECK_THROWS_AS(read_runtime(temp), fs::filesystem_error);
     }

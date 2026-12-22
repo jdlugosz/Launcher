@@ -179,6 +179,22 @@ items = [{target = 'tool.exe'}]
     }
 }
 
+TEST_CASE("Invalid runtime UTF-8 identifies the exact file and column", "[settings][config]") {
+    const Fixture fixture;
+    const auto runtime = fixture.path("Custom.runtime.toml");
+    write(runtime, "[adjustments]\n\xff" "NEVER_ECHO\n");
+    try {
+        (void)launcher::load_runtime_adjustments(runtime);
+        FAIL("Expected an encoding error");
+    } catch (const launcher::ConfigError& error) {
+        CHECK(error.source_file == runtime);
+        CHECK(error.source_line == 2);
+        CHECK(error.source_column == 1);
+        CHECK(std::string_view(error.what()).starts_with("Invalid UTF-8"));
+        CHECK_FALSE(std::string_view(error.what()).contains("NEVER_ECHO"));
+    }
+}
+
 TEST_CASE("Invalid runtime keys and duplicate presets point at the runtime file", "[settings][config]") {
     const Fixture fixture;
     const auto runtime = fixture.path("Custom.runtime.toml");

@@ -15,6 +15,8 @@ import jmd.handle;
 
 namespace launcher {
 
+// Launcher and Setup register this name independently to agree on the
+// invitation message. The subsequent commands travel over the pipe.
 inline constexpr wchar_t instance_invitation[] = L"Dlugosz.Launcher.Connect.v1";
 
 struct InstanceProfile {
@@ -22,16 +24,21 @@ struct InstanceProfile {
     bool recovered = false;
 };
 
-// The controller owns the server. Pin the process independently of its HWND.
+// The controller creates the pipe and invites a running Launcher instance
+// to open the other end. Keep a handle to that process so its exit can
+// interrupt a pending connection, read or write.
 // One request at a time, with one deadline for connection and all exchanges.
 class InstanceConnection final {
 public:
     InstanceConnection(HWND window, DWORD process_id, DWORD timeout_ms = 5000);
     [[nodiscard]] std::wstring restart_arguments();
     [[nodiscard]] InstanceProfile profile();
-    void shutdown();
+    void reveal();
+    void close();    // End only this conversation.
+    void shutdown(); // Ask the dock to exit.
 
 private:
+    void finish(std::wstring_view request, std::wstring_view reply);
     std::wstring exchange(std::wstring_view request, std::wstring_view prefix);
     ULONGLONG deadline_;
     jmd::OwnedHandle pipe_;

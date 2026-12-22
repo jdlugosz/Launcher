@@ -9,11 +9,11 @@ The feature begins with a familiar request: replace the changing part of a file 
 
 ## What the book describes
 
-This guide describes the implementation as of 20 October 2026, including the discovery service, presentation workers, exact-file version menus, external-error journal and persistent Windows app notifications.
+The 20 October 2026 edition covered the discovery service, presentation workers, exact-file version menus, external-error journal and persistent Windows app notifications.
 
 The earlier `version-discovery-design.md` remains useful design history. It contains an implementation record followed by original proposals and checkpoint notes. Some later headings still describe work as proposed even though the delivered implementation and its completion evidence supersede those passages. This guide gives the current source precedence. In particular, the process-exit boundary and native version-row menus are implemented, rather than outstanding prototypes.
 
-The chapter directives name source files and excerpts from that edition. The configuration and pseudocode examples are marked as illustrations. Check the current source for later changes.
+The December 2026 revision follows the source split between `main.cpp` and the window implementation files. It updates source excerpts, menu selection and the restart handoff. Figures and recorded test runs retain their original context. The configuration and pseudocode examples are illustrations.
 
 ## A reading route
 

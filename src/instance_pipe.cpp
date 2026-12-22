@@ -23,6 +23,8 @@ import jmd.pipe.service;
 #endif
 
 #include "launcher/instance_pipe.hpp"
+#include "launcher/jmd_text.hpp"
+#include "window_messages.hpp"
 
 namespace launcher {
 namespace {
@@ -30,6 +32,10 @@ using namespace std::literals;
 
 constexpr auto get_arguments = L"get-restart-arguments"sv;
 constexpr auto get_profile = L"get-profile"sv;
+constexpr auto reveal_request = L"reveal"sv;
+constexpr auto revealing = L"revealing"sv;
+constexpr auto close_request = L"close"sv;
+constexpr auto closed = L"closed"sv;
 constexpr auto shutdown_request = L"shutdown"sv;
 constexpr auto arguments_header = L"restart-arguments\narguments: "sv;
 constexpr auto profile_header = L"profile\nrecovered: "sv;
@@ -45,19 +51,12 @@ constexpr DWORD lifetime_ms = 30000;
 }
 
 UINT invitation() {
-    const auto id = RegisterWindowMessageW(instance_invitation);
-    if (!id)  fail("Register Launcher connection message");
-    return id;
-}
-
-bool valid_text(std::wstring_view text) {
-    if (text.empty() || text.contains(L'\0') || text.size() > record_limit)  return false;
-    return WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()),
-        nullptr, 0, nullptr, nullptr) != 0;
-}
-
-std::span<const std::byte> as_bytes(std::wstring_view text) {
-    return std::as_bytes(std::span(text));
+    static const UINT message = [] {
+        const auto id = RegisterWindowMessageW(instance_invitation);
+        if (!id)  fail("Register Launcher connection message");
+        return id;
+    }();
+    return message;
 }
 
 void check_window(HWND window, DWORD expected) {
@@ -121,15 +120,17 @@ InstanceConnection::InstanceConnection(HWND window, DWORD process_id, DWORD time
 }
 
 std::wstring InstanceConnection::exchange(std::wstring_view request, std::wstring_view prefix) {
+    if (!pipe_)  fail("Instance connection closed", ERROR_INVALID_HANDLE);
     if (GetTickCount64() >= deadline_)  fail("Instance pipe expired", ERROR_TIMEOUT);
-    const auto bytes = as_bytes(request);
+    const auto bytes = std::as_bytes(std::span(request));
     if (jmd::write_async(pipe_.get(), bytes).get(deadline_, process_.get()) != bytes.size())
         fail("Incomplete instance pipe write", ERROR_WRITE_FAULT);
     std::wstring reply(record_limit, L'\0');
     auto read = jmd::read_async(pipe_.get(), std::as_writable_bytes(std::span(reply)));
     const auto size = read.get(deadline_, process_.get());
     reply.resize(size / sizeof(wchar_t));
-    if (size % sizeof(wchar_t) || !valid_text(reply))  fail("Invalid instance message", ERROR_INVALID_DATA);
+    if (reply.empty() || size % sizeof(wchar_t) || !jmd::valid_utf16_without_nul(reply))
+        fail("Invalid instance message", ERROR_INVALID_DATA);
     if (!reply.starts_with(prefix))  fail("Unexpected instance reply", ERROR_INVALID_DATA);
     reply.erase(0, prefix.size());
     return reply;
@@ -154,12 +155,26 @@ InstanceProfile InstanceConnection::profile() {
     return {std::move(reply), recovered};
 }
 
+void InstanceConnection::reveal() {
+    if (!exchange(reveal_request, revealing).empty())  fail("Invalid reveal reply", ERROR_INVALID_DATA);
+}
+
+void InstanceConnection::finish(std::wstring_view request, std::wstring_view reply) {
+    // Transfer ownership before exchanging so even a failed final reply
+    // releases both handles and leaves this connection inert.
+    auto connection = std::move(*this);
+    if (!connection.exchange(request, reply).empty())  fail("Invalid final instance reply", ERROR_INVALID_DATA);
+}
+
+void InstanceConnection::close() {
+    if (pipe_)  finish(close_request, closed);
+}
+
 void InstanceConnection::shutdown() {
-    if (!exchange(shutdown_request, closing).empty())  fail("Invalid shutdown reply", ERROR_INVALID_DATA);
+    finish(shutdown_request, closing);
 }
 
 struct InstanceService::State {
-    const UINT message = invitation();
     const HWND window;
     const std::wstring arguments;
     const InstanceProfile profile;
@@ -169,8 +184,9 @@ struct InstanceService::State {
 
     State(HWND dock, std::wstring text, InstanceProfile info)
         : window(dock), arguments(std::move(text)), profile(std::move(info)) {
-        if (arguments.size() > text_limit || (!arguments.empty() && !valid_text(arguments)) ||
-                profile.path.size() > 32767 || !valid_text(profile.path) || profile.path.find_first_of(L"\r\n") != profile.path.npos)
+        if (arguments.size() > text_limit || !jmd::valid_utf16_without_nul(arguments) ||
+                profile.path.empty() || profile.path.size() > 32767 || !jmd::valid_utf16_without_nul(profile.path) ||
+                profile.path.find_first_of(L"\r\n") != profile.path.npos)
             throw std::invalid_argument("Invalid Launcher instance information.");
     }
 
@@ -190,19 +206,25 @@ struct InstanceService::State {
         if (bytes.empty() || bytes.size() > sizeof(buffer) || bytes.size() % sizeof(wchar_t))  return request.close();
         std::memcpy(buffer, bytes.data(), bytes.size());
         const std::wstring_view command(buffer, bytes.size() / sizeof(wchar_t));
-        if (!valid_text(command))  return request.close();
+        if (!jmd::valid_utf16_without_nul(command))  return request.close();
 
         if (command == get_arguments) {
-            request.reply(as_bytes(std::format(L"{}{}", arguments_header, arguments)));
+            request.reply(std::format(L"{}{}", arguments_header, arguments));
         } else if (command == get_profile) {
-            request.reply(as_bytes(std::format(L"{}{}{}{}", profile_header, profile.recovered ? L"yes" : L"no",
-                                              source_label, profile.path)));
+            request.reply(std::format(L"{}{}{}{}", profile_header, profile.recovered ? L"yes" : L"no",
+                                      source_label, profile.path));
+        } else if (command == reveal_request) {
+            const bool queued = PostMessageW(window, app::kInstanceRevealMessage, 0, 0) != FALSE;
+            request.reply(queued ? revealing : L"refused"sv);
+        } else if (command == close_request) {
+            request.reply(closed);
+            request.close();
         } else if (command == shutdown_request) {
             const bool queued = PostMessageW(window, WM_CLOSE, 0, 0) != FALSE;
-            request.reply(as_bytes(queued ? closing : L"refused"sv));
+            request.reply(queued ? closing : L"refused"sv);
             request.close();
         } else {
-            request.reply(as_bytes(L"unsupported"));
+            request.reply(L"unsupported"sv);
             request.close();
         }
     }
@@ -225,14 +247,16 @@ struct InstanceService::State {
 };
 
 InstanceService::InstanceService(HWND window, std::wstring arguments, InstanceProfile profile)
-    : state_(std::make_unique<State>(window, std::move(arguments), std::move(profile))) {}
+    : state_(std::make_unique<State>(window, std::move(arguments), std::move(profile))) {
+    invitation();  // Report registration failure here, before the noexcept message handler runs.
+}
 
 InstanceService::~InstanceService() = default;
 
 const std::wstring& InstanceService::restart_arguments() const noexcept { return state_->arguments; }
 
 bool InstanceService::handle(UINT message, WPARAM controller, LPARAM request) noexcept {
-    if (message != state_->message)  return false;
+    if (message != invitation())  return false;
     try { state_->invite({static_cast<DWORD>(controller), static_cast<DWORD>(request)}); }
     catch (...) { OutputDebugStringW(L"Launcher could not queue a pipe invitation.\n"); }
     return true;

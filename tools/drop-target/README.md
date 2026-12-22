@@ -21,7 +21,10 @@ highlight when a supported drop is over the zone.
    the backup succeeds, and the status area shows the copy's path. Scroll the
    status area if the path takes more than three lines.
 5. Use **Open Launcher.toml in Notepad** or **Other editors**, and paste inside
-   the desired tab's `items = [ ... ]` array. Save, then quit and restart Launcher.
+   the desired tab's `items = [ ... ]` array above `%STOP`. Save the file.
+   Launcher reloads the matching drawer automatically by default. If you set
+   `auto_reload = false`, choose **Restart / Reload** on that drawer. If no
+   drawer has that file open, [launch the selected profile](../../docs/configuration.md#select-a-different-profile).
 
 Backup names use the local date and time, for example
 `Launcher.2026-11-27_14-49-25.123.toml`. Each click creates a new copy.

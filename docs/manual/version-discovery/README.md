@@ -5,9 +5,10 @@
 
 This implementation reference explains Launcher’s background version discovery
 from configuration through scanning, presentation, actions, and shutdown.
-The chapters describe the October 2026 implementation. Source, code, and
-figure directives point to examples from that edition. Consult the current
-source for later changes.
+The chapters began with the October 2026 implementation. The December
+review updated source references, the shared worker lifetime, menu row
+selection and [restart handoff](../../windows-relaunch.md). Historical
+figures and test counts still describe the edition that produced them.
 
 | Chapter | Subject |
 | --- | --- |

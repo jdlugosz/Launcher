@@ -22,7 +22,7 @@ class ProfileRecovery final {
 public:
     explicit ProfileRecovery(std::filesystem::path user_directory) : directory_(std::move(user_directory)) {}
     ConfigurationFiles load(FileText primary, const FileLookup& files, bool allow_recovery);
-    void publish(const FileLookup& files) const;
+    void publish() const;
     [[nodiscard]] const std::optional<ConfigError>& problem() const noexcept { return problem_; }
 
 private:

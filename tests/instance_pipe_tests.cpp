@@ -167,6 +167,41 @@ TEST_CASE("Idle connections do not hold up a dock closing", "[instance-pipe]") {
     REQUIRE_THROWS_AS(second.profile(), std::system_error);
 }
 
+TEST_CASE("A close reply is the last message even if the controller keeps its end open", "[instance-pipe]") {
+    using namespace std::literals;
+    Probe dock(L"reply");
+    jmd::Pipewright controller(L"Launcher");
+    const auto invitation = controller.listen(dock.process.information.dwProcessId);
+    REQUIRE(PostMessageW(dock.window, RegisterWindowMessageW(launcher::instance_invitation),
+                         invitation.server, invitation.serial));
+    const auto deadline = GetTickCount64() + 5000;
+    auto pipe = controller.wait_for_Alice(deadline);
+    const auto command = std::as_bytes(std::span(L"close"sv));
+    REQUIRE(jmd::write_async(pipe.get(), command).get(deadline) == command.size());
+    wchar_t reply[16]{};
+    const auto size = jmd::read_async(pipe.get(), std::as_writable_bytes(std::span(reply))).get(deadline);
+    REQUIRE(size == L"closed"sv.size() * sizeof(wchar_t));
+    REQUIRE(std::wstring_view(reply) == L"closed");
+    while (PeekNamedPipe(pipe.get(), nullptr, 0, nullptr, nullptr, nullptr)) {
+        REQUIRE(GetTickCount64() < deadline);
+        Sleep(10);
+    }
+    const auto error = GetLastError();
+    CHECK((error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED));
+    CHECK_FALSE(dock.open_session().profile().path.empty());
+}
+
+TEST_CASE("Closing the conversation leaves the drawer available for another invitation", "[instance-pipe]") {
+    Probe dock(L"reply");
+    auto channel = dock.open_session();
+    const auto profile = channel.profile();
+    channel.reveal();
+    channel.close();
+    channel.close();
+    REQUIRE_THROWS_AS(channel.profile(), std::system_error);
+    REQUIRE(dock.open_session().profile().path == profile.path);
+}
+
 TEST_CASE("Untrusted or expired instance replies are rejected", "[instance-pipe]") {
     for (auto mode : {L"disconnect", L"nul", L"odd", L"surrogate", L"oversize", L"long", L"wrong-kind"}) {
         CAPTURE(mode);
@@ -215,7 +250,11 @@ TEST_CASE("A posted invitation cannot vouch for another process", "[instance-pip
 
 TEST_CASE("Instance services validate the configured reply before accepting requests", "[instance-pipe]") {
     const launcher::InstanceProfile profile{L"C:\\Launcher.toml"};
+    REQUIRE_NOTHROW(launcher::InstanceService(nullptr, L"", profile));
+    REQUIRE_THROWS_AS(launcher::InstanceService(nullptr, L"", {}), std::invalid_argument);
     REQUIRE_THROWS_AS(launcher::InstanceService(nullptr, std::wstring(L"bad\0text", 8), profile), std::invalid_argument);
+    REQUIRE_THROWS_AS(launcher::InstanceService(nullptr, L"bad\xd800", profile), std::invalid_argument);
+    REQUIRE_THROWS_AS(launcher::InstanceService(nullptr, L"", {L"C:\\\xdc00.toml"}), std::invalid_argument);
     REQUIRE_THROWS_AS(launcher::InstanceService(nullptr, std::wstring(32767, L'x'), profile), std::invalid_argument);
 }
 

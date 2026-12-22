@@ -38,9 +38,17 @@ docs\Installer.html for transfer details and existing-profile protection.
 For a separate portable trial when AppData already holds another profile, copy
 Launcher.default.toml to Launcher.toml beside the versioned EXE before starting.
 Otherwise the AppData profile is used when no adjacent Launcher.toml exists.
-Edit Launcher.toml, then choose Restart / Reload. Keep relative icon files
-beneath Icon or Icons so setup can transfer them coherently on a fresh
-installation.
+Opening the same TOML again reveals its drawer, even after Hide. To open
+a second drawer, give the executable a different TOML filename. Add
+--show-all-report to a shortcut to reveal every drawer in this installation
+and open a list of their editable files in the preferred editor.
+
+Save the active TOML to reload it automatically. With auto_reload = false,
+choose Restart / Reload. An invalid edit leaves the current drawer running.
+On a later start Launcher can recover the last working TOML from
+%LOCALAPPDATA%\Długosz\Launcher\Recovery, including for portable copies.
+Choose Edit to correct the original. See docs\Configuration.html for details.
+Keep relative icon files beneath Icon or Icons for transfer during setup.
 For repair, retained-version selection and removal, see docs\Installer.html.
 Installed copies appear as Długosz Launcher in Programs and Features / Installed
 apps. Choose Uninstall there, or use the included Uninstall.cmd with the exact
@@ -50,7 +58,7 @@ The starter tabs open the included Launcher tools and guides, standard Windows
 apps, and the shipped examples. Open docs\Launcher.html for the main guide.
 HTML guides open in your browser and work offline. The main guide links to
 the detailed configuration, launch targets, and appearance references. Open
-the editable TOML examples in Notepad.
+the editable TOML examples in your text editor.
 
 Basic and extra colors are embedded in the running EXE as basic_colors.toml and
 extra_colors.toml. Those fixed files and colors-light.toml/colors-dark.toml are
@@ -60,7 +68,7 @@ settings folder under its original name to load it automatically. Or copy any
 supplied file as colors-custom.toml, edit it, and select colors = "custom".
 Only selectable sets use colors-<name>.toml, such as colors-light.toml.
 Later files replace matching names; partial = true changes only supplied fields.
-Color names use ASCII, normalized to lowercase. Restart to apply palette edits.
+Color names use ASCII, normalized to lowercase. Use Restart / Reload after editing a separate palette.
 Use Try the many-colors demo on the Examples tab to see all 21 colors on a wide top-edge
 dock. Its demo_many_colors.toml selects light; change colors to "dark" to compare.
 
@@ -68,14 +76,13 @@ An item can be written as: { label = "Notepad", target = "notepad.exe" }
 Omit icon to use the target's icon, or specify an icon override. GUI and console
 programs, shortcuts, documents, folders, and links use Windows Shell launching.
 Console programs are visible by default. Icon-only items remain placeholders.
-Quit and restart Launcher to apply edits to the configuration.
 
 LauncherDrop.exe is a small companion for building configuration entries. Drop
 programs, documents, folders, or shortcuts onto its top zone, repeat as needed,
 then Copy All. Open Launcher.toml using its dedicated Notepad button or the
 Other editors dropdown below it, and paste the entries
-inside the desired tab's items = [ ... ] list. The helper generates text only;
-save your edits in your editor, then quit and restart Launcher to apply them.
+inside the desired tab's items = [ ... ] list above %STOP. Save your edits
+in the editor. Launcher Drop generates text and leaves the file unchanged.
 
 LauncherSvgExtractor.exe is the included companion for finding SVG artwork in
 programs and installation folders. Run it when needed, choose a source and a

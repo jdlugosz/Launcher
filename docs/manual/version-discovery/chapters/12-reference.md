@@ -44,14 +44,14 @@ The following anchors are deliberately small enough to begin a targeted read. So
 
 ### Window, presentation and interaction
 
-@source src/main.cpp | void sync_version_activation()
-@source src/main.cpp | void collect_background()
-@source src/main.cpp | void queue_item_presentation(
+@source src/window_versions.cpp | void Window::Impl::sync_version_activation()
+@source src/window.cpp | void Window::Impl::collect_background()
+@source src/window_items.cpp | void Window::Impl::queue_item_presentation(
 @source src/item_presentation.cpp | ItemPresentation prepare_item_presentation(
-@source src/main.cpp | void adopt_item_presentations()
-@source src/main.cpp | void capture_version_results(
-@source src/main.cpp | bool version_adoption_held() const
-@source src/main.cpp | struct VersionMenuSession
+@source src/window_items.cpp | void Window::Impl::adopt_item_presentations()
+@source src/window_versions.cpp | void Window::Impl::capture_version_results(
+@source src/window_versions.cpp | bool Window::Impl::version_adoption_held() const
+@source src/window_impl.hpp | struct VersionMenuSession
 
 ### Diagnostics and instrumentation
 

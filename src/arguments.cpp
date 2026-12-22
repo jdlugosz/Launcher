@@ -68,16 +68,22 @@ Number decimal_value(std::wstring_view digits, const char* error)
 
 } // namespace
 
+// These switches matter only until we select a single operation.
+struct Arguments::Requests {
+    bool notification = false;
+    bool embedding = false;
+    bool stop = false;
+    bool list_adobe_cc = false;
+    bool show_all = false;
+};
+
 void Arguments::read_command_line(Argv argv)
 {
     auto options = Options{argv}.next();
     read_launch_mode(options);
-    no_arguments = options.empty();
-    parse_options(options);
-    validate();
     // A malformed ordinary command line always deserves a diagnostic.
-    unattended_ = smoke_test || stop || notification_activated || !preview.empty() ||
-        !adobe_cc_output.empty();
+    const auto requests = parse_options(options);
+    operation_ = select_operation(requests);
 }
 
 void Arguments::read_launch_mode(Options& remaining)
@@ -98,7 +104,10 @@ void Arguments::read_launch_mode(Options& remaining)
 bool Arguments::suppress_dialog() const noexcept
 {
     // The isolated build stays unattended even after a successful update.
-    return LAUNCHER_VERSION_TEST_HOOKS != 0 || supervised_ || unattended_;
+    if (LAUNCHER_VERSION_TEST_HOOKS || supervised_)  return true;
+    if (operation_ == Operation::show_all)  return !show_all_output.empty();
+    if (operation_ == Operation::list_adobe_cc)  return !adobe_cc_output.empty();
+    return operation_ != Operation::dock;
 }
 
 std::wstring_view Arguments::require_operand(Options& remaining, std::string_view expected)
@@ -112,26 +121,32 @@ std::wstring_view Arguments::require_operand(Options& remaining, std::string_vie
     return operand;
 }
 
-void Arguments::parse_options(Options options)
+Arguments::Requests Arguments::parse_options(Options options)
 {
+    Requests requests;
     for (auto remaining = options; remaining; remaining.advance(1)) {
         const std::wstring_view value(remaining.front());
         if (value == L"--notification-activated") {
-            notification_activated = true;
+            requests.notification = true;
         } else if (value == L"-Embedding") {
-            embedding_ = true;
+            requests.embedding = true;
         } else if (value == L"--smoke-test") {
             smoke_test = true;
+        } else if (value == L"--show-all" || value == L"--show-all-report" || value == L"--show-all-output") {
+            if (requests.show_all)  throw std::runtime_error("Select just one show-all option.");
+            requests.show_all = true;
+            show_all_report = value != L"--show-all";
+            if (value == L"--show-all-output")  show_all_output = require_operand(remaining, "an output filename");
         } else if (value == L"--stop") {
-            stop = true;
+            requests.stop = true;
         } else if (value == L"--test-ui") {
             test_ui = true;
         } else if (value == L"--color-demo") {
             color_demo = true;
         } else if (value == L"--adobe-cc-list") {
-            adobe_cc_list = true;
+            requests.list_adobe_cc = true;
         } else if (value == L"--adobe-cc-list-output") {
-            adobe_cc_list = true;
+            requests.list_adobe_cc = true;
             adobe_cc_output = require_operand(remaining, "an output filename");
 #if LAUNCHER_VERSION_TEST_HOOKS
         } else if (value == L"--version-scenario") {
@@ -161,36 +176,45 @@ void Arguments::parse_options(Options options)
             throw std::runtime_error(std::format("Unknown command line option at argument {}.", index));
         }
     }
+    return requests;
 }
 
-void Arguments::validate() const
+Operation Arguments::select_operation(const Requests& requests) const
 {
-    if (adobe_cc_list && (!config.empty() || color_demo || notification_activated ||
-            embedding_ || stop || smoke_test || test_ui || !scenario.empty() ||
-            !preview.empty() || preview_edge || preview_page != 0)) {
+    const bool dock_options = !config.empty() || color_demo || requests.stop || smoke_test || test_ui ||
+        !scenario.empty() || !preview.empty() || preview_edge || preview_page.value_or(0) != 0;
+    if (requests.show_all && (dock_options || requests.list_adobe_cc || requests.notification ||
+            requests.embedding || wait_before_reveal || preview_page))
+        throw std::runtime_error("Show-all cannot be combined with other operations.");
+    if (requests.list_adobe_cc && (dock_options || requests.notification || requests.embedding)) {
         throw std::runtime_error("AdobeCC listing cannot be combined with normal Launcher options.");
     }
-    if (color_demo && (!config.empty() || stop)) {
+    if (color_demo && (!config.empty() || requests.stop)) {
         throw std::runtime_error("--color-demo cannot be combined with a configuration path or stop.");
     }
-    if (notification_activated) {
-        if (!config.empty() || color_demo || stop || smoke_test || test_ui ||
-                !scenario.empty() || !preview.empty() || preview_edge || preview_page != 0) {
+    if (requests.notification) {
+        if (dock_options) {
             throw std::runtime_error("Notification activation cannot be combined with normal Launcher options.");
         }
-        return;
+        return Operation::notification;
     }
-    if (embedding_) { throw std::runtime_error("COM embedding requires notification activation."); }
+    if (requests.embedding)  throw std::runtime_error("COM embedding requires notification activation.");
     if (preview_edge && preview.empty() && !smoke_test) {
         throw std::runtime_error("--preview-edge requires --render-preview or --smoke-test.");
     }
 #if LAUNCHER_VERSION_TEST_HOOKS
     if (!scenario.empty() && (!config.is_absolute() ||
-            !scenario.is_absolute() || stop || smoke_test || !preview.empty())) {
+            !scenario.is_absolute() || requests.stop || smoke_test || !preview.empty())) {
         throw std::runtime_error("Version scenarios require explicit absolute scenario/configuration paths and cannot use stop, smoke, or preview.");
     }
     if (scenario.empty()) { throw std::runtime_error("The instrumented build requires --version-scenario and an explicit fixture configuration."); }
 #endif
+    if (requests.show_all)  return Operation::show_all;
+    if (requests.list_adobe_cc)  return Operation::list_adobe_cc;
+    if (requests.stop)  return Operation::stop;
+    if (!preview.empty())  return Operation::preview;
+    if (smoke_test)  return Operation::smoke_test;
+    return Operation::dock;
 }
 
 } // namespace launcher::app

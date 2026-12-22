@@ -10,7 +10,8 @@ feature has its own [detailed design](version-discovery-design.md). The
 milestone sections below record decisions from earlier implementations.
 
 - Windows 10 and 11; native x64; Microsoft's supported C++23 mode.
-- One dock initially, attached to a configured edge of a chosen display.
+- One drawer per configuration file within a Windows session, user and
+  installation. Each drawer attaches to its configured display and edge.
 - Float over ordinary windows and suppress the dock during full-screen use
   on its display. Collapsed state shows the tabs, with a short dwell revealing
   the panel. Hovering must not steal keyboard focus.
@@ -447,6 +448,36 @@ window mutations.
 
 Adobe discovery, tab-name tooltips, and tab-face refinements
 remain later milestones.
+
+## Startup, profile identity and lifetime
+
+`wWinMain` delegates to [LauncherApplication](../src/main.cpp). Its `run`
+method handles C++ exceptions, reports a startup failure once and records
+a signed exit code. [Arguments](../src/arguments.cpp) recognizes a leading
+launch mode, validates operands and selects one operation. Supervision
+determines who receives errors. The notification activator has a separate
+message pump and can start without a usable dock configuration.
+
+For a normal launch, [StartupMutex](../src/startup_mutex.cpp) serializes
+discovery and window initialization. Its name depends only on the session,
+user and canonical installation directory. [Running drawer queries](../src/running_drawers.cpp)
+compare the selected file with the editable profile of each participating
+window. A match receives `reveal`. Only an explicit show-all operation visits
+every drawer for that purpose. Restart can stage a replacement alongside
+its parent. The [Windows protocol](windows-relaunch.md) defines the two
+conversations and the point at which each process may exit.
+
+`LoadedProfile` groups the configuration, editable path, lookup context and
+pending recovery copy. The window takes the first three. Successful startup
+allows the application to publish the saved TOML. A failed live reload keeps
+the old window. A fresh launch can [recover from a bad edit](configuration.md#recover-from-a-bad-edit).
+The logger is created on first use. A diagnostic failure falls back to the
+debugger channel without reentering the logger.
+
+The window thread owns a `jmd::ComApartment` in STA mode. Workers that need
+COM create their own apartments. `BackgroundLifetime` outlives the window
+and the other application resources, so the final decision about outstanding
+native workers comes after normal cleanup.
 
 ## Configuration storage milestone
 

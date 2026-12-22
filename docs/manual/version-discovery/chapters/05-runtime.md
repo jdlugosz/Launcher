@@ -46,6 +46,6 @@ After `Work` returns, the executor releases its arbitrary captures and signals a
 
 The owner resets the Event **before** inspecting ready jobs. Consider the two races. If publication preceded the reset, the following acquire inspection finds the result. If publication follows an inspection that saw no result, the worker's subsequent `SetEvent` causes another wake. Publication between reset and inspection is also safe: collection finds it, and a later signal merely causes a redundant drain. Resetting after collection would instead risk erasing a signal from work completed after its ready flag was inspected.
 
-@code src/main.cpp | void collect_background() | 11 | Completion is reset first, then the application drains its independent result owners.
+@code src/window.cpp | void Window::Impl::collect_background() | 11 | Completion is reset first, then the application drains its independent result owners.
 
 The signal carries no HWND or message-queue pointer, avoiding recycled-window races. During a native modal menu loop, the outer wait may pause; the Event remains signaled until collection resumes. Native thread exit is a separate observation, explained in chapter 9.

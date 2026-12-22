@@ -119,14 +119,14 @@ ConfigurationFiles ProfileRecovery::load(FileText primary, const FileLookup& fil
     }
 }
 
-void ProfileRecovery::publish(const FileLookup& files) const {
+void ProfileRecovery::publish() const {
     if (!candidate_)  return;
     const auto destination = recovery_file(directory_, *candidate_);
     const auto directory = destination.parent_path();
     fs::create_directories(directory);
     const OwnedStagingDirectory staging(create_staging_directory(directory));
     const auto pending = staging.configuration_path();
-    files.write_text(pending, candidate_->text);
+    FileLookup::write_text(pending, candidate_->text);
     if (!MoveFileExW(pending.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
         storage_error("Cannot publish the last working profile", destination,
             {static_cast<int>(GetLastError()), std::system_category()});

@@ -17,13 +17,13 @@ Arguments, working directory, show mode, product selector, icon identity and act
 
 The service owns a map of records keyed by these values. Each record tracks configuration membership, visibility, queue state, priority/order, the queued and attempted activation, pending-intent references, an optional running job, the last attempt and the last trusted snapshot. The production scanner callable captures an owned pattern map. Its journal wrapper writes filesystem diagnostics before returning the observation for publication, so reporting does not depend on whether an icon is still visible.
 
-@source src/main.cpp | auto patterns = std::make_shared<std::map<launcher::VersionSearchKey, std::filesystem::path>>();
+@source src/window.cpp | auto patterns = std::make_shared<std::map<launcher::VersionSearchKey, std::filesystem::path>>();
 
 ## A visit is the refresh boundary
 
 The UI calls `sync_version_activation` when the dock's shown state or active tab may have changed. A visit exists only while the dock is expanded and not hidden to the taskbar, transitioning, restarting or unable to lay out its display. Repeated synchronization for the same shown tab returns immediately. Revealing that tab again, or switching to another shown tab, begins another visit.
 
-@source src/main.cpp | void sync_version_activation()
+@source src/window_versions.cpp | void Window::Impl::sync_version_activation()
 
 `begin_activation` validates the visible keys, updates visibility and creates a nonzero increasing token. Every distinct visible search joins an existing job or queues a new check. A job that started during an earlier visit is still useful: joining it marks the new visit as attempted. The service does not start a second worker merely because a reveal occurred while the first worker was blocked.
 

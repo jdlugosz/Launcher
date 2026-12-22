@@ -32,7 +32,7 @@ The combination of a wildcard component and `..` deserves care. A generic lexica
 The provider adapter converts the expanded absolute pattern to the normalized, case-insensitive generic identity used by the service. The service itself compares owned `VersionSearchKey` values. It does not independently perform Windows path normalization every time it receives a request.
 
 @source src/target_versions.cpp | std::filesystem::path normalize_target_version_pattern(
-@source src/main.cpp | std::optional<launcher::VersionSearchKey> version_search(
+@source src/window_versions.cpp | std::optional<launcher::VersionSearchKey> Window::Impl::version_search(
 
 ## What belongs in the key
 

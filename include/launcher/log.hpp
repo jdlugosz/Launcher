@@ -18,7 +18,7 @@
 
 #include "launcher/diagnostics.hpp"
 #include "launcher/config.hpp"
-#include "launcher/file_lookup.hpp"
+#include "launcher/jmd_text.hpp"
 
 namespace launcher {
 
@@ -28,9 +28,8 @@ public:
     Log(const Log&) = delete;
     Log& operator=(const Log&) = delete;
 
-    void configure(const LoggingOptions& options, const std::filesystem::path& config_directory, const FileLookup& files = FileLookup({}, {}));
+    void configure(const LoggingOptions& options, const std::filesystem::path& config_directory);
     std::filesystem::path filesystem_error_path() const;
-    const FileLookup& files() const { return files_; }
     // Choose the destination before the window captures its journal path.
     void prepare() noexcept;
     void resume() noexcept;
@@ -78,7 +77,6 @@ private:
     void write_parts(std::span<const std::string_view> parts, std::source_location where);
     void write_record(std::string_view record, std::source_location where = std::source_location::current()) noexcept;
 
-    FileLookup files_{{}, {}};
     std::filesystem::path path_;
     std::unique_ptr<void, CloseHandle> writer_;
     bool deferred_ = true;

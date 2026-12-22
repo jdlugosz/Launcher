@@ -30,6 +30,7 @@ import jmd.pipe;
 #include <jmd/pipe.hpp>
 #endif
 
+#include "../src/startup_mutex.hpp"
 #include "../src/startup_handoff.hpp"
 #include "../src/startup_diagnostic.hpp"
 #include "launcher/settings.hpp"
@@ -1250,13 +1251,63 @@ TEST_CASE("A ready replacement needs an explicit decision even if its parent exi
     }
 }
 
-TEST_CASE("A plain launch reveals the one default drawer for its installation", "[default-drawer][restart-process]") {
+TEST_CASE("Drawer identity depends only on the local user and installation directory", "[startup-mutex][restart-process]") {
+    RestartFixture fixture;
+    const TestRecoveryDirectory isolated(fixture.directory);
+    const launcher::StartupMutex original(fixture.directory);
+    const launcher::StartupMutex alias(isolated.path / L"..");
+    const launcher::StartupMutex other(isolated.path);
+    CHECK(original.name() == alias.name());
+    CHECK(original.name() != other.name());
+
+    // Nothing from Updater (including its changeable installation ID) belongs
+    // between the session prefix and the application suffix except the digest.
+    using namespace std::literals;
+    constexpr auto prefix = L"Local\\"sv;
+    constexpr auto suffix = L"-Launcher"sv;
+    std::wstring_view scope = original.name();
+    REQUIRE(scope.starts_with(prefix));
+    REQUIRE(scope.ends_with(suffix));
+    scope.remove_prefix(prefix.size());
+    scope.remove_suffix(suffix.size());
+    CHECK(scope.size() == 64);
+    CHECK(scope.find_first_not_of(L"0123456789abcdef") == scope.npos);
+}
+
+TEST_CASE("Startup mutex names are bounded even beyond MAX_PATH", "[startup-mutex][restart-process]") {
+    RestartFixture fixture;
+    // The Catch executable lacks Launcher's longPathAware manifest.
+    const TestRecoveryDirectory isolated(LR"(\\?\)" + fixture.directory.native());
+    auto deep = isolated.path;
+    while (deep.native().size() <= MAX_PATH)  deep /= std::wstring(80, L'x');
+    REQUIRE(std::filesystem::create_directories(deep));
+    const launcher::StartupMutex startup(deep);
+    CHECK(startup.name().size() == 79);
+    auto other = std::async(std::launch::async, [&]() -> DWORD {
+        const auto handle = OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, FALSE, startup.name().c_str());
+        if (!handle)  return WAIT_FAILED;
+        const auto wait = WaitForSingleObject(handle, 0);
+        if (wait == WAIT_OBJECT_0)  ReleaseMutex(handle);
+        CloseHandle(handle);
+        return wait;
+    });
+    CHECK(other.get() == WAIT_TIMEOUT);
+}
+
+TEST_CASE("Ordinary launches reveal one matching profile and show-all reports every drawer", "[default-drawer][restart-process]") {
     RestartFixture fixture;
     const TestRecoveryDirectory isolated(fixture.directory);
     fixture.configuration = fixture.directory / L"Launcher.toml";
-    fixture.write(R"(schema_version = 1
+    const auto report = isolated.path / L"open drawers.txt";
+    const auto editor = test_directory() / L"LauncherRestartProbe.exe";
+    TestHandle opened{CreateEventW(nullptr, TRUE, FALSE, fixture.event_prefix.c_str())};
+    REQUIRE(opened.value);
+    const auto settings = std::format(LR"(schema_version = 1
+[configuration_editor.edit]
+target = '{}'
+arguments = ['--check-report', '{}', '{}', '{{file}}']
 [logging]
-file = 'restart.log'
+file = 'isolated-test-data/restart.log'
 [dock]
 edge = 'top'
 auto_hide = true
@@ -1266,20 +1317,23 @@ reveal_duration_ms = 0
 suppress_fullscreen = false
 [[tabs]]
 name = 'Default drawer fixture'
-items = [{ label = 'Folder', icon = { stock = 'folder' } }]
-)");
+items = [{{ label = 'Folder', icon = {{ stock = 'folder' }} }}]
+)", editor.native(), fixture.event_prefix, report.native());
+    fixture.write(jmd::operator+(jmd::cvt_UTF8{}(settings)));
     struct CopiedExecutable final {
         std::filesystem::path path;
         ~CopiedExecutable() { std::error_code ignored; std::filesystem::remove(path, ignored); }
     } executable{fixture.directory / L"Launcher.exe"};
     REQUIRE(std::filesystem::copy_file(test_directory() / L"Launcher.exe", executable.path));
 
-    const auto start = [&](TestProcess& process, std::wstring arguments = {}, bool suspended = false) {
-        std::wstring command = probe_argument(executable.path.wstring());
+    const auto start = [&](TestProcess& process, std::wstring arguments = {}, bool suspended = false,
+                           std::filesystem::path image = {}) {
+        if (image.empty())  image = executable.path;
+        std::wstring command = probe_argument(image.wstring());
         if (!arguments.empty()) { command += L" " + arguments; }
         STARTUPINFOW startup{};
         startup.cb = sizeof(startup);
-        REQUIRE(CreateProcessW(executable.path.c_str(), command.data(), nullptr, nullptr, FALSE,
+        REQUIRE(CreateProcessW(image.c_str(), command.data(), nullptr, nullptr, FALSE,
             suspended ? CREATE_SUSPENDED : 0, nullptr, fixture.directory.c_str(), &startup, &process.information));
         process.suspended = suspended;
     };
@@ -1312,39 +1366,99 @@ items = [{ label = 'Folder', icon = { stock = 'folder' } }]
     RECT collapsed{};
     REQUIRE(GetWindowRect(original, &collapsed));
     REQUIRE(responsive(original));
-    DWORD_PTR ignored = 0;
-    REQUIRE(SendMessageTimeoutW(original, WM_SYSCOMMAND, SC_MINIMIZE, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 1000, &ignored));
-    REQUIRE(IsIconic(original));
+    const auto hide = [](HWND window) {
+        DWORD_PTR ignored = 0;
+        REQUIRE(SendMessageTimeoutW(window, WM_SYSCOMMAND, SC_MINIMIZE, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 1000, &ignored));
+        REQUIRE(IsIconic(window));
+    };
+    hide(original);
 
-    TestProcess later;
-    start(later);
-    require_clean_exit(later);
-    const auto reveal_started = GetTickCount64();
-    bool expanded = false;
-    do {
-        RECT bounds{};
-        expanded = IsWindowVisible(original) && !IsIconic(original) && GetWindowRect(original, &bounds) &&
-            bounds.bottom - bounds.top > collapsed.bottom - collapsed.top;
-        if (expanded) { break; }
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    } while (GetTickCount64() - reveal_started < 3000);
-    REQUIRE(expanded);
-    REQUIRE(process_window(owner.information.dwProcessId, L"Launcher.DrawingPrototype.Window") == original);
+    const auto named = L"--config " + probe_argument(fixture.configuration.wstring());
+    const auto invoke = [&](std::wstring arguments = {}) {
+        TestProcess command;
+        start(command, arguments);
+        require_clean_exit(command);
+    };
+    const auto expanded = [&](HWND window) {
+        const auto deadline = GetTickCount64() + 3000;
+        do {
+            RECT bounds{};
+            if (IsWindowVisible(window) && !IsIconic(window) && GetWindowRect(window, &bounds) &&
+                    bounds.bottom - bounds.top > collapsed.bottom - collapsed.top)  return true;
+            Sleep(20);
+        } while (GetTickCount64() < deadline);
+        return false;
+    };
+    invoke(named);
+    REQUIRE(expanded(original));
+    hide(original);
+    const auto alias = isolated.path / L"alias.toml";
+    std::filesystem::create_hard_link(fixture.configuration, alias);
+    invoke(probe_argument(alias.wstring()));
+    REQUIRE(expanded(original));
+    hide(original);
 
-    TestProcess explicit_config;
-    start(explicit_config, L"--config " + probe_argument(fixture.configuration.wstring()));
-    const HWND independent = wait_for_window(explicit_config);
+    const auto separate = isolated.path / L"another drawer.toml";
+    REQUIRE(std::filesystem::copy_file(fixture.configuration, separate));
+    TestProcess another;
+    start(another, probe_argument(separate.wstring()));
+    const HWND independent = wait_for_window(another);
     REQUIRE(independent != nullptr);
-    REQUIRE(independent != original);
-    CHECK(connect_to(independent).restart_arguments() ==
-        L"--config " + win32::quote_command_argument(fixture.configuration.wstring()));
-    close(explicit_config, independent);
+    CHECK(IsIconic(original));
+    hide(independent);
+
+    // The very same profile under a different installation must stay hidden.
+    RestartFixture other;
+    const CopiedExecutable unrelated{other.directory / L"Launcher.exe"};
+    REQUIRE(std::filesystem::copy_file(executable.path, unrelated.path));
+    TestProcess outsider;
+    start(outsider, named, false, unrelated.path);
+    const HWND foreign = wait_for_window(outsider);
+    REQUIRE(foreign != nullptr);
+    hide(foreign);
+
+    invoke();
+    REQUIRE(expanded(original));
+    CHECK(IsIconic(independent));
+    hide(original);
+    const auto list = L"+supervised --show-all-output " + probe_argument(report.wstring());
+    const auto read_report = [&] {
+        std::ifstream stream(report, std::ios::binary);
+        REQUIRE(stream);
+        return std::string(std::istreambuf_iterator<char>{stream}, {});
+    };
+    invoke(list);
+    REQUIRE(expanded(original));
+    REQUIRE(expanded(independent));
+    auto expected = fixture.configuration.native() + L"\r\n" + separate.native() + L"\r\n";
+    CHECK(read_report() == "\xEF\xBB\xBF" + std::string(jmd::operator+(jmd::cvt_UTF8{}(expected))));
+    invoke(L"--show-all-report");
+    REQUIRE(WaitForSingleObject(opened.value, 5000) == WAIT_OBJECT_0);
+    CHECK(IsIconic(foreign));
+    close(outsider, foreign);
+    close(another, independent);
     close(owner, original);
+    invoke(list);
+    CHECK(read_report().ends_with("No Launcher drawers are running.\r\n"));
+
+    // The reverse order also counts. An explicit launch owns the default file.
+    TestProcess explicit_config;
+    start(explicit_config, named);
+    const HWND selected = wait_for_window(explicit_config);
+    REQUIRE(selected != nullptr);
+    hide(selected);
+    invoke();
+    REQUIRE(expanded(selected));
+    CHECK(connect_to(selected).restart_arguments() == named);
+    hide(selected);
+    invoke(L"--show-all");
+    REQUIRE(expanded(selected));
+    close(explicit_config, selected);
 
     TestProcess first;
     TestProcess second;
     start(first, {}, true);
-    start(second, {}, true);
+    start(second, named, true);
     REQUIRE(ResumeThread(first.information.hThread) == 1);
     first.suspended = false;
     REQUIRE(ResumeThread(second.information.hThread) == 1);

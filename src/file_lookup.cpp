@@ -120,7 +120,7 @@ std::optional<FileText> FileLookup::read_optional_text(const fs::path& name, Fil
     return find_candidate(*this, name, mode, try_read_text);
 }
 
-fs::path FileLookup::exact_path(const fs::path& name) const {
+fs::path FileLookup::exact_path(const fs::path& name) {
     validate_name(name);
     return full_path(name);
 }
@@ -131,7 +131,7 @@ fs::path FileLookup::runtime_path(const fs::path& configuration) const {
     return result;
 }
 
-std::ofstream FileLookup::open_output(const fs::path& name, bool append) const {
+std::ofstream FileLookup::open_output(const fs::path& name, bool append) {
     const auto path = exact_path(name);
     std::ofstream output(path, std::ios::binary | (append ? std::ios::app : std::ios::trunc));
     if (!output) {
@@ -141,7 +141,7 @@ std::ofstream FileLookup::open_output(const fs::path& name, bool append) const {
     return output;
 }
 
-void FileLookup::write_text(const fs::path& name, std::string_view text) const {
+void FileLookup::write_text(const fs::path& name, std::string_view text) {
     const auto path = exact_path(name);
     auto output = open_output(path);
     output.write(text.data(), static_cast<std::streamsize>(text.size()));
@@ -152,7 +152,7 @@ void FileLookup::write_text(const fs::path& name, std::string_view text) const {
     }
 }
 
-void FileLookup::write_text(const fs::path& name, std::u8string_view text) const {
+void FileLookup::write_text(const fs::path& name, std::u8string_view text) {
     write_text(name, +text);
 }
 

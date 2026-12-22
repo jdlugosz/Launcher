@@ -20,10 +20,10 @@ The runtime therefore keeps every accepted `std::thread` registered. Reaping use
 
 Closing the window first stops new admission, cancels pending launch intentions, deactivates discovery, and releases UI-owned work. The window removes its hooks, tooltips, graphics, notification registration, and other native owners. The application also performs its normal persistence, logging, COM, and restart cleanup before the final runtime decision.
 
-`BackgroundLifetime` is constructed before these owners and destroyed after them, including when the outer exception boundary unwinds. It carries the intended exit code. Its final call reaps exited threads; if none remain, ordinary C++ and process teardown can proceed.
+`BackgroundLifetime` is constructed before these owners and destroyed after them, including when the outer exception boundary unwinds. After handling the requested operation or reporting a C++ exception, `LauncherApplication::run` records the signed exit code with `remember_exit_code`. Its final call reaps exited threads; if none remain, ordinary C++ and process teardown can proceed.
 
 @source src/main.cpp | class BackgroundLifetime final
-@source src/main.cpp | case WM_DESTROY:
+@source src/window.cpp | case WM_DESTROY:
 
 If native work is still live, the runtime instead terminates its own entire process with `TerminateProcess`. This intentionally skips later CRT/static teardown. It neither detaches threads and hopes for the best nor forcibly terminates one worker while continuing to use its process. The explicit cleanup boundary is the reason settings and owned UI resources can still be handled before that final choice.
 
@@ -33,14 +33,16 @@ Completion infrastructure failures have their own emergency exit codes. A failed
 
 @source src/version_discovery_runtime.cpp | [[noreturn]] void end_process
 
-## Restart is a handoff, not an early exit
+## Restart and reload
 
-Restart begins on its own worker while the current dock remains usable. The replacement initializes hidden with a parent process handle, ready and cancel events, and one duplex message pipe. Successful startup means it is ready and waiting for the old process to exit; it has not yet revealed a second dock or started sharing the parent's log.
+A file change and **Restart / Reload** use the same handoff. The current drawer remains available while a dedicated `std::jthread` starts a hidden replacement. The parent queues `restart` on a duplex message pipe before creating the child. The replacement inherits one synchronous endpoint for its three standard handles. The process handle in `+supervised(0x...)` delays reveal until the parent exits.
 
-@source include/launcher/restart.hpp | // Success means the replacement initialized while hidden and is waiting for
+@source include/launcher/restart.hpp | class PendingRestart final
 @source src/window.cpp | void Window::Impl::start_restart()
 
-When the parent receives readiness, it commits the handoff and closes normally. The replacement waits for the parent's actual process exit before resuming its log and revealing. If preparation fails or cancellation wins, the parent remains and reports the failure. The restart worker is separately stop-aware and joined during window destruction. Its transient startup-monitor timer is unrelated to version discovery's timer-free idle behavior.
+The child replies with `ready` or a settings or startup diagnostic. The worker publishes its result and signals the shared completion event. The outer message loop makes the decision after modal UI returns. A newer save can supersede a pending restart. The parent sends `cancel` to abandon the attempt or `proceed` to commit and close. A lost pipe never authorizes a reveal.
+
+After `proceed`, the replacement waits for the parent's process to exit before resuming its log and revealing. A failed reload leaves the old dock running. The restart worker observes stop requests and joins during window cleanup. The [supervised protocol](../../../windows-relaunch.md#supervised-protocol-1) describes this handoff. The separate running-drawer command `close` ends a query without quitting the application.
 
 @source src/restart.cpp | LaunchResult StartupHandoff::complete_restart()
 @source src/window.cpp | void Window::Impl::finish_restart()

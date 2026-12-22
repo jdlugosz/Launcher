@@ -13,6 +13,7 @@ import std;
 #endif
 
 #include "window_impl.hpp"
+#include "window_messages.hpp"
 #include "win32/command_argument.hpp"
 #include "application_text.hpp"
 #include "launcher/adobe_cc.hpp"
@@ -31,12 +32,9 @@ namespace launcher::app {
 namespace {
 
 constexpr int kSnapshotHotkey = 1;
-constexpr UINT kUpdaterRetryChangedMessage = WM_APP + 5;
-constexpr UINT kSettingsChangedMessage = WM_APP + 8;
 constexpr UINT_PTR kDiagnosticTimer = 50;
 constexpr UINT_PTR kUpdaterTimer = 56;
 constexpr std::uint64_t kLaunchRevealGraceMs = 2000;
-
 constexpr wchar_t kWindowClass[] = L"Launcher.DrawingPrototype.Window";
 
 struct OwnedWindow final {
@@ -54,13 +52,7 @@ struct StopContext final {
 BOOL CALLBACK find_owned_window(HWND window, LPARAM parameter)
 {
     auto& context = *reinterpret_cast<StopContext*>(parameter);
-    std::array<wchar_t, 128> name{};
-    if (GetClassNameW(window, name.data(), static_cast<int>(name.size())) == 0 ||
-        wcscmp(name.data(), kWindowClass) != 0) {
-        return TRUE;
-    }
-    DWORD process_id = 0;
-    GetWindowThreadProcessId(window, &process_id);
+    const auto process_id = Window::drawer_process(window);
     if (process_id == 0 || process_id == GetCurrentProcessId()) {
         return TRUE;
     }
@@ -105,9 +97,9 @@ HRESULT Window::initialize(bool smoke_test, bool test_ui, bool restart_pending, 
     return impl_->initialize(smoke_test, test_ui, restart_pending, report_runtime_errors, monitor_startup);
 }
 
-void Window::enable_instance_requests(bool recovered)
+void Window::enable_instance_requests(bool recovered, const std::wstring& scope)
 {
-    impl_->enable_instance_requests(recovered);
+    impl_->enable_instance_requests(recovered, scope);
 }
 
 void Window::show_recovery(const launcher::ConfigError& error)
@@ -123,11 +115,6 @@ void Window::show_pending_runtime_error()
 void Window::reveal_after_restart()
 {
     impl_->reveal_after_restart();
-}
-
-void Window::reveal_from_launch()
-{
-    impl_->reveal_from_launch();
 }
 
 void Window::collect_background()
@@ -166,6 +153,17 @@ void Window::scenario_control(const launcher::VersionScenarioCommand& command)
     impl_->scenario_control(command);
 }
 #endif
+
+DWORD Window::drawer_process(HWND window) noexcept
+{
+    // One extra character distinguishes a longer class with the same prefix.
+    wchar_t name[std::size(kWindowClass) + 1];
+    const int length = GetClassNameW(window, name, static_cast<int>(std::size(name)));
+    if (!length || std::wstring_view(name, length) != kWindowClass)  return 0;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(window, &pid);
+    return pid;
+}
 
 int Window::stop_owned_instances(const std::filesystem::path& executable, Log& log)
 {
@@ -392,7 +390,6 @@ HRESULT Window::Impl::initialize(bool smoke_test, bool test_ui, bool restart_pen
                 L"\n\n" + diagnostic_text(*runtime_error) + L"\n\nLauncher will use the settings from its configuration. The runtime file was left unchanged.";
         });
     }
-    if (!restart_pending_ && !monitor_startup) { show_pending_runtime_error(); }
     return S_OK;
 }
 
@@ -411,7 +408,6 @@ void Window::Impl::reveal_after_restart()
     if (peek_.state() != launcher::DockState::suppressed) { ShowWindow(window_, SW_SHOWNOACTIVATE); }
     InvalidateRect(window_, nullptr, FALSE);
     sync_icon_tooltips();
-    show_pending_runtime_error();
 }
 
 void Window::Impl::reveal_from_launch()
@@ -643,7 +639,7 @@ void Window::Impl::restore_from_taskbar()
     log_.write("Launcher restored from the taskbar.");
 }
 
-void Window::Impl::enable_instance_requests(bool recovered)
+void Window::Impl::enable_instance_requests(bool recovered, const std::wstring& scope)
 {
     std::wstring arguments;
     if (files_.explicitly_named()) { arguments = L"--config " + win32::quote_command_argument(config_path_.wstring()); }
@@ -657,6 +653,11 @@ void Window::Impl::enable_instance_requests(bool recovered)
     // Both menu Restart and external updaters use this same normalized
     // argument text. Temporary restart handles and one-shot modes stay out.
     instance_service_.emplace(window_, std::move(arguments), launcher::InstanceProfile{config_path_.native(), recovered});
+    if (!scope.empty()) {
+        drawer_scope_ = scope;
+        if (!SetPropW(window_, drawer_scope_.c_str(), window_))
+            throw jmd::last_error("Register Launcher drawer");
+    }
 }
 
 void Window::Impl::watch_configuration()
@@ -800,6 +801,10 @@ LRESULT Window::Impl::message(UINT message, WPARAM word, LPARAM parameter)
         // Explorer may have replaced the desktop view and its connection point.
         reconnect_desktop_icon_events_ = true;
         schedule_display_refresh();
+        return 0;
+    }
+    if (instance_service_ && message == kInstanceRevealMessage) {
+        reveal_from_launch();
         return 0;
     }
     if (instance_service_ && instance_service_->handle(message, word, parameter))  return 0;
@@ -1112,6 +1117,7 @@ LRESULT Window::Impl::message(UINT message, WPARAM word, LPARAM parameter)
         DestroyWindow(window_);
         return 0;
     case WM_DESTROY:
+        if (!drawer_scope_.empty())  RemovePropW(window_, drawer_scope_.c_str());
         instance_service_.reset();
         settings_watcher_.reset();
         ambient_.hide();

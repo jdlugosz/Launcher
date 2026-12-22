@@ -48,8 +48,14 @@ diagnostic limit applies only to the [supervised protocol](#supervised-protocol-
 | --- | --- | --- |
 | `get-profile` | `profile\nrecovered: no\nsource: <path>` | Resolved editable TOML path. A recovered dock reports `yes` and still names the original file. |
 | `get-restart-arguments` | `restart-arguments\narguments: <text>` | Exact argument tail, possibly empty, up to 32,766 UTF-16 code units. |
+| `reveal` | `revealing` or `refused` | The dock reports whether it queued a reveal on its UI thread. The conversation stays open. |
+| `close` | `closed` | End this duplex conversation and release its handle. The drawer stays running and can accept new invitations. |
 | `shutdown` | `closing` or `refused` | The dock reports whether it queued a normal close on its UI thread. The conversation ends. |
 | Unknown command | `unsupported` | The dock ends this conversation. |
+
+After querying a drawer, send `close` and release the controller's endpoint.
+A dropped connection also ends the conversation. The supervised replacement
+protocol uses a separate pipe and has no such command.
 
 A controller must wait for the pinned process to exit before replacing its
 files, even after `closing`. If a reply is lost, check the process before
@@ -58,6 +64,32 @@ same executable path. Ordinary Setup and maintenance use the pipe too.
 Elevated maintenance can run under another logon. It sends `WM_CLOSE` directly
 to each reverified window and waits for exit. It never requests profile
 data through that close operation.
+
+### A typical query
+
+On a normal start, the new process is the controller. It holds the startup
+mutex while it looks for an existing drawer. For each participating window
+it issues one invitation and uses the resulting connection for the whole
+conversation.
+
+```text
+New Launcher                               Running drawer
+    |--- posted invitation -------------------->|
+    |<-- client opens the named pipe -----------|
+    |--- get-profile -------------------------->|
+    |<-- profile, recovery flag, editable path -|
+    |--- reveal (only on a match) ------------->|
+    |<-- revealing (queued on the UI thread) ---|
+    |--- close -------------------------------->|
+    |<-- closed --------------------------------|
+    |                                           | continues running
+```
+
+After a nonmatch the controller closes that conversation and tries the next
+window. After a match it exits. A vanished window can be skipped. If a live
+drawer cannot answer, the controller reports failure because that drawer
+might own the requested file. An explicit show-all command instead continues
+through the remaining windows and reports any unresponsive drawers.
 
 ## Restart arguments
 
@@ -92,13 +124,39 @@ must be nonempty and cannot begin with `--` or be `-Embedding`. Use an explicit
 path such as `.\--stop` for a literal filename. Valid unattended commands
 retain their usual behavior.
 
+### Operation selection
+
+[Arguments](../src/arguments.cpp) selects the operation after consuming
+the operands. A leading `+supervised` controls reporting independently.
+Use one operation per invocation. Launcher reserves the process handle in
+`+supervised(0x...)` for a delayed reveal.
+
+| Request | Effect |
+| --- | --- |
+| No filename, a positional filename, or `--config <file>` | Resolve a profile and start or reveal its drawer. |
+| `--color-demo` | Resolve the many-colors demo through the [demo file policy](file-locations.md#file-operations-and-exact-destinations). |
+| `--show-all` | Reveal every participating drawer in this installation, user account and session. |
+| `--show-all-report` | Also open a temporary list of the editable filenames in the default profile's preferred editor. |
+| `--show-all-output <file>` | Reveal the drawers and overwrite the selected output file with the UTF-8 list. No editor opens. |
+| `--stop` | Request shutdown of running drawers at the same executable path and wait for exit. |
+| `--adobe-cc-list` or `--adobe-cc-list-output <file>` | Open or save the [Adobe CC report](launch-targets.md#adobe-creative-cloud). |
+| `--render-preview <file>` | Render a [preview](preview-images.md) and exit. Page indices start at zero. |
+| `--smoke-test` | Run the [native checks](build.md#automated-checks) and exit. |
+| `--notification-activated` | Run the COM notification activator. Windows can append `-Embedding`. |
+
+`--test-ui` is a dock modifier for automation. The instrumented executable
+also accepts [version scenarios](../tests/version-scenarios.md). Neither
+participates in normal drawer discovery. A monitored update or restart
+requires a regular dock. Standalone scripts can use `+supervised` without a
+protocol pipe, for example to write a drawer list without error dialogs.
+
 ### Supervised protocol 1
 
 The `VERSIONINFO` string `\\StringFileInfo\\040904b0\\SupervisedProtocol`
 has value `1`. The product version is independent. Updater checks this
 value in the verified executable before starting the group. If the field
 is absent or unsupported, Updater asks the user to open Launcher manually.
-The first advertised revision supports the following conversations.
+Protocol 1 supports the following conversations.
 
 | Controller | First argument | Queued request | Successful exchange |
 | --- | --- | --- | --- |
@@ -182,8 +240,11 @@ undisturbed until the previous process has exited.
 
 Before starting its file worker, the wizard pins and verifies every affected
 process, then collects all argument strings. A failed or unsupported query
-stops the operation before any instance is closed. Older versions that do not
-implement this request must be closed manually before upgrading.
+stops the operation before any instance is closed. The wizard ends each
+successful query with `close`. A pipe server predating this command may
+return `unsupported` and disconnect. The wizard accepts that reply only
+when ending the query. Older versions that cannot supply restart arguments
+must be closed manually before upgrading.
 
 Immediately before committing files, the worker rechecks the process identity
 against the captured PID, executable path, owner, session and creation time.
@@ -211,6 +272,39 @@ other installations and portable copies are not closed. `Launcher.exe --stop`
 continues to close every matching instance from its own executable path and
 does not select instances by configuration.
 
+## Serializing drawer startup
+
+Ordinary launches take a named mutex before resolving the configuration
+and keep it until the new window can accept invitations and dispatch them.
+A second launch waits up to 15 seconds. An abandoned mutex gives the next
+caller ownership and it enumerates the windows afresh. A timeout is an
+error, since starting another drawer could duplicate a live one.
+
+The name is `Local\<scope>-Launcher`. Windows supplies the session scope.
+The 64 hex digits encode the SHA-256 of the user's SID, a vertical bar and
+the canonical uppercased installation directory, in UTF-16LE. The entire
+name takes 79 characters, even for a directory longer than `MAX_PATH`.
+The access list restricts the mutex to the current user. The 15-second
+mutex wait bounds acquisition. Each pipe conversation has its own deadline.
+
+Installed and portable copies use the same rule. Changing Updater's
+`Anonymous` setting or installation UUID leaves both the startup mutex and
+the window property unchanged. Different installation directories remain
+independent even when they open the same configuration file. When migrating
+from a build with the former UUID-based property, stop the old drawers
+before switching binaries. Setup and development acceptance do this for
+the affected processes.
+
+A participating dock puts this name on its window as a property after
+enabling the pipe service. The next launch enumerates those windows and
+asks each for its editable profile. On a match it requests a reveal and
+exits. An in-progress Restart can create its replacement while its parent
+is still alive. Test windows, previews and smoke tests are outside this
+selection. The [show-all commands](file-locations.md#selecting-and-creating-the-main-configuration)
+use the same enumeration and release the mutex before writing or opening
+the report. A monitored update that encounters an existing matching profile
+reports that the requested profile is already running.
+
 ## First launch after an Updater install
 
 Updater can opt in to the Finish handoff by writing
@@ -232,8 +326,11 @@ never falls back to a saved profile, so its parent can stay open when
 the edited settings are invalid. Updater drains a queued reply even if
 the child has exited. **Review update** ends observation and lets a slow
 dock finish starting without a supervising connection.
-For a failed start, **Edit** uses the verified source and coordinates in
-the [startup failure record](#startup-failure-record). Other instances
+
+For a failed start, Updater's **Edit** uses the verified source and coordinates
+in the [startup failure record](#startup-failure-record). It tries registered
+Notepad++ and falls back to Windows Notepad. A running drawer instead uses
+its [configured editor](configuration.md#choose-a-preferred-editor). Other instances
 continue to be monitored while **Keep waiting** is open. **Start again**
 retries only the failed launches of the same verified update. An instance
 still starting prevents a duplicate retry. Ordinary launches continue to report their own errors.

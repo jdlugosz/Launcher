@@ -98,15 +98,38 @@ chosen app's file icon when the user later sets a default.
 
 When setup closes several Launcher instances, Finish can restart all of them
 with their individual configuration and launch options. Setup first asks every
-affected instance for its restart arguments; if any cannot reply, none are
-closed. Older versions without this support must be closed manually. A fresh
-installation starts one default instance. Clearing the Start checkbox leaves
-Launcher stopped.
+affected instance for its restart arguments. Closing a query leaves that
+drawer running. If any instance cannot reply, Setup leaves them all open.
+Close incompatible older versions manually. A fresh installation starts one
+default drawer. Clearing the Start checkbox leaves Launcher stopped.
+
+Ordinary starts use [one drawer per configuration](configuration.md#select-a-different-profile).
+If a profile fails to load after an update, a saved working copy can bring
+the drawer back. Choose **Edit** in the warning to correct the original.
+This [profile recovery](configuration.md#recover-from-a-bad-edit) leaves the
+installed application version in place.
 
 If installation fails after closing instances, setup attempts to restart them
 from their original paths after checking that the original executable bytes are
 present. If recovery also fails, the error identifies where the saved restart
 information was retained.
+
+### When Updater watches the first start
+
+A compatible Updater can check that each requested drawer finishes startup.
+A hidden drawer or one that recovered its last working settings can be ready.
+If the drawer offers **Edit**, fix the original file there.
+
+If startup fails with **Launcher could not load its settings**, choose
+**Edit** in Updater. It uses registered Notepad++ or Windows Notepad because
+the failed launch may have no usable editor configuration. Save your changes
+and choose **Start again**. Updater retries failed launches and leaves the
+drawers that started successfully alone.
+
+For a slow start, **Keep waiting** continues observation. **Review update**
+leaves the slow instance running. Give it time to appear before starting
+another copy. If Updater cannot monitor a particular Launcher version,
+follow its instructions to start Launcher manually.
 
 ## Files and running applications
 
@@ -157,6 +180,8 @@ adjacent file from `Launcher.default.toml`. Setup normally prepares the installe
 copy's AppData configuration before Finish. If an installed copy later cannot
 find it, it offers to create the configuration in AppData or exit.
 
+Each portable folder has its own set of drawers. Opening the same profile
+from two installations can therefore leave two drawers at the same edge.
 For an independent portable trial when AppData already has your normal profile,
 copy `Launcher.default.toml` to `Launcher.toml` in the extracted folder first.
 Saving that adjacent file reloads it automatically unless you set

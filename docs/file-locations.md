@@ -99,10 +99,31 @@ separate flags; naming `Launcher.toml` explicitly is still an explicit selection
 
 ## Selecting and creating the main configuration
 
-Starting `Launcher.exe` with no arguments opens the default drawer for this
-Windows account, session, and installation. If that drawer is already running,
-Launcher reveals it on its current tab, including after **Hide**. Supplying a
-configuration argument opens a separate drawer.
+Each configuration file gets one running drawer per installation, Windows
+user and session. Running `Launcher.exe` without arguments selects the usual
+`Launcher.toml`. If a drawer already uses that file, Launcher reveals it on
+its current tab, including after **Hide**, and exits. Explicit filenames and
+the default lookup follow the same rule, even for two hard links to one
+file. Other drawers keep their current visibility. A second configuration
+opens a separate drawer.
+
+- `Launcher.exe --show-all` reveals every drawer in this installation.
+- `Launcher.exe --show-all-report` also opens a temporary list of their full
+  configuration filenames in the [default profile's preferred editor](configuration.md#choose-a-preferred-editor).
+  The built-in choices are registered Notepad++ followed by Windows Notepad.
+  A recovered drawer lists its editable original.
+- `Launcher.exe +supervised --show-all-output "C:\Temp\drawers.txt"` writes
+  the same UTF-8 report to the specified file without opening an editor.
+  The file is overwritten. Use a separate output filename.
+
+Starting two copies at once is safe. The second waits for the first to
+finish startup, then checks which profile is already open. If another
+startup takes longer than 15 seconds or a running drawer cannot answer,
+Launcher reports the problem. Retry after that drawer responds.
+
+The show-all commands exit without starting a drawer, even when none are running.
+A report lists one filename per line or says that no drawers are running.
+Any unresponsive drawers are reported and the command returns failure.
 
 An optional positional filename or `--config <filename>` selects a configuration.
 An absolute argument selects that exact file. A relative argument searches the
@@ -133,6 +154,16 @@ default profile preserves any file another process created concurrently.
 program-owned templates are read from their exact locations beside the
 executable. They do not add the program directory to editable-file search roots.
 An installed create-choice also prepares the personal demo when needed.
+
+## Last working profile
+
+After an ordinary drawer starts or reloads successfully, Launcher saves one
+copy of the primary TOML per resolved profile path in
+`%LOCALAPPDATA%\Długosz\Launcher\Recovery`, including for portable use.
+The editable path still determines where relative files and runtime settings
+belong. The copy preserves the original text, including comments and any
+sensitive values. See [recovery after a bad edit](configuration.md#recover-from-a-bad-edit)
+for when Launcher uses it and how to remove it.
 
 ## Runtime settings
 
@@ -218,6 +249,28 @@ discovery retain their own existing semantics. Named pipes used by restart are
 communication channels rather than file-location candidates. Test fixtures and
 instrumented scenario outputs remain confined to their explicitly selected test
 directories. None of these are extra asset search roots.
+
+## Diagnostic files
+
+Installed and portable copies normally write `launcher.log` under
+`%LOCALAPPDATA%\Długosz\Launcher`. The external filesystem error journal
+shares its directory and uses the name `launcher.filesystem-errors.log`.
+
+To keep one drawer's logs separate, add a table like this to its profile.
+
+```toml
+[logging]
+file = 'Studio.log'
+```
+
+A relative name is resolved beside the selected TOML. This example produces
+`Studio.log` and `Studio.filesystem-errors.log`. An absolute filename also
+works. Early startup errors can still use the AppData log before the profile
+has supplied a different destination.
+
+The application log renders each entry on one line. It doubles backslashes
+and shows line breaks and invalid bytes as escapes. For example, `D:\\Art`
+in a log entry represents the folder `D:\Art`. The journal uses JSON lines.
 
 ## Errors and source reporting
 

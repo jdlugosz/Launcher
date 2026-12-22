@@ -186,7 +186,7 @@ descriptive label in the configure command. This option records a label in build
 details and the Windows resource. Configure the instrumentation separately.
 Instrumented builds cannot be packaged.
 
-For an installed copy, the default logs are in
+For installed and portable copies, the default logs are in
 `%LOCALAPPDATA%\Długosz\Launcher`. The application log records startup, graphics,
 and window activity. The filesystem journal records external version-discovery
 errors as UTF-8 JSON lines with the timestamp, affected path, error code, and
@@ -206,6 +206,15 @@ hexadecimal digits. The 4,096-byte message budget applies after escaping.
 Launcher stops between complete characters or escapes and marks truncation.
 The separate filesystem journal retains its JSON encoding.
 
+The first logging request creates the logger. Early messages stay buffered
+until the profile supplies the destination. An ordinary startup failure
+before that point uses the initial log. A staged replacement reports failure
+to the running drawer over the [startup pipe](windows-relaunch.md#supervised-protocol-1).
+If a diagnostic itself throws, the fallback uses `OutputDebugStringW` with
+the source location of the failed reporting call. Look in the debugger's
+output window. This location identifies the reporting code. A TOML file,
+line and column in a settings error identify the user's input.
+
 Logs rotate at 256 KiB per segment. The latest backup has a `.1` suffix,
 and older timestamped segments are retained for at least 48 hours. See
 [Configuration and file locations](file-locations.md) for profile paths and
@@ -213,6 +222,19 @@ and older timestamped segments are retained for at least 48 hours. See
 for journal retention and notification behavior.
 
 ### Automated checks
+
+To exercise [startup, recovery and running-drawer commands](windows-relaunch.md)
+after a Release build, run the following from the checkout.
+
+```powershell
+ctest --preset release -R 'Launcher\.(RestartHandoffNative|InstancePipe)|Closing the conversation|A close reply|Show-all' --output-on-failure
+```
+
+The native fixture uses isolated profiles and temporary executable copies.
+It checks simultaneous launches, hard links, installation boundaries, long
+paths and the preferred editor. The pipe tests distinguish ending a query
+from shutting down the application. The version-scenario preset is separate
+and uses an instrumented executable.
 
 - Launcher calls its native integration checks **smoke tests**.
   `Launcher.exe +supervised --smoke-test --config <path>` initializes and draws a dock,
@@ -249,7 +271,8 @@ for journal retention and notification behavior.
 
 - `Launcher.exe --test-ui` gives the window a taskbar entry for automation and
   logs event counts after five seconds and on exit. `Launcher.exe --stop`
-  closes running copies from the same executable path.
+  closes running copies from the same executable path. The test UI, version
+  scenarios, smoke tests and previews bypass normal profile matching.
 - `LauncherFullscreenProbe.exe --display primary --duration-ms 2000` creates a
   temporary fullscreen window. Add `--focus-other-display` or `--cover` for
   those cases. Use `--color-key-overlay` separately to test a transparent

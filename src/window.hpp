@@ -44,14 +44,14 @@ public:
     Window(const Window&) = delete;
     Window& operator=(const Window&) = delete;
 
+    static DWORD drawer_process(HWND window) noexcept;
     static int stop_owned_instances(const std::filesystem::path& executable, Log& log);
 
     HRESULT initialize(bool smoke_test, bool test_ui, bool restart_pending, bool report_runtime_errors, bool monitor_startup);
     void show_pending_runtime_error();
-    void enable_instance_requests(bool recovered);
+    void enable_instance_requests(bool recovered, const std::wstring& scope);
     void show_recovery(const launcher::ConfigError& error);
     void reveal_after_restart();
-    void reveal_from_launch();
     void collect_background();
     void adopt_background();
     void process_reloads();

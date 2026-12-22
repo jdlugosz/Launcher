@@ -18,6 +18,36 @@ import std;
 #include <catch2/catch_test_macros.hpp>
 
 using launcher::app::Arguments;
+using launcher::app::Operation;
+
+TEST_CASE("Operation selection is independent of supervision", "[arguments]") {
+    const auto read = [](std::initializer_list<const wchar_t*> argv) {
+        Arguments arguments;
+        arguments.read_command_line({argv.begin(), argv.size()});
+        return arguments;
+    };
+    CHECK(read({L"Launcher"}).normal_dock());
+    CHECK(read({L"Launcher", L"+supervised", L"--config", L"work.toml"}).normal_dock());
+    CHECK_FALSE(read({L"Launcher", L"--color-demo"}).normal_dock());
+    CHECK(read({L"Launcher", L"--stop"}).operation() == Operation::stop);
+    CHECK(read({L"Launcher", L"-Embedding", L"--notification-activated"}).operation() == Operation::notification);
+    CHECK(read({L"Launcher", L"+supervised", L"--smoke-test"}).operation() == Operation::smoke_test);
+
+    const auto interactive = read({L"Launcher", L"--adobe-cc-list"});
+    const auto file = read({L"Launcher", L"--adobe-cc-list-output", L"list.txt"});
+    CHECK(interactive.operation() == Operation::list_adobe_cc);
+    CHECK_FALSE(interactive.suppress_dialog());
+    CHECK(file.operation() == interactive.operation());
+    CHECK(file.suppress_dialog());
+
+    const auto implicit = read({L"Launcher", L"--render-preview", L"image.png"});
+    const auto first = read({L"Launcher", L"--preview-page", L"0", L"--render-preview", L"image.png"});
+    CHECK(implicit.operation() == Operation::preview);
+    CHECK(implicit.offscreen());
+    CHECK_FALSE(implicit.preview_page);
+    CHECK(first.preview_page == 0);
+    CHECK(first.operation() == implicit.operation());
+}
 
 TEST_CASE("Only a recognized launch mode can suppress a command line error", "[arguments]") {
     for (const auto mode : {L"+", L"+unknown"}) {
@@ -43,11 +73,36 @@ TEST_CASE("Only a recognized launch mode can suppress a command line error", "[a
     CHECK(supervised.suppress_dialog());
 }
 
+TEST_CASE("Show-all is a separate operation with an optional report", "[arguments]") {
+    Arguments listing;
+    const wchar_t* report[]{L"Launcher", L"--show-all-report"};
+    listing.read_command_line(report);
+    CHECK(listing.operation() == Operation::show_all);
+    CHECK(listing.show_all_report);
+    CHECK(listing.show_all_output.empty());
+
+    Arguments output;
+    const wchar_t* save[]{L"Launcher", L"+supervised", L"--show-all-output", L"my list.txt"};
+    output.read_command_line(save);
+    CHECK(output.show_all_report);
+    CHECK(output.show_all_output == L"my list.txt");
+    CHECK(output.suppress_dialog());
+
+    for (auto extra : {L"--stop", L"--show-all-report", L"--adobe-cc-list", L"dock.toml"}) {
+        Arguments mixed;
+        const wchar_t* bad[]{L"Launcher", L"--show-all", extra};
+        CHECK_THROWS_AS(mixed.read_command_line(bad), std::runtime_error);
+    }
+    Arguments missing;
+    const wchar_t* bad[]{L"Launcher", L"--show-all-output", L"--stop"};
+    CHECK_THROWS_AS(missing.read_command_line(bad), std::runtime_error);
+}
+
 TEST_CASE("A launch mode occupies only the first argument after the executable", "[arguments]") {
     Arguments defaults;
     const wchar_t* mode[]{L"Launcher", L"+supervised"};
     defaults.read_command_line(mode);
-    CHECK(defaults.no_arguments);
+    CHECK(defaults.config.empty());
     CHECK(defaults.supervised());
 
     for (const auto filename : {L"+supervised", L"+other", LR"(.\--stop)", LR"(.\+supervised)"}) {

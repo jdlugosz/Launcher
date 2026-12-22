@@ -16,6 +16,7 @@ import std;
 #endif
 
 #include "launcher/log.hpp"
+#include "launcher/file_lookup.hpp"
 
 namespace launcher {
 namespace {
@@ -60,8 +61,7 @@ void Log::CloseHandle::operator()(void* handle) const noexcept {
     ::CloseHandle(handle);
 }
 
-void Log::configure(const LoggingOptions& options, const std::filesystem::path& config_directory, const FileLookup& files) {
-    files_ = files;
+void Log::configure(const LoggingOptions& options, const std::filesystem::path& config_directory) {
     if (options.file) { path_ = config_directory / *options.file; }
 }
 
@@ -71,7 +71,7 @@ std::filesystem::path Log::filesystem_error_path() const {
 
 void Log::prepare() noexcept try {
     if (writer_) { return; }
-    const auto base = files_.exact_path(path_);
+    const auto base = FileLookup::exact_path(path_);
     std::filesystem::create_directories(base.parent_path());
     for (unsigned number = 1; number != 0; ++number) {
         auto candidate = number == 1 ? base :

@@ -85,6 +85,10 @@ try {
         Check (!$profile.Recovered -and $profile.Path -ceq ('D:\' + [char]0x8CC7 + [char]0x6599 + '\profile.toml')) 'Unexpected profile.'
         Check ($client.ReadRestartArguments() -ceq $text) 'The same connection can serve another request.'
         Reject { [LauncherSetup.InstancePipe]::new($normal.Window, $PID, 100) } 'different process than expected'
+        $client.Reveal()
+        $client.Close()
+        Check (!$normal.Process.HasExited) 'Closing the conversation must leave the dock alive.'
+        $client = Connect-Probe $normal
         $client.Shutdown()
         Check ($normal.Process.WaitForExit(3000) -and $normal.Process.ExitCode -eq 0) 'Expected orderly process exit.'
     } finally { $client.Dispose() }

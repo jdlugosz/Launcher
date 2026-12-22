@@ -44,6 +44,20 @@ file operations, process and shortcut behavior, worker decisions, and wizard
 pages. The checks use isolated fixtures and run without UAC or changes to a
 normal installation or personal profile.
 
+## Querying and closing drawers
+
+`WindowTextQuery.cs` retains its installed filename for maintenance verification.
+It implements an `InstancePipe` client. Collect each verified drawer's restart
+arguments and end the conversation with `Close()`. Dispose the client even if
+a request fails. An older pipe server may answer `unsupported` to `close`
+and disconnect. The current client accepts that final reply.
+
+Only after collecting all arguments does Setup revalidate the processes and
+request `Shutdown()` on fresh connections. Elevated maintenance can run under
+a different logon and sends a bounded `WM_CLOSE` to each reverified window.
+Wait for process exit before replacing files. See the
+[installer lifecycle](../../docs/windows-relaunch.md#installer-lifecycle).
+
 ## Where to make a change
 
 | Area | Source |
@@ -52,7 +66,7 @@ normal installation or personal profile.
 | Native entry points and packing-list verification | [`LauncherSetup.cpp`](LauncherSetup.cpp), [`CMakeLists.txt`](CMakeLists.txt) |
 | Installation discovery and process inspection | [`Discovery.ps1`](Discovery.ps1), [`Processes.ps1`](Processes.ps1) |
 | File deployment, Windows registration, and track enrollment | [`Deployment.ps1`](Deployment.ps1), [`Registration.ps1`](Registration.ps1) |
-| [Running instance pipe](../../docs/windows-relaunch.md#contacting-a-running-dock), graceful shutdown, restart, and shortcuts | [`Lifecycle.ps1`](Lifecycle.ps1), [`WindowTextQuery.cs`](WindowTextQuery.cs) |
+| [Running instance pipe](../../docs/windows-relaunch.md#contacting-a-running-dock), graceful shutdown, restart, and shortcuts | [`Lifecycle.ps1`](Lifecycle.ps1), [`Processes.ps1`](Processes.ps1), [`WindowTextQuery.cs`](WindowTextQuery.cs) |
 | Portable profile transfer | [`PortableProfile.ps1`](PortableProfile.ps1) |
 | Repair, rollback, and uninstall | [`Maintenance.ps1`](Maintenance.ps1) |
 | Signed archive verification and interrupted-restore handling | [`ArchiveRecovery.ps1.in`](ArchiveRecovery.ps1.in), [`ArchiveRestoreJournal.ps1`](ArchiveRestoreJournal.ps1) |

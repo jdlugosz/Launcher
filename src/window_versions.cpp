@@ -361,7 +361,7 @@ void Window::Impl::report_unmatched_adobe_targets(const launcher::VersionSearchK
     try {
         background_.start([completion, report, editor = configuration_.configuration_editor, directory = config_directory_] {
             try {
-                const auto path = write_adobe_cc_report(report);
+                const auto path = write_text_report(report);
                 completion->result = launcher::open_in_editor(editor, directory, path);
             } catch (const std::exception& error) {
                 completion->result.error_code = ERROR_GEN_FAILURE;

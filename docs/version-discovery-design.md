@@ -1412,9 +1412,11 @@ Baseline implementation anchors (functions are more durable than line numbers):
   final process boundary.
 - [launch.cpp](../src/launch.cpp): `version_target_pattern`, concrete preparation,
   expansion markers and action preservation.
-- [main.cpp](../src/main.cpp): visible-tab discovery activation, ready-result
-  collection/adoption, `append_installed_versions`, `icon_context_menu`, interaction
-  holds and current fullscreen event hooks.
+- [main.cpp](../src/main.cpp) owns startup, the message pump and final worker
+  lifetime. [window.cpp](../src/window.cpp) collects results and coordinates
+  restart. [window_versions.cpp](../src/window_versions.cpp) handles activation
+  and adoption. [window_menus.cpp](../src/window_menus.cpp) maps version rows
+  to the frozen menu session.
 - [filesystem_error_log.cpp](../src/filesystem_error_log.cpp): worker-owned external
   error journal, full paths, Windows error text, independent rotation and best-effort
   failure containment; [filesystem_error_log_tests.cpp](../tests/filesystem_error_log_tests.cpp)
@@ -1423,8 +1425,8 @@ Baseline implementation anchors (functions are more durable than line numbers):
   unchanged-error suppression and successful-recovery reset.
 - [app_notification.cpp](../src/app_notification.cpp): persistent SDK ABI/WRL
   `ToastGeneric`, per-user identity/COM registration and owned activation inbox;
-  `main.cpp` connects live activation to completion handling and handles cold
-  activation before configuration startup.
+  `Window::Impl::collect_background` handles live activation. The notification
+  pump in `main.cpp` handles cold activation before configuration startup.
 - [shell_context_menu.cpp](../src/shell_context_menu.cpp): native COM ownership,
   command offsets, invocation and message forwarding.
 - [svg_images.cpp](../src/svg_images.cpp) and

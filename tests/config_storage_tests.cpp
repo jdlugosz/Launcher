@@ -337,7 +337,7 @@ TEST_CASE("Profile recovery publishes the parsed text only after successful star
     REQUIRE_FALSE(fs::exists(directory));
     const std::string broken = "# error on line two\nbroken = [";
     write_bytes(path, broken);
-    startup.publish(files);
+    startup.publish();
     const auto saved = fs::directory_iterator(directory)->path();
     REQUIRE(read_bytes(saved) == valid_default);
     REQUIRE(read_bytes(path) == broken);
@@ -356,7 +356,7 @@ TEST_CASE("Profile recovery publishes the parsed text only after successful star
         CHECK(retry.problem()->source_file == path);
         CHECK(retry.problem()->source_line == 2);
         CHECK(retry.problem()->source_column == 11);
-        retry.publish(files);
+        retry.publish();
         CHECK(fs::last_write_time(saved) == stamp);
         CHECK(read_bytes(path) == broken);
         const std::string corrected = "[[tabs]]\nname = 'Corrected'\nitems = []\n";
@@ -368,7 +368,7 @@ TEST_CASE("Profile recovery publishes the parsed text only after successful star
         CHECK(read_bytes(saved) == valid_default);
         launcher::ProfileRecovery replacement(user);
         replacement.load(files.read_text(path), files, false);
-        replacement.publish(files);
+        replacement.publish();
         CHECK(read_bytes(saved) == corrected);
         CHECK(std::distance(fs::directory_iterator(directory), fs::directory_iterator{}) == 1);
     }
@@ -380,7 +380,7 @@ TEST_CASE("Profile recovery publishes the parsed text only after successful star
         REQUIRE_THROWS_AS(second.load(files.read_text(other), files, true), launcher::ConfigError);
         write_bytes(other, "[[tabs]]\nname = 'Other'\nitems = []\n");
         second.load(files.read_text(other), files, true);
-        second.publish(files);
+        second.publish();
         write_bytes(other, broken);
         CHECK(second.load(files.read_text(other), files, true).configuration.tabs.front().name == u8"Other");
         CHECK(read_bytes(saved) == valid_default);
@@ -407,7 +407,7 @@ TEST_CASE("Profile recovery publishes the parsed text only after successful star
         replacement.load(files.read_text(path), files, true);
         auto lock = jmd::hold(CreateFileW(saved.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr));
         REQUIRE(lock);
-        REQUIRE_THROWS_AS(replacement.publish(files), launcher::ConfigError);
+        REQUIRE_THROWS_AS(replacement.publish(), launcher::ConfigError);
         lock.reset();
         CHECK(read_bytes(saved) == valid_default);
         CHECK(std::distance(fs::directory_iterator(directory), fs::directory_iterator{}) == 1);

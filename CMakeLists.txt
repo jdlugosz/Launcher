@@ -548,7 +548,7 @@ launcher_use_windows_pch(LauncherMenus)
 launcher_use_std_module(LauncherMenus)
 
 add_executable(Launcher WIN32
-    src/main.cpp src/arguments.cpp src/application_reports.cpp src/default_drawer.cpp
+    src/main.cpp src/arguments.cpp src/application_reports.cpp src/startup_mutex.cpp src/running_drawers.cpp
     src/window.cpp src/window_layout.cpp src/window_display.cpp src/window_drawing.cpp src/layered_frame.cpp
     src/ambient_shadow.cpp
     src/window_input.cpp src/window_scroll.cpp src/window_items.cpp src/window_versions.cpp src/window_launch.cpp src/window_menus.cpp
@@ -747,7 +747,7 @@ set(ENV{TMPDIR} "$ENV{TEMP}")
         launcher_use_std_module(${probe})
     endforeach()
     add_dependencies(LauncherImageTests LauncherLaunchGuiProbe)
-    add_executable(LauncherLaunchTests src/arguments.cpp tests/arguments_tests.cpp
+    add_executable(LauncherLaunchTests src/arguments.cpp src/startup_mutex.cpp tests/arguments_tests.cpp
         tests/launch_native_tests.cpp tests/restart_tests.cpp tests/instance_pipe_tests.cpp tests/adobe_cc_tests.cpp tests/updater_settings_tests.cpp
         tests/adobe_cc_cache_tests.cpp tests/target_versions_tests.cpp tests/target_version_scan_tests.cpp tests/version_discovery_tests.cpp tests/version_discovery_runtime_tests.cpp tests/item_version_catalog_tests.cpp tests/filesystem_error_log_tests.cpp tests/filesystem_error_notice_tests.cpp tests/app_notification_tests.cpp)
     add_executable(LauncherAppNotificationProbe tests/app-notification-probe.cpp)
@@ -844,7 +844,9 @@ set(ENV{TMPDIR} "$ENV{TEMP}")
         -SourceDirectory "$<TARGET_FILE_DIR:Launcher>"
         -OutputDirectory "${CMAKE_CURRENT_BINARY_DIR}/install-layout-tests/$<CONFIG>"
         CONFIGURATIONS Release RelWithDebInfo MinSizeRel)
-    set_tests_properties(Launcher.InstallLayout PROPERTIES TIMEOUT 60 RESOURCE_LOCK LauncherNativeSmoke)
+    # Acceptance rechecks the entire source directory for running processes.
+    # Even a short-lived command-line probe can race that check in parallel.
+    set_tests_properties(Launcher.InstallLayout PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
     add_test(NAME Launcher.InstallerRegistration COMMAND ${LAUNCHER_INSTALLER_CHECK}
         -NoProfile -ExecutionPolicy Bypass -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/installer-registration.ps1"
         -OutputDirectory "${CMAKE_CURRENT_BINARY_DIR}/installer-registration-tests/$<CONFIG>")

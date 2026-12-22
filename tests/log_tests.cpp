@@ -559,10 +559,9 @@ TEST_CASE("Log destinations stay exact when other search roots contain the same 
     REQUIRE(fs::create_directory(user));
     write_file(program / "launcher.log", "portable log stays here");
     write_file(user / "launcher.log", "user log stays here");
-    const launcher::FileLookup files(program / "Launcher.exe", user);
     {
         launcher::Log log(destination);
-        log.configure({}, destination.parent_path(), files);
+        log.configure({}, destination.parent_path());
         log.write("exact destination");
         CHECK_FALSE(fs::exists(destination));
         log.resume();

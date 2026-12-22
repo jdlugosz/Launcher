@@ -22,7 +22,7 @@ The main application log records chronology, attempts, retained catalogs, worker
 The actual journal writes one complete object per line and includes the timestamp. Windows error values retain the system error domain. Generic adapter errors retain their own domain rather than being converted into a misleading Win32 message. Formatting native messages uses the appropriate Windows lookup and ignores insert placeholders.
 
 @source src/filesystem_error_log.cpp | bool is_external_filesystem_error(
-@source src/filesystem_error_log.cpp | std::string record_for(
+@source src/filesystem_error_log.cpp | std::u8string record_for(
 
 ## Logging happens before UI adoption
 
@@ -33,7 +33,7 @@ Healthy scans return from the journal's fast path before acquiring its mutex. Th
 The UI notices the shared write-failure indication and records a compact internal-log message. It does not synchronously retry filesystem writes while painting or handling pointer motion. The native error remains an error observation even when its diagnostic destination is unavailable.
 
 @code src/filesystem_error_log.cpp | bool FilesystemErrorLog::append( | 10 | Healthy scans bypass journal serialization
-@source src/main.cpp | void capture_version_results(
+@source src/window_versions.cpp | void Window::Impl::capture_version_results(
 
 The journal follows the normal log's parent directory and filename stem. The default name is `launcher.filesystem-errors.log`. Rotation uses a nominal 256 KiB limit and keeps complete records, including a single oversized record. The newest backup has a `.1` suffix. Earlier segments stay available for at least 48 hours from their last write. A journal destination on a slow device can itself block an error-reporting worker. The runtime's ownership and shutdown rules still apply to that work.
 

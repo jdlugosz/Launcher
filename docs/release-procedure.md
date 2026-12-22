@@ -154,6 +154,22 @@ completed ZIP separately when publishing it for archive recovery.
 
 ## Shared Updater Client
 
+Check [startup protocol compatibility](windows-relaunch.md#supervised-protocol-1)
+when changing either side of the Launcher handoff. The EXE advertises
+`SupervisedProtocol` in its version resource independently of the product
+version. The running-drawer query protocol and the Setup startup-plan schema
+are separate contracts.
+
+For a release that changes startup communication, test the signed client
+upgrade from the version users already have. Include a real Setup upgrade
+with a default drawer and a second, explicitly named profile. Check that
+both restart with the correct editable TOML and that clearing the Start
+checkbox leaves them stopped. Exercise a bad profile, a corrected retry
+and a slow startup. Verify that a successful drawer stays running when
+another needs a retry. See [installer behavior](installer.md#when-updater-watches-the-first-start)
+and the [Finish handoff](windows-relaunch.md#first-launch-after-an-updater-install).
+A development hard-link switch skips Setup and cannot verify that handoff.
+
 **About → Check now** uses the installed updater in Launcher's scope. For
 missing-helper downloads, set `LAUNCHER_UPDATER_BOOTSTRAP_MANIFEST_URL` to
 `https://updates.dlugosz.enterprises/downloads/shared-updater/bootstrap.json` and

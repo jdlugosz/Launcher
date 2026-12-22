@@ -14,6 +14,7 @@ import std;
 #endif
 
 #include "window_impl.hpp"
+#include "window_messages.hpp"
 #include "application_text.hpp"
 #include "window_geometry.hpp"
 #include "launcher/adjustments_dialog.hpp"

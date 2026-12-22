@@ -12,6 +12,7 @@ import std;
 #include <span>
 #endif
 
+#include "launcher/jmd_text.hpp"
 #include "startup_diagnostic.hpp"
 
 namespace launcher {
@@ -24,17 +25,6 @@ constexpr auto source_label = L"source: "sv;
 constexpr auto position_label = L"position: "sv;
 constexpr auto details_label = L"details: "sv;
 constexpr auto max_coordinate = std::numeric_limits<std::int32_t>::max();
-
-bool high_surrogate(wchar_t ch) noexcept { return ch >= 0xd800 && ch <= 0xdbff; }
-
-bool valid_text(std::wstring_view text) noexcept {
-    bool needs_low = false;
-    for (const auto ch : text) {
-        if (!ch || needs_low != (ch >= 0xdc00 && ch <= 0xdfff))  return false;
-        needs_low = high_surrogate(ch);
-    }
-    return !needs_low;
-}
 
 bool valid_source(std::wstring_view path) noexcept {
     if (path.size() < 4)  return false;
@@ -67,7 +57,7 @@ std::wstring_view StartupDiagnostic::encode(Buffer& buffer) const noexcept {
     // Reserve space for a complete details label and at least 512 code units.
     constexpr auto reserved = details_label.size() + 512uz;
     const bool include_source = settings && source.size() <= room.size() - reserved - source_label.size() - 1 &&
-        valid_source(source) && valid_text(source);
+        valid_source(source) && jmd::valid_utf16_without_nul(source);
     if (include_source) {
         append(source_label);
         append(source);
@@ -91,9 +81,9 @@ std::wstring_view StartupDiagnostic::encode(Buffer& buffer) const noexcept {
     const bool truncate = body.size() > room.size();
     if (truncate) {
         body.remove_suffix(body.size() - room.size() + 1);
-        if (high_surrogate(body.back()))  body.remove_suffix(1);
+        if (jmd::is_high_surrogate(body.back()))  body.remove_suffix(1);
     }
-    if (body.empty() || !valid_text(body)) {
+    if (body.empty() || !jmd::valid_utf16_without_nul(body)) {
         append(std::wstring_view(fallback));
     } else {
         append(body);
@@ -103,7 +93,7 @@ std::wstring_view StartupDiagnostic::encode(Buffer& buffer) const noexcept {
 }
 
 std::optional<StartupDiagnostic> StartupDiagnostic::decode(std::wstring_view message) noexcept {
-    if (message.size() > byte_limit / sizeof(wchar_t) || !valid_text(message))  return {};
+    if (message.size() > byte_limit / sizeof(wchar_t) || !jmd::valid_utf16_without_nul(message))  return {};
     const auto take_line = [&message]() noexcept {
         const auto end = message.find(L'\n');
         if (end == message.npos)  return std::wstring_view{};

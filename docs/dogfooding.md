@@ -69,8 +69,9 @@ export records the same handoff as a dogfood install.
 
 Acceptance saves the restart arguments for every affected running instance
 before requesting a graceful close. It waits for each process to exit, then
-starts one replacement per stopped instance with its saved arguments. Two
-instances of the same `Launcher.exe` keep their individual configurations.
+starts one replacement per stopped instance with its saved arguments. Each
+distinct profile keeps its own drawer. If two saved argument strings select
+the same file, ordinary startup can reveal the drawer already using it.
 If the replacement fails, acceptance tries to restore already stopped instances
 from their verified original executables. An instance that cannot report its
 arguments needs to be closed manually before acceptance can proceed.
@@ -84,7 +85,7 @@ release saves a configuration snapshot and its runtime file when present,
 and keeps any existing snapshot.
 
 `Run-Launcher.cmd` starts the accepted installation. Pass a configuration path
-to test with a separate profile. The scripts request startup through the
+to test with a different profile. Passing the active file reveals its drawer. The scripts request startup through the
 desktop Explorer so Launcher uses the interactive user's profile. For the
 installed and portable paths, see [Configuration and file locations](file-locations.md).
 
@@ -120,14 +121,17 @@ function Read-DogfoodInstances {
 ```
 
 Read this list before acceptance and again once the restarted drawers have
-initialized. For an existing set of instances, check for the same count, new
-PIDs, and the same restart strings including duplicates. An implicit default
-configuration has no `--config` argument. Check the new processes' File versions
+initialized. For ordinary drawers, check for one new PID per distinct editable
+profile and compare the restart arguments. An implicit default configuration
+has no `--config` argument. Check the new processes' File versions
 with `Get-Process -Id <pid>` and `MainModule.FileVersionInfo.FileVersion`.
 
 To check the exact editable TOML even for the default dock, query the verified
 process over its [instance pipe](windows-relaunch.md#contacting-a-running-dock).
 The returned `Recovered` flag identifies a dock using its last working copy.
+`Close()` ends the query and leaves the drawer running. Always dispose the
+local handles, including on failure. For an interactive check that also
+reveals every drawer, use `Launcher.exe --show-all-report`.
 
 ```powershell
 foreach ($entry in Read-DogfoodInstances) {
@@ -136,7 +140,11 @@ foreach ($entry in Read-DogfoodInstances) {
     try {
         if ($dock.Path -ine $active -or $dock.CreationTimeUtc.ToString('o') -cne $entry.CreationTimeUtc) { continue }
         $pipe = [LauncherSetup.InstancePipe]::new($dock.MainWindow, $dock.ProcessId, 5000)
-        try { $pipe.ReadProfile() } finally { $pipe.Dispose() }
+        try {
+            $profile = $pipe.ReadProfile()
+            $pipe.Close()
+            $profile
+        } finally { $pipe.Dispose() }
     } finally { $dock.Dispose() }
 }
 ```

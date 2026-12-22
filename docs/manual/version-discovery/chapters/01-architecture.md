@@ -28,9 +28,9 @@ The UI's ordinary message wait observes that Event alongside Windows input. Coll
 
 The UI then selects an exact candidate for each binding. A presentation worker prepares launch information, a label and icon pixels in its own COM apartment. When the desired generation finishes and no interaction holds adoption, the UI adopts the complete presentation together. A user action copies this concrete state, rather than asking the filesystem to resolve “latest” again.
 
-@source src/main.cpp | void sync_version_activation()
+@source src/window_versions.cpp | void Window::Impl::sync_version_activation()
 @source src/version_discovery.cpp | std::size_t collect() noexcept
-@source src/main.cpp | void bind_item_presentation(
+@source src/window_items.cpp | void Window::Impl::bind_item_presentation(
 
 ## Responsibilities and dependencies
 
@@ -52,7 +52,7 @@ The repository still contains `TargetVersionCache`, which represents the earlier
 
 Start at the Window's service construction and `version_search()` adapter when tracing live behavior. Then follow the injected scanner into the generic or Adobe provider. The source map at the end of the book provides the shorter route through the current call graph.
 
-@source src/main.cpp | std::make_unique<launcher::VersionDiscoveryService>
+@source src/window.cpp | std::make_unique<launcher::VersionDiscoveryService>
 @source src/target_version_cache.cpp | bool TargetVersionCache::refresh(
 
 ## Core invariants

@@ -7,7 +7,9 @@
 #include "launcher/std_header_macros.hh"
 import std;
 #else
+#include <algorithm>
 #include <array>
+#include <ranges>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -71,6 +73,18 @@ bool receipt(const std::filesystem::path& path, const launcher::LaunchResult& re
 }
 
 int run(int count, wchar_t** arguments, HINSTANCE instance) {
+    if (count == 5 && std::wstring_view(arguments[1]) == L"--check-report") {
+        const std::filesystem::path report(arguments[4]);
+        if (!std::filesystem::equivalent(report.parent_path(), std::filesystem::temp_directory_path()))  return 1;
+        std::ifstream actual(report, std::ios::binary);
+        std::ifstream expected(std::filesystem::path(arguments[3]), std::ios::binary);
+        if (!actual || !expected || !std::ranges::equal(std::views::istream<char>(actual >> std::noskipws),
+                std::views::istream<char>(expected >> std::noskipws)))  return 1;
+        actual.close();
+        std::filesystem::remove(report);
+        Handle opened{OpenEventW(EVENT_MODIFY_STATE, FALSE, arguments[2])};
+        return opened.value && SetEvent(opened.value) ? 0 : 2;
+    }
     if (count == 7 && std::wstring_view(arguments[1]) == L"--check-edit") {
         if (std::wstring_view(arguments[3]) != arguments[4] || std::wstring_view(arguments[5]) != L"2" ||
                 std::wstring_view(arguments[6]) != L"11")  return 1;

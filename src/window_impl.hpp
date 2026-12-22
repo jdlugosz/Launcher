@@ -62,10 +62,6 @@ inline constexpr UINT kIconVersionFirst = 0x800;
 inline constexpr UINT kIconShellFirst = 0x3000;
 inline constexpr UINT kIconShellLast = 0x7fff;
 inline constexpr wchar_t kInstalledVersionsHeading[] = L"Installed Versions";
-inline constexpr UINT kFullscreenMessage = WM_APP + 1;
-inline constexpr UINT kReconfigureMessage = WM_APP + 2;
-inline constexpr UINT kDesktopSwitchMessage = WM_APP + 4;
-inline constexpr UINT kDesktopIconSizeChangedMessage = WM_APP + 7;
 inline constexpr UINT_PTR kGapPointerTimer = 51;
 inline constexpr UINT_PTR kMotionTimer = 55;
 inline constexpr UINT_PTR kDisplayRefreshTimer = 57;
@@ -256,7 +252,7 @@ public:
     ~Impl();
     HRESULT initialize(bool smoke_test, bool test_ui, bool restart_pending, bool report_runtime_errors, bool monitor_startup);
     void show_pending_runtime_error();
-    void enable_instance_requests(bool recovered);
+    void enable_instance_requests(bool recovered, const std::wstring& scope);
     void show_recovery(const launcher::ConfigError& error);
     void reveal_after_restart();
     void reveal_from_launch();
@@ -642,6 +638,7 @@ private:
     std::shared_ptr<RestartCompletion> restart_completion_;
     std::jthread restart_worker_;
     std::optional<launcher::InstanceService> instance_service_;
+    std::wstring drawer_scope_;
     bool test_ui_mode_ = false;
     bool diagnostics_enabled_ = false;
     bool diagnostics_reported_ = false;

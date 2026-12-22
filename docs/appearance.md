@@ -154,11 +154,15 @@ outline = "#84520A"
 tab.hover = "#000000"
 ```
 
-An unknown tab color stops startup. Interactive Launcher opens an
-`available-colors-<pid>.txt` report with the missing name, the loaded sources,
-and the available choices. Fix the name or supply the missing definition and
-start it again. During a reload, the running dock shows the error and keeps
-the last working profile. Correct the name and save again.
+If a tab uses an unknown color, correct the spelling or supply the missing
+definition. A failed reload leaves the current drawer running. On a fresh
+start Launcher can [recover the last working profile](configuration.md#recover-from-a-bad-edit)
+and offer **Edit**. If startup fails with an unknown color, interactive
+Launcher opens an `available-colors-<pid>.txt` report with the missing name,
+loaded sources and available choices. It uses the profile's preferred editor.
+
+Save the active profile to retry with automatic reload enabled. If you
+changed only a separate palette, choose **Restart / Reload**.
 
 ## Icon size and spacing
 

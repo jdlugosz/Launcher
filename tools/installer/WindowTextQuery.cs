@@ -77,6 +77,20 @@ namespace LauncherSetup {
             return new InstanceProfile { Path = path, Recovered = state == "yes" };
         }
 
+        public void Reveal() {
+            if (Exchange("reveal", "revealing").Length != 0)
+                throw new InvalidDataException("Invalid reveal reply.");
+        }
+
+        public void Close() {
+            try {
+                string reply = Exchange("close", "");
+                // Setup can still be upgrading a dock that predates close.
+                if (reply != "closed" && reply != "unsupported")
+                    throw new InvalidDataException("Invalid close reply.");
+            } finally { Dispose(); }
+        }
+
         public void Shutdown() {
             if (Exchange("shutdown", "closing").Length != 0)
                 throw new InvalidDataException("Invalid shutdown reply.");

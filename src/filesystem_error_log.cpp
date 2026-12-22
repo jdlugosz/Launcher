@@ -54,10 +54,10 @@ std::u8string json_string(std::wstring_view value) {
         const auto unit = value[index];
         if (unit == L'"' || unit == L'\\') { escaped += L'\\'; escaped += unit; }
         else if (unit < 0x20 || (unit >= 0x7f && unit <= 0x9f)) { append_escaped_unit(escaped, unit); }
-        else if (unit >= 0xd800 && unit <= 0xdbff) {
+        else if (jmd::is_high_surrogate(unit)) {
             if (index + 1 < value.size()) {
                 const auto low = value[index + 1];
-                if (low >= 0xdc00 && low <= 0xdfff) {
+                if (jmd::is_low_surrogate(low)) {
                     escaped += unit;
                     escaped += low;
                     ++index;
@@ -67,7 +67,7 @@ std::u8string json_string(std::wstring_view value) {
             // Windows paths are UTF-16 code-unit strings. Preserve an unpaired
             // surrogate in JSON rather than losing it to a replacement glyph.
             append_escaped_unit(escaped, unit);
-        } else if (unit >= 0xdc00 && unit <= 0xdfff) { append_escaped_unit(escaped, unit); }
+        } else if (jmd::is_low_surrogate(unit)) { append_escaped_unit(escaped, unit); }
         else { escaped += unit; }
     }
     escaped += L'"';

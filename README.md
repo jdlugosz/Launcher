@@ -34,10 +34,17 @@ Extractor. The starter configuration opens the offline documentation from its
 - Right-click a tab or an empty part of the dock for **Adjust sizes...**,
   **Edit configuration**, **Open configuration folder**, **About…**,
   **Hide**, **Restart / Reload**, or **Quit**.
-- To bring the dock back after **Hide**, click its taskbar button.
+- After **Hide**, click the taskbar button or open the same configuration
+  again. Launcher brings back the drawer on its current tab.
+
+Each configuration gets one drawer in this installation. Starting Launcher
+again opens or reveals the default `Launcher.toml`. To keep a second drawer,
+give a shortcut the path to a different TOML file. To find all your drawers,
+use a shortcut to `Launcher.exe --show-all-report`. It reveals them and opens
+a list of their configuration files. See [choosing a profile](docs/configuration.md#select-a-different-profile).
 
 The starter's **Examples** page includes **Try the many-colors demo**. It opens
-a separate dock with its own settings.
+a separate dock with its own settings. Choosing it again reveals that dock.
 
 ## Configure Launcher
 
@@ -88,10 +95,16 @@ Find SVG artwork for icons.
 
 ## Troubleshooting
 
-Choose **About… → Copy details** when reporting a problem. Launcher writes
-`launcher.log` in its profile. External filesystem errors from version
-discovery are recorded in `launcher.filesystem-errors.log`. See the
-[file search order](docs/file-locations.md#read-search-order) to locate your profile.
+If a save fails to reload, the current drawer remains usable. Choose **Edit**
+in the error dialog, correct the file and save again. On a later start,
+Launcher can [recover the last working profile](docs/configuration.md#recover-from-a-bad-edit)
+without overwriting your edits.
+
+Choose **About… → Copy details** when reporting a problem. By default,
+`%LOCALAPPDATA%\Długosz\Launcher` contains `launcher.log` and the separate
+`launcher.filesystem-errors.log` journal for version discovery. A profile can
+[choose a different log file](docs/file-locations.md#diagnostic-files).
+See the [file search order](docs/file-locations.md#read-search-order) to locate your profile.
 
 ## Development
 

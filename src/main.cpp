@@ -34,10 +34,12 @@ import jmd.process;
 #include "application_reports.hpp"
 #include "application_text.hpp"
 #include "arguments.hpp"
-#include "default_drawer.hpp"
+#include "running_drawers.hpp"
+#include "startup_mutex.hpp"
 #include "startup_handoff.hpp"
 #include "startup_diagnostic.hpp"
 #include "window.hpp"
+#include "window_messages.hpp"
 #include "launcher/about.hpp"
 #include "launcher/adobe_cc.hpp"
 #include "launcher/app_notification.hpp"
@@ -58,13 +60,14 @@ namespace {
 
 using launcher::Log;
 using launcher::app::Arguments;
+using launcher::app::Operation;
 using launcher::app::Window;
+using launcher::app::kUpdateStartupReadyMessage;
 using launcher::app::utf16;
 using launcher::app::utf8;
-using launcher::app::write_adobe_cc_report;
+using launcher::app::write_text_report;
 using launcher::app::write_color_error_report;
 
-constexpr UINT kUpdateStartupReadyMessage = WM_APP + 6;
 constexpr bool kScenarioBuild = LAUNCHER_VERSION_TEST_HOOKS != 0;
 
 const std::filesystem::path& user_data_directory()
@@ -155,23 +158,46 @@ private:
     int exit_code_ = 1;
 };
 
+void publish_report(std::u8string_view report, const std::filesystem::path& output)
+{
+    const auto path = write_text_report(report, output);
+    if (!output.empty())  return;
+    const auto result = open_standalone_report(path);
+    if (!result.success)
+        throw std::runtime_error(std::format("Cannot open the report '{}': {}",
+            jmd::operator+(utf8(path.native())), jmd::operator+(utf8(result.message))));
+}
+
 int list_adobe_cc(const std::filesystem::path& output)
 {
-    const auto report = launcher::adobe_cc_tab_report(launcher::scan_adobe_cc());
-    const auto path = write_adobe_cc_report(report, output);
-    if (output.empty()) {
-        const auto result = open_standalone_report(path);
-        if (!result.success) {
-            throw std::runtime_error(std::format("Cannot open the AdobeCC report '{}': {}",
-                jmd::operator+(utf8(path.native())), jmd::operator+(utf8(result.message))));
-        }
-    }
+    publish_report(launcher::adobe_cc_tab_report(launcher::scan_adobe_cc()), output);
     return 0;
 }
 
 struct StartupPaths {
     std::filesystem::path executable;
     std::filesystem::path user_directory;
+};
+
+int show_all(const Arguments& arguments, const std::filesystem::path& installation)
+{
+    const auto drawers = launcher::reveal_all_drawers(launcher::StartupMutex(installation));
+    if (arguments.show_all_report) {
+        std::u8string report;
+        for (const auto& path : drawers.paths)  report += utf8(path) + u8"\r\n";
+        if (drawers.unavailable)  report += u8"Some Launcher drawers did not respond.\r\n";
+        if (report.empty())  report = u8"No Launcher drawers are running.\r\n";
+        publish_report(report, arguments.show_all_output);
+    }
+    if (drawers.unavailable)  throw std::runtime_error("Some Launcher drawers did not respond.");
+    return 0;
+}
+
+struct LoadedProfile {
+    launcher::Configuration configuration;
+    std::filesystem::path path;
+    launcher::FileLookup lookup;
+    std::optional<launcher::ProfileRecovery> recovery;
 };
 
 struct LogDestination {
@@ -202,15 +228,16 @@ private:
     void apply_launch_options(const Arguments& arguments);
     const LogDestination& initial_log();
     Log& log();
-    int run_dock(const Arguments& arguments, const StartupPaths& paths, launcher::DefaultDrawer* default_drawer);
+    int run_dock(const Arguments& arguments, const StartupPaths& paths);
     std::optional<launcher::FileText> resolve_profile_source(const Arguments& arguments, const StartupPaths& paths) const;
-    std::optional<launcher::Configuration> load_dock_configuration(const Arguments& arguments, const StartupPaths& paths);
-    void configure_logging(launcher::ConfigurationFiles& files);
+    std::optional<LoadedProfile> load_profile(const Arguments& arguments, const StartupPaths& paths,
+        const std::optional<launcher::StartupMutex>& startup);
+    void configure_logging(launcher::ConfigurationFiles& files, const std::filesystem::path& profile);
     void initialize_window(Window& window, const Arguments& arguments);
     void finish_profile_startup(Window& window) noexcept;
-    void finish_delayed_reveal(Window& window, launcher::DefaultDrawer* default_drawer);
+    void finish_delayed_reveal(Window& window);
     void finish_update_startup(Window& window);
-    int run_message_loop(Window& window, HANDLE reveal_event);
+    int run_message_loop(Window& window, std::optional<launcher::StartupMutex>& startup);
 #if LAUNCHER_VERSION_TEST_HOOKS
     bool handle_scenario_command(Window& window, const MSG& message);
 #endif
@@ -227,16 +254,13 @@ private:
 #endif
 
     Arguments arguments_;
-    bool show_color_report_ = false;
     launcher::StartupHandoff handoff_;
 
-    // Only a successfully loaded profile can supply a missing error location.
-    enum class SettingsPhase { inactive, loading_profile, initializing_dock };
-    SettingsPhase settings_phase_ = SettingsPhase::inactive;
+    // Engaged only while diagnosing profile and window initialization. A
+    // fallback filename becomes available once the profile has loaded.
+    std::optional<std::filesystem::path> settings_source_;
     bool log_configured_ = false;
-    std::filesystem::path configuration_path_;
-    std::optional<launcher::FileLookup> file_context_;
-    std::optional<launcher::ProfileRecovery> recovery_;
+    std::optional<launcher::ProfileRecovery> pending_recovery_;
 };
 
 #if LAUNCHER_VERSION_TEST_HOOKS
@@ -267,21 +291,13 @@ int LauncherApplication::run() noexcept
 int LauncherApplication::run_requested_mode(const Arguments& arguments)
 {
     apply_launch_options(arguments);
-    if (arguments.notification_activated) { return activate_filesystem_notification(); }
+    if (arguments.operation() == Operation::notification)  return activate_filesystem_notification();
 
     const jmd::ComApartment com(COINIT_APARTMENTTHREADED);
-    if (arguments.adobe_cc_list) { return list_adobe_cc(arguments.adobe_cc_output); }
+    if (arguments.operation() == Operation::list_adobe_cc)  return list_adobe_cc(arguments.adobe_cc_output);
 
     const auto executable = jmd::module_filename();
-    std::optional<launcher::DefaultDrawer> default_drawer;
-    const bool default_handoff = arguments.config.empty() && !arguments.test_ui && arguments.scenario.empty() &&
-        (handoff_.restarting() || handoff_.updating());
-    if (arguments.no_arguments || default_handoff) {
-        default_drawer.emplace(executable.parent_path());
-        if (!handoff_.restarting() && !default_drawer->start(arguments.no_arguments && !handoff_.updating())) { return 0; }
-    }
-
-    if (arguments.stop) {
+    if (arguments.operation() == Operation::stop) {
         log().resume();
         return Window::stop_owned_instances(executable, log());
     }
@@ -289,25 +305,23 @@ int LauncherApplication::run_requested_mode(const Arguments& arguments)
         log().result("COM initialization failed", com.result());
         throw std::runtime_error("Windows COM initialization failed.");
     }
+    if (arguments.operation() == Operation::show_all)  return show_all(arguments, executable.parent_path());
     // Smoke tests use the same disposable directory for logs and profile
     // lookup. Test UI can still open a real profile for interactive debugging.
     const StartupPaths paths{executable, arguments.smoke_test ? initial_log().file.parent_path() : user_data_directory()};
-    return run_dock(arguments, paths, default_drawer ? &*default_drawer : nullptr);
+    return run_dock(arguments, paths);
 }
 
 void LauncherApplication::apply_launch_options(const Arguments& arguments)
 {
     if (arguments.supervised()) {
         handoff_ = launcher::StartupHandoff(arguments.wait_before_reveal, launcher::StartupHandoff::standard_channel());
-        if ((handoff_.restarting() || handoff_.updating()) && (arguments.notification_activated ||
-                arguments.stop || arguments.smoke_test || arguments.color_demo || arguments.adobe_cc_list ||
-                !arguments.preview.empty()))
+        if ((handoff_.restarting() || handoff_.updating()) && !arguments.normal_dock())
             throw std::runtime_error("A monitored startup requires a normal Launcher dock.");
     }
 #if LAUNCHER_VERSION_TEST_HOOKS
     if (!arguments.scenario.empty()) { scenario_ = launcher::VersionScenarios::load(arguments.scenario, arguments.config); }
 #endif
-    show_color_report_ = !arguments.test_ui;
 }
 
 Log& LauncherApplication::log()
@@ -339,32 +353,38 @@ const LogDestination& LauncherApplication::initial_log()
 }
 
 int LauncherApplication::run_dock(
-    const Arguments& arguments, const StartupPaths& paths, launcher::DefaultDrawer* default_drawer)
+    const Arguments& arguments, const StartupPaths& paths)
 {
-    auto configuration = load_dock_configuration(arguments, paths);
-    if (!configuration) { return 0; } // Starter configuration declined.
+    std::optional<launcher::StartupMutex> startup;
+    if (!arguments.offscreen() && !arguments.test_ui && arguments.scenario.empty())
+        startup.emplace(paths.executable.parent_path());
+    auto profile = load_profile(arguments, paths, startup);
+    if (!profile)  return 0; // Existing drawer revealed or starter declined.
 
-    Window window(instance_, std::move(*configuration), configuration_path_, *file_context_, log(), background_.executor()
+    Window window(instance_, std::move(profile->configuration), std::move(profile->path),
+        std::move(profile->lookup), log(), background_.executor()
 #if LAUNCHER_VERSION_TEST_HOOKS
         , scenario_, arguments.scenario
 #endif
         );
     initialize_window(window, arguments);
-    if (!arguments.preview.empty()) {
-        return SUCCEEDED(window.render_preview(arguments.preview, arguments.preview_page)) ? 0 : 1;
+    if (arguments.operation() == Operation::preview) {
+        return SUCCEEDED(window.render_preview(arguments.preview, arguments.preview_page.value_or(0))) ? 0 : 1;
     }
-    if (arguments.smoke_test) { return SUCCEEDED(window.smoke_test()) ? 0 : 1; }
+    if (arguments.operation() == Operation::smoke_test)  return SUCCEEDED(window.smoke_test()) ? 0 : 1;
 
-    window.enable_instance_requests(recovery_ && recovery_->problem().has_value());
-    if (handoff_.delay_reveal() && !handoff_.updating())  finish_delayed_reveal(window, default_drawer);
+    // A monitored start cannot publish the saved text until the message
+    // pump acknowledges readiness. A cancelled replacement never publishes.
+    pending_recovery_ = std::move(profile->recovery);
+    window.enable_instance_requests(pending_recovery_ && pending_recovery_->problem().has_value(), startup ? startup->name() : L"");
+    if (handoff_.delay_reveal() && !handoff_.updating())  finish_delayed_reveal(window);
     window.enable_snapshot_hotkey();
-    if (!handoff_.updating())  finish_profile_startup(window);
     // Even a fullscreen-suppressed dock renders a first frame. Report
     // readiness from the main pump only, after all startup work returns.
     if (handoff_.updating() && !PostThreadMessageW(GetCurrentThreadId(), kUpdateStartupReadyMessage, 0, 0)) {
         throw jmd::last_error("Cannot queue update startup readiness");
     }
-    return run_message_loop(window, default_drawer ? default_drawer->reveal_event() : nullptr);
+    return run_message_loop(window, startup);
 }
 
 std::optional<launcher::FileText> LauncherApplication::resolve_profile_source(
@@ -390,40 +410,43 @@ std::optional<launcher::FileText> LauncherApplication::resolve_profile_source(
     return launcher::resolve_configuration_source(arguments.config, initial_files, offer_creation);
 }
 
-std::optional<launcher::Configuration> LauncherApplication::load_dock_configuration(
-    const Arguments& arguments, const StartupPaths& paths)
+std::optional<LoadedProfile> LauncherApplication::load_profile(
+    const Arguments& arguments, const StartupPaths& paths, const std::optional<launcher::StartupMutex>& startup)
 {
-    settings_phase_ = SettingsPhase::loading_profile;
+    settings_source_.emplace();
     auto profile = resolve_profile_source(arguments, paths);
-    if (!profile) { return std::nullopt; }
+    if (!profile)  return std::nullopt;
 
-    configuration_path_ = *profile->source.file_path();
-    const auto& lookup = file_context_.emplace(paths.executable, paths.user_directory,
-        configuration_path_.parent_path(), !arguments.config.empty() || arguments.color_demo);
-    log_startup(log(), configuration_path_, lookup);
+    auto path = *profile->source.file_path();
+    if (startup && !handoff_.restarting() && launcher::reveal_matching_drawer(*startup, path)) {
+        if (handoff_.updating())  throw std::runtime_error("This Launcher profile is already running.");
+        return std::nullopt;
+    }
+    launcher::FileLookup lookup(paths.executable, paths.user_directory,
+        path.parent_path(), !arguments.config.empty() || arguments.color_demo);
+    log_startup(log(), path, lookup);
 
-    const bool normal_dock = !arguments.color_demo && !arguments.smoke_test &&
-        arguments.preview.empty() && arguments.scenario.empty();
-    if (normal_dock) {
-        // The default-drawer test needs a genuine no-argument launch.
+    std::optional<launcher::ProfileRecovery> recovery;
+    if (arguments.normal_dock() && arguments.scenario.empty()) {
+        // The single-instance test needs a genuine no-argument launch.
         auto directory = test_directory_override(L"LAUNCHER_TEST_RECOVERY_DIRECTORY");
         if (!directory && arguments.test_ui)  directory = initial_log().file.parent_path();
-        recovery_.emplace(directory.value_or(paths.user_directory));
+        recovery.emplace(directory.value_or(paths.user_directory));
     }
-    auto files = recovery_ ? recovery_->load(std::move(*profile), lookup, !handoff_.restarting())
-                           : launcher::load_configuration_files(std::move(*profile), lookup);
-    settings_phase_ = SettingsPhase::initializing_dock;
-    configure_logging(files);
+    auto files = recovery ? recovery->load(std::move(*profile), lookup, !handoff_.restarting())
+                          : launcher::load_configuration_files(std::move(*profile), lookup);
+    settings_source_ = path;
+    configure_logging(files, path);
     if (arguments.preview_edge) { files.configuration.dock.edge = *arguments.preview_edge; }
-    return std::move(files.configuration);
+    return LoadedProfile{std::move(files.configuration), std::move(path), std::move(lookup), std::move(recovery)};
 }
 
-void LauncherApplication::configure_logging(launcher::ConfigurationFiles& files)
+void LauncherApplication::configure_logging(launcher::ConfigurationFiles& files, const std::filesystem::path& profile)
 {
     const auto& destination = initial_log();
     if (destination.override_profile)  files.configuration.logging.file = destination.file;
     auto& logger = log();
-    logger.configure(files.configuration.logging, configuration_path_.parent_path(), *file_context_);
+    logger.configure(files.configuration.logging, profile.parent_path());
     log_configured_ = true;
     // A staged replacement keeps buffering until the old process has exited.
     if (handoff_.restarting()) { logger.prepare(); }
@@ -435,11 +458,11 @@ void LauncherApplication::configure_logging(launcher::ConfigurationFiles& files)
 
 void LauncherApplication::initialize_window(Window& window, const Arguments& arguments)
 {
-    const bool offscreen = arguments.smoke_test || !arguments.preview.empty();
+    const bool offscreen = arguments.offscreen();
     const bool report_runtime_errors = !offscreen && arguments.scenario.empty();
     const HRESULT result = window.initialize(offscreen, arguments.test_ui, handoff_.delay_reveal(), report_runtime_errors,
         handoff_.updating());
-    settings_phase_ = SettingsPhase::inactive;
+    settings_source_.reset();
     if (FAILED(result)) {
         log().result("Window initialization failed", result);
         throw std::runtime_error("The drawing window could not be initialized.");
@@ -448,7 +471,7 @@ void LauncherApplication::initialize_window(Window& window, const Arguments& arg
 
 void LauncherApplication::finish_profile_startup(Window& window) noexcept
 {
-    auto recovery = std::exchange(recovery_, std::nullopt);
+    auto recovery = std::exchange(pending_recovery_, std::nullopt);
     if (!recovery)  return;
     if (const auto& error = recovery->problem()) {
         jmd::try_diagnostic([&] { log().write("Using the last working profile after a configuration error. ", error->what()); });
@@ -459,25 +482,23 @@ void LauncherApplication::finish_profile_startup(Window& window) noexcept
     }
     // The dock is already usable. A storage failure can only be a warning.
     jmd::try_diagnostic([&] {
-        try { recovery->publish(*file_context_); }
+        try { recovery->publish(); }
         catch (const std::exception& error) {
             log().write("Could not save the last working profile. ", error.what());
         }
     });
 }
 
-void LauncherApplication::finish_delayed_reveal(Window& window, launcher::DefaultDrawer* default_drawer)
+void LauncherApplication::finish_delayed_reveal(Window& window)
 {
     const bool restart = handoff_.restarting();
     if (restart) {
-        if (default_drawer)  default_drawer->reserve_restart();
         const auto completed = handoff_.complete_restart();
         if (!completed.success)  throw std::runtime_error(std::string(jmd::operator+(utf8(completed.message))));
     }
     handoff_.wait_before_reveal();
     arguments_.startup_completed();
     if (restart) {
-        if (default_drawer)  default_drawer->finish_restart();
         log().resume();
         log().write("Restart handoff complete: previous Launcher exited; replacement is ready.");
     }
@@ -493,22 +514,25 @@ void LauncherApplication::finish_update_startup(Window& window)
         handoff_.wait_before_reveal();
         window.reveal_after_restart();
     }
-    finish_profile_startup(window);
-    window.show_pending_runtime_error();
 }
 
-int LauncherApplication::run_message_loop(Window& window, HANDLE reveal_event)
+int LauncherApplication::run_message_loop(Window& window, std::optional<launcher::StartupMutex>& startup)
 {
-    const std::array waits{background_.executor().completion_event(), reveal_event};
-    const DWORD wait_count = reveal_event ? 2 : 1;
+    // Release on this thread only once the window can service requests.
+    // Recovery and runtime warnings may keep a modal dialog open indefinitely.
+    if (!handoff_.updating()) {
+        startup.reset();
+        window.show_pending_runtime_error();
+        finish_profile_startup(window);
+    }
+    const HANDLE completion = background_.executor().completion_event();
     for (;;) {
         // A modal loop can dispatch a file notification. Only this outer
         // loop may act on it or close the current dock for its replacement.
         window.process_reloads();
-        const DWORD ready = MsgWaitForMultipleObjectsEx(wait_count, waits.data(), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        const DWORD ready = MsgWaitForMultipleObjectsEx(1, &completion, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         if (ready == WAIT_FAILED) { throw jmd::last_error("Windows message wait failed"); }
         if (ready == WAIT_OBJECT_0) { window.collect_background(); }
-        if (reveal_event && ready == WAIT_OBJECT_0 + 1) { window.reveal_from_launch(); }
         // Bound each dispatch batch so busy input cannot starve completed
         // searches. A manual-reset completion remains set during modal UI.
         MSG message{};
@@ -522,6 +546,9 @@ int LauncherApplication::run_message_loop(Window& window, HANDLE reveal_event)
             }
             if (handoff_.updating() && !message.hwnd && message.message == kUpdateStartupReadyMessage) {
                 finish_update_startup(window);
+                startup.reset();
+                finish_profile_startup(window);
+                window.show_pending_runtime_error();
                 continue;
             }
             TranslateMessage(&message);
@@ -549,11 +576,9 @@ bool LauncherApplication::handle_scenario_command(Window& window, const MSG& mes
 void LauncherApplication::report_fatal_error(const std::exception* error) noexcept
 {
     const bool monitored = handoff_.updating();
-    const auto* settings = settings_phase_ == SettingsPhase::inactive ? nullptr :
-        dynamic_cast<const launcher::ConfigError*>(error);
+    const auto* settings = settings_source_ ? dynamic_cast<const launcher::ConfigError*>(error) : nullptr;
     std::wstring_view settings_file;
-    if (settings && !settings->source_file.empty()) { settings_file = settings->source_file.native(); }
-    else if (settings && settings_phase_ == SettingsPhase::initializing_dock) { settings_file = configuration_path_.native(); }
+    if (settings)  settings_file = (settings->source_file.empty() ? *settings_source_ : settings->source_file).native();
 
     // Do all potentially throwing work before consuming either set of handles.
     // The supervisor must still get the classification and location on failure.
@@ -577,7 +602,7 @@ void LauncherApplication::report_fatal_error(const std::exception* error) noexce
     // Opening a report here would interrupt the editor on every bad save.
     if (arguments_.suppress_dialog()) { return; }
     const auto* color = dynamic_cast<const launcher::UnknownColorError*>(error);
-    if (color && show_color_report_) {
+    if (color && !arguments_.test_ui) {
         if (jmd::try_diagnostic([&] { show_color_error(*color); })) { return; }
     }
     MessageBoxW(nullptr, text, L"Launcher", MB_OK | MB_ICONERROR);
@@ -585,9 +610,9 @@ void LauncherApplication::report_fatal_error(const std::exception* error) noexce
 
 void LauncherApplication::show_color_error(const launcher::UnknownColorError& error) try
 {
-    const auto& profile = error.source_file.empty() ? configuration_path_ : error.source_file;
+    const auto& profile = error.source_file.empty() && settings_source_ ? *settings_source_ : error.source_file;
     const auto report = user_data_directory() / std::format(L"available-colors-{}.txt", GetCurrentProcessId());
-    write_color_error_report(error, profile, report, file_context_.value_or(launcher::FileLookup({}, {})));
+    write_color_error_report(error, profile, report);
     log().write("Available colors report: ", report.native());
     const auto result = launcher::open_in_editor(error.editor, profile.parent_path(), report);
     if (!result.success) {

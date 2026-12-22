@@ -37,7 +37,7 @@ reported line and column. **Quit** cancels a restart in progress.
 The starter has **Launcher**, **Windows**, and **Examples** tabs. They open the
 bundled tools and guides, standard Windows apps and folders, and the color demo.
 **Hide** minimizes the dock to the Windows taskbar until restored. Use its taskbar
-button to restore it on the same tab.
+button or open the same profile again to restore it on the same tab.
 
 ### Recover from a bad edit
 
@@ -48,7 +48,9 @@ the file Launcher read, including any private information in that file.
 This also applies to portable profiles. To discard saved copies, close the
 docks and remove the corresponding files in that directory.
 
-If you start Launcher with an invalid profile and its saved copy works, the
+If the drawer is still running, opening that profile again reveals it. Use
+**Restart / Reload** to try the edited file. If the drawer has closed and
+you start Launcher with an invalid profile whose saved copy works, the
 dock opens with the previous settings. Choose **Edit** on the warning to fix
 the original file. The editor can jump to the error. Save to reload as usual,
 or choose **Restart / Reload** if the working profile disables automatic
@@ -77,14 +79,15 @@ target = 'Code.exe'
 arguments = ['--reuse-window', '--goto', '{file}:{line}:{column}']
 ```
 
-`edit` opens configuration files, available-color reports, Adobe CC lists and
-filesystem error logs. The running dock uses its active profile. A startup
+`edit` opens configuration files, available-color reports, Adobe CC lists,
+drawer reports and filesystem error logs. The running dock uses its active profile. A startup
 error about an unknown color uses the editor from the profile being loaded.
-The standalone `--adobe-cc-list` command and a notification opened after
-Launcher exits look for the editor in the existing default `Launcher.toml`.
+The standalone `--adobe-cc-list` and `--show-all-report` commands and a notification
+opened after Launcher exits look for the editor in the existing default
+`Launcher.toml`.
 If that profile is absent or unreadable, Launcher uses the built-in choices.
 
-`edit_at` applies when Reload reports a line and column. If that action is
+`edit_at` applies when a reload or recovery warning includes a line and column. If that action is
 omitted or there are no coordinates, Launcher uses `edit` when configured.
 During a failed Reload, Launcher uses the editor settings from the last
 successful load. A failed editor launch falls back to the built-in choices.
@@ -96,19 +99,34 @@ Write `{{` or `}}` to pass a literal brace. The position fields belong in `edit_
 
 ## Select a different profile
 
-Starting `Launcher.exe` with no arguments opens the default profile or brings
-its existing drawer back to the edge on the current tab. Pass a filename to open
-a separate drawer with another profile.
+With no filename, Launcher selects the usual `Launcher.toml`. To keep a
+second drawer, make a copy of your profile under a different name and point
+a shortcut at it. For example, append the quoted filename to the executable
+in the shortcut's **Target** field.
 
 ```cmd
 Launcher.exe "D:\Layouts\Studio.toml"
 ```
 
-`--config "D:\Layouts\Studio.toml"` selects the same file. Relative names
-are looked up in the portable executable directory when applicable, then the
-user's Launcher AppData folder. Create an explicitly named profile before
-launching it. Multiple profiles can run at the same time. **Restart / Reload**
-reloads only the drawer and profile you use it on.
+The positional filename and `--config "D:\Layouts\Studio.toml"` select the
+same profile. Relative names use the portable executable directory when
+applicable, then your Launcher AppData folder. An explicitly named file must
+already exist.
+
+Opening a file already in use brings back that drawer, even if you originally
+opened it by starting Launcher with no arguments. The other drawers stay as
+you left them. **Restart / Reload** rereads just the selected drawer's files.
+
+### Find all your drawers
+
+Add `--show-all` to a shortcut to reveal every drawer in this installation.
+Use `--show-all-report` to also open a list of their full TOML paths in the
+[preferred editor](#choose-a-preferred-editor). The list identifies the
+editable original even when a drawer is using a recovery copy. Neither
+command opens a new drawer. The [file-location guide](file-locations.md#selecting-and-creating-the-main-configuration)
+also explains how to save that list from a script.
+
+### Setup backups
 
 Setup preserves existing settings and can update exact stock guide or demo
 entries. Its configuration backups are named

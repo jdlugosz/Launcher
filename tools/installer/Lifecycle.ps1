@@ -104,7 +104,10 @@ function Read-LauncherRestartArguments {
     Initialize-LauncherLifecycleNative
     if (!$Process.IsRunning) { throw 'The process exited before its restart arguments could be read.' }
     $connection = [LauncherSetup.InstancePipe]::new($Process.MainWindow, $Process.ProcessId, $TimeoutMs)
-    try { $arguments = $connection.ReadRestartArguments() }
+    try {
+        $arguments = $connection.ReadRestartArguments()
+        $connection.Close()
+    }
     finally { $connection.Dispose() }
     if (!$Process.IsRunning) { throw 'The process exited while its restart arguments were being read.' }
     return $arguments

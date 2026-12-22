@@ -1,18 +1,28 @@
 // Launcher - src/startup_diagnostic.cpp
 // <github.com/jdlugosz/Launcher> - © 2026 John Długosz. See LICENSE.txt.
 
+#include "launcher/windows_pch.hpp"
+
 #ifndef __INTELLISENSE__
 #include "launcher/std_header_macros.hh"
 import std;
 #else
 #include <algorithm>
 #include <charconv>
+#include <filesystem>
+#include <format>
+#include <fstream>
 #include <iterator>
 #include <limits>
 #include <ranges>
 #include <span>
+#include <stdexcept>
+#include <string>
+#include <system_error>
 #endif
 
+#include "launcher/diagnostics.hpp"
+#include "launcher/file_lookup.hpp"
 #include "launcher/jmd_text.hpp"
 #include "startup_diagnostic.hpp"
 
@@ -58,23 +68,107 @@ auto put_text(std::span<char8_t> room, std::wstring_view text) noexcept {
     return std::pair{result.written, result.status};
 }
 
-std::size_t put_details(std::span<char8_t> room, std::wstring_view detail) noexcept {
+struct DetailSize {
+    std::size_t bytes;
+    bool truncated;
+};
+
+DetailSize put_details(std::span<char8_t> room, std::wstring_view detail) noexcept {
     const auto [written, status] = put_text(room, detail);
     if (!written || status == jmd::copy_status::invalid)
-        return put_text(room, StartupDiagnostic::fallback).first;
-    if (status == jmd::copy_status::done)  return written;
+        return {put_text(room, StartupDiagnostic::fallback).first, false};
+    if (status == jmd::copy_status::done)  return {written, false};
 
     // Preserve an exact fit. Only a truncated record needs a three-byte ellipsis.
     constexpr auto ellipsis = u8"\u2026"sv;
     auto end = room.size() - ellipsis.size();
     while (end < written && (room[end] & 0xc0) == 0x80)  --end;
     std::ranges::copy(ellipsis, room.data() + end);
-    return end + ellipsis.size();
+    return {end + ellipsis.size(), true};
+}
+
+// Give the file a fresh name and require exclusive creation, even on collision.
+std::wstring report_filename()
+{
+    GUID id{};
+    if (FAILED(CoCreateGuid(&id)))  throw std::runtime_error("Cannot name a startup report.");
+    std::wstring name = L"Launcher-report-";
+    for (auto octet : std::as_bytes(std::span(&id, 1)))
+        std::format_to(std::back_inserter(name), L"{:02x}", std::to_integer<unsigned>(octet));
+    return name + L".txt";
+}
+
+void write_report(const std::filesystem::path& path, const StartupDiagnostic& error, std::string_view original)
+{
+    std::ofstream output;
+    output.exceptions(std::ios::failbit | std::ios::badbit);
+    // Opening is outside the cleanup guard. A file we couldn't create isn't ours.
+    output.open(path, std::ios::binary | std::ios::noreplace);
+    try {
+        output << "\xEF\xBB\xBF" << (error.settings ? "Launcher settings error\n" : "Launcher startup error\n");
+        if (error.settings && valid_source(error.source) && jmd::valid_utf16_without_nul(error.source)) {
+            output << "Source: " << jmd::operator+(jmd::cvt_UTF8{}(error.source)) << '\n';
+            if (error.line && error.column && error.line <= max_coordinate && error.column <= max_coordinate)
+                output << "Position: " << error.line << ':' << error.column << '\n';
+        }
+        output << '\n';
+        // The dialog rendering is already bounded. Stream the original exception
+        // through the same sanitizer so even its last invalid byte is visible.
+        for (std::u8string_view piece : original | jmd::sanitize)  output << jmd::operator+(piece);
+        output << '\n';
+        output.close();
+    } catch (...) {
+        output.exceptions(std::ios::goodbit);
+        if (output.is_open())  output.close();
+        std::error_code ignored;
+        std::filesystem::remove(path, ignored);
+        throw;
+    }
+}
+
+std::u8string save_report(const std::filesystem::path& path, const StartupDiagnostic& error,
+        std::string_view original, std::size_t budget)
+{
+    // Compose the whole notice before creating the file. A long folder name
+    // can never displace the filename or cut through a UTF-8 character.
+    if (!path.is_absolute() || !valid_source(path.native()))  throw std::runtime_error("Invalid startup report path.");
+    const auto note = u8"\nFull details saved in:\n" + jmd::cvt_UTF8{}(path.native());
+    if (note.size() + 128 > budget)  throw std::length_error("Startup report path too long.");
+
+    std::u8string summary;
+    const auto limit = std::min(240uz, budget - note.size() - 3);
+    const auto first_line = original.find_first_of("\r\n");
+    const std::string_view heading{original.data(), std::min(first_line, original.size())};
+    for (std::u8string_view piece : heading | jmd::sanitize) {
+        if (summary.size() + piece.size() > limit) {
+            summary += u8"\u2026";
+            break;
+        }
+        summary += piece;
+    }
+    if (summary.empty())  summary = error.settings ? u8"Launcher could not load settings." : u8"Launcher could not start.";
+    summary += note;
+    write_report(path, error, original);
+    return summary;
+}
+
+std::u8string report_notice(const StartupDiagnostic& error, std::string_view original, std::size_t budget,
+        const std::filesystem::path& data_directory)
+{
+    const auto name = report_filename();
+    try {
+        return save_report(jmd::temp_directory() / name, error, original, budget);
+    } catch (...) {
+        // A startup failure can precede discovery or creation of the profile directory.
+        const auto& directory = data_directory.empty() ? user_data_directory() : data_directory;
+        std::filesystem::create_directories(directory);
+        return save_report(directory / name, error, original, budget);
+    }
 }
 
 } // namespace
 
-std::u8string_view StartupDiagnostic::encode(Buffer& buffer) const noexcept {
+StartupDiagnostic::InlineRecord StartupDiagnostic::encode_inline(Buffer& buffer) const noexcept {
     std::span<char8_t> room = buffer;
     const auto append_ascii = [&room](auto text) {
         std::ranges::transform(text, room.begin(), [](auto c) { return static_cast<char8_t>(c); });
@@ -85,8 +179,9 @@ std::u8string_view StartupDiagnostic::encode(Buffer& buffer) const noexcept {
 
     // Stage the complete path after its label. Commit neither if it doesn't fit.
     constexpr auto reserved = details_label.size() + 512uz;
+    const bool have_source = settings && valid_source(source);
     bool include_source = false;
-    if (settings && source.size() <= room.size() - reserved - source_label.size() - 1 && valid_source(source)) {
+    if (have_source && source.size() <= room.size() - reserved - source_label.size() - 1) {
         const auto path = room.subspan(source_label.size(), room.size() - reserved - source_label.size() - 1);
         const auto [written, status] = put_text(path, source);
         if (status == jmd::copy_status::done) {
@@ -96,6 +191,7 @@ std::u8string_view StartupDiagnostic::encode(Buffer& buffer) const noexcept {
             include_source = true;
         }
     }
+    bool overflow = have_source && !include_source && jmd::valid_utf16_without_nul(source);
     if (include_source && line && column && line <= max_coordinate && column <= max_coordinate) {
         char digits[21]; // Two ten-digit positive integers and the colon.
         const auto end = std::end(digits);
@@ -106,10 +202,32 @@ std::u8string_view StartupDiagnostic::encode(Buffer& buffer) const noexcept {
             append_ascii(position_label);
             append_ascii(position);
             append_ascii("\n"sv);
+        } else {
+            overflow = true;
         }
     }
     append_ascii(details_label);
-    return {buffer.data(), room.data() + put_details(room, detail)};
+    const auto [count, truncated] = put_details(room, detail);
+    return {{buffer.data(), room.data() + count}, buffer.size() - room.size(), overflow || truncated};
+}
+
+std::u8string_view StartupDiagnostic::encode(Buffer& buffer) const noexcept {
+    return encode_inline(buffer).bytes;
+}
+
+std::u8string_view StartupDiagnostic::prepare_for_delivery(Buffer& buffer, std::string_view original_error,
+        const std::filesystem::path& data_directory) const noexcept {
+    const auto record = encode_inline(buffer);
+    if (!record.overflow || original_error.empty())  return record.bytes;
+
+    // Retain the original bytes until a complete, closed report is available.
+    auto message = record.bytes;
+    jmd::try_diagnostic([&] {
+        const auto notice = report_notice(*this, original_error, buffer.size() - record.details_offset, data_directory);
+        const auto end = std::ranges::copy(notice, buffer.data() + record.details_offset).out;
+        message = std::u8string_view(buffer.data(), end);
+    });
+    return message;
 }
 
 std::optional<StartupDiagnostic> StartupDiagnostic::decode(std::u8string_view bytes, TextBuffer& storage) noexcept {

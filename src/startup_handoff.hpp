@@ -6,11 +6,14 @@
 #ifdef __INTELLISENSE__
 #include <windows.h>
 #include <memory>
+#include <string_view>
 #endif
 
 #include "launcher/restart.hpp"
 
 namespace launcher {
+
+struct StartupDiagnostic;
 
 // A controller queues its request before spawning the child. Plain supervised
 // commands need no pipe. The optional process wait is independent of the request.
@@ -26,8 +29,7 @@ public:
     [[nodiscard]] LaunchResult complete_restart();
     [[nodiscard]] LaunchResult complete_update();
     void wait_before_reveal();
-    bool report_failure(bool settings, std::wstring_view detail, std::wstring_view file = {},
-        std::uint32_t line = 0, std::uint32_t column = 0) noexcept;
+    bool report_failure(const StartupDiagnostic& failure, std::string_view original_error) noexcept;
 
 private:
     struct CloseChannel {

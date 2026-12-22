@@ -8,6 +8,7 @@
 import std;
 #include "launcher/seenthemall.hh"
 #else
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -16,6 +17,7 @@ import std;
 #include <initializer_list>
 #include <iostream>
 #include <iterator>
+#include <ranges>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -25,7 +27,11 @@ import std;
 #include <vector>
 #endif
 
+#include "../src/startup_diagnostic.hpp"
+#include "launcher/diagnostics.hpp"
 #include "launcher/launch.hpp"
+#include "launcher/restart.hpp"
+#include "win32/command_argument.hpp"
 #include "launcher/jmd_com.hpp"
 #include "launcher/jmd_files.hpp"
 #include "launcher/target_version_scan.hpp"
@@ -383,6 +389,138 @@ void shortcut(const fs::path& link, const fs::path& target,
 }
 
 } // namespace
+
+TEST_CASE("Oversized startup errors keep the original error and editor target", "[launch][native][restart]") {
+    Fixture fixture;
+    const auto temporary = fixture.path(L"Working folder 资料");
+    TemporaryEnvironment temp(L"TMP", temporary.native());
+    const auto secondary = fixture.path(L"second");
+    const auto source = fixture.path(L"资料-🛠.toml");
+    const auto original = "Bad settings.\n" + std::string(9000, 'x') + "\xff" + "END";
+    const auto bounded = launcher::diagnostic_text(original);
+    REQUIRE(bounded.ends_with(L"[truncated]"));
+    using Message = launcher::StartupDiagnostic;
+    Message::Buffer buffer;
+    Message::TextBuffer text;
+    const Message error{true, bounded, source.native(), 7, 12};
+    const auto wire = error.prepare_for_delivery(buffer, original, secondary);
+    CHECK(wire.size() < Message::byte_limit);
+    CHECK_FALSE(wire.contains(u8"\nreport: "));
+    const auto result = Message::decode(wire, text);
+    REQUIRE(result);
+    CHECK(result->settings);
+    CHECK(result->source == source.native());
+    CHECK(result->line == 7);
+    CHECK(result->column == 12);
+    auto notice = result->detail;
+    constexpr std::wstring_view prefix = L"Bad settings.\nFull details saved in:\n";
+    REQUIRE(notice.starts_with(prefix));
+    notice.remove_prefix(prefix.size());
+    const fs::path report(notice);
+    REQUIRE(report.parent_path() == temporary);
+    CHECK(report.filename().native().starts_with(L"Launcher-report-"));
+    CHECK(report.extension() == L".txt");
+    CHECK_FALSE(fs::exists(secondary));
+    std::ifstream input(report, std::ios::binary);
+    REQUIRE(input);
+    const std::string contents{std::istreambuf_iterator<char>(input), {}};
+    CHECK(contents.contains("Source: " + utf8(source.native())));
+    CHECK(contents.contains("Position: 7:12"));
+    CHECK(contents.contains("Bad settings.\\n" + std::string(9000, 'x') + "\\xFFEND"));
+    CHECK_FALSE(contents.contains("[truncated]"));
+}
+
+TEST_CASE("An exact startup record needs no file and a failed save preserves the inline diagnostic", "[launch][native][restart]") {
+    using Message = launcher::StartupDiagnostic;
+    using namespace std::literals;
+    Fixture fixture;
+    const auto temporary = fixture.path(L"Working folder 资料");
+    const auto blocked = fixture.file(L"not-a-directory");
+    const auto secondary = fixture.path(L"second");
+    Message::Buffer buffer;
+    Message::TextBuffer text;
+    const auto budget = Message::byte_limit - u8"startup\ndetails: "sv.size();
+    {
+        TemporaryEnvironment temp(L"TMP", temporary.native());
+        const std::wstring detail(budget, L'x');
+        const Message exact{false, detail};
+        const auto wire = exact.prepare_for_delivery(buffer, std::string(budget, 'x'), secondary);
+        CHECK(wire.size() == Message::byte_limit);
+        CHECK(fs::is_empty(temporary));
+        CHECK_FALSE(fs::exists(secondary));
+    }
+    TemporaryEnvironment bad_temp(L"TMP", blocked.native());
+    const std::string original(budget + 1, 'x');
+    const std::wstring detail(budget + 1, L'x');
+    const Message overflow{false, detail};
+    const auto first = Message::decode(overflow.prepare_for_delivery(buffer, original, secondary), text);
+    REQUIRE(first);
+    CHECK_FALSE(first->settings);
+    CHECK(first->detail.starts_with(std::wstring(240, L'x') + L"\u2026\nFull details saved in:\n"));
+    const fs::path report(first->detail.data() + first->detail.rfind(L'\n') + 1, first->detail.data() + first->detail.size());
+    REQUIRE(report.parent_path() == secondary);
+    REQUIRE(fs::is_regular_file(report));
+    const auto next = Message::decode(overflow.prepare_for_delivery(buffer, original, secondary), text);
+    REQUIRE(next);
+    CHECK_FALSE(next->detail.ends_with(report.native()));
+    CHECK(std::ranges::distance(fs::directory_iterator(secondary)) == 2);
+
+    Message::Buffer fallback;
+    const auto expected = overflow.encode(fallback);
+    const auto failed = overflow.prepare_for_delivery(buffer, original, blocked);
+    CHECK(failed == expected);
+    CHECK(failed.ends_with(u8"\u2026"));
+    CHECK(fs::is_regular_file(blocked));
+}
+
+TEST_CASE("A source too long for the startup record survives in the report", "[launch][native][restart]") {
+    using Message = launcher::StartupDiagnostic;
+    Fixture fixture;
+    const auto temporary = fixture.path(L"Working folder 资料");
+    TemporaryEnvironment temp(L"TMP", temporary.native());
+    const std::wstring source = L"D:\\" + std::wstring(2100, L'界') + L".toml";
+    const Message error{true, L"Bad TOML.", source, 8, 9};
+    Message::Buffer buffer;
+    Message::TextBuffer text;
+    const auto result = Message::decode(error.prepare_for_delivery(buffer, "Bad TOML.", fixture.path(L"second")), text);
+    REQUIRE(result);
+    CHECK(result->settings);
+    CHECK(result->source.empty());
+    CHECK(result->line == 0);
+    CHECK(result->detail.starts_with(L"Bad TOML.\nFull details saved in:\n"));
+    REQUIRE_FALSE(fs::is_empty(temporary));
+    const auto path = fs::directory_iterator(temporary)->path();
+    CHECK(result->detail.ends_with(path.native()));
+    std::ifstream file(path, std::ios::binary);
+    const std::string contents{std::istreambuf_iterator<char>(file), {}};
+    CHECK(contents.contains(utf8(source)));
+    CHECK(contents.contains("Position: 8:9"));
+}
+
+TEST_CASE("Restart delivers a complete report path from a real failing child", "[restart-process]") {
+    Fixture fixture;
+    const auto temporary = fixture.path(L"Working folder 资料");
+    TemporaryEnvironment temp(L"TMP", temporary.native());
+    TemporaryEnvironment logs(L"LAUNCHER_TEST_LOG_DIRECTORY", fixture.directory().native());
+    auto missing = fixture.directory();
+    for (int i = 0; i != 110; ++i)  missing /= L"missing-folder-012345678901234567890123456789";
+    missing /= L"TAIL-🛠.toml";
+    const auto arguments = L"--test-ui --config " + win32::quote_command_argument(missing.native());
+    launcher::SettingsErrorLocation location;
+    const auto failure = launcher::PendingRestart{}.start(test_executable_directory() / "Launcher.exe",
+        arguments, {}, &location);
+    REQUIRE_FALSE(failure.success);
+    CHECK(failure.error_code == ERROR_APP_INIT_FAILURE);
+    CHECK(location.file.empty()); // Never substitute the report for an omitted source.
+    REQUIRE_FALSE(fs::is_empty(temporary));
+    const auto path = fs::directory_iterator(temporary)->path();
+    CHECK(failure.message.ends_with(L"\nFull details saved in:\n" + path.native()));
+    CHECK_FALSE(failure.message.contains(L"TAIL-"));
+    std::ifstream file(path, std::ios::binary);
+    const std::string contents{std::istreambuf_iterator<char>(file), {}};
+    CHECK(contents.contains("TAIL-🛠.toml"));
+    CHECK_FALSE(contents.contains("[truncated]"));
+}
 
 TEST_CASE("An early failure without a supervisor pipe opens the fallback log", "[launch][native]") {
     Fixture fixture;

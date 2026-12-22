@@ -15,7 +15,8 @@ import jmd.log;
 
 namespace launcher {
 
-// Render untrusted exception bytes for a dialog or a UTF-16 diagnostic pipe.
+// Bounded display text for dialogs and startup diagnostics. Retain the
+// original bytes if an oversized failure may need a complete report.
 // Pass the original bytes to Log, which escapes its own records exactly once.
 std::wstring diagnostic_text(std::string_view message);
 

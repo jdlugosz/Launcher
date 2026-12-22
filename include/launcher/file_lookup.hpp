@@ -18,6 +18,8 @@
 
 namespace launcher {
 
+const std::filesystem::path& user_data_directory();
+
 enum class FileLookupMode { search_roots, exact_path };
 enum class InstallationScope { unspecified, portable, current_user, all_users };
 

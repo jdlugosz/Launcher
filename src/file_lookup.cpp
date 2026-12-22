@@ -30,6 +30,13 @@ import std;
 #include "file_access_open.hpp"
 
 namespace launcher {
+
+const std::filesystem::path& user_data_directory()
+{
+    static const auto directory = jmd::known_folder(FOLDERID_LocalAppData, KF_FLAG_CREATE) / L"D\u0142ugosz" / L"Launcher";
+    return directory;
+}
+
 namespace {
 namespace fs = std::filesystem;
 using file_access::full_path;

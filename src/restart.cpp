@@ -254,15 +254,14 @@ void StartupHandoff::CloseChannel::operator()(HANDLE channel) const noexcept
     CloseHandle(channel);
 }
 
-bool StartupHandoff::report_failure(bool settings, std::wstring_view detail, std::wstring_view file,
-        std::uint32_t line, std::uint32_t column) noexcept
+bool StartupHandoff::report_failure(const StartupDiagnostic& failure, std::string_view original_error) noexcept
 {
     if (std::exchange(terminal_, true))  return false;
     // A parser failure precedes adoption. Only stderr is trustworthy then.
     const HANDLE pipe = channel_ ? channel_.get() : GetStdHandle(STD_ERROR_HANDLE);
     if (!pipe || pipe == INVALID_HANDLE_VALUE || GetFileType(pipe) != FILE_TYPE_PIPE)  return false;
     StartupDiagnostic::Buffer buffer;
-    const auto message = StartupDiagnostic{settings, detail, file, line, column}.encode(buffer);
+    const auto message = failure.prepare_for_delivery(buffer, original_error);
     return send_reply(pipe, message);
 }
 

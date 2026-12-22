@@ -245,14 +245,32 @@ Check the closing bracket.
 * Both metadata fields are optional, appear at most once in either order
   and apply only to `settings`. Omit unused fields. Readers ignore unfamiliar
   optional names made of lower-case ASCII letters and hyphens. The name
-  `report` is reserved for a future file transfer and rejected in version 2.
+  `report` is rejected in version 2. A saved report is announced in `details`.
 * `details` is required and consumes all remaining text, including line
   breaks. No line within it can supply an editor target.
 
-The sender reserves at least 512 bytes for the explanation, drops
-metadata that cannot fit whole, and truncates at a complete UTF-8 character
-with a three-byte ellipsis only when needed. An exact 4,096-byte fit passes
-unchanged. Both controllers discard malformed UTF-8, embedded NULs and
+The sender reserves at least 512 bytes for the explanation and omits
+metadata that cannot fit whole. If the message fits, even at exactly 4,096
+bytes, it needs no report. When details or valid metadata overflow, Launcher
+tries to save a [complete UTF-8 report](file-locations.md#startup-error-reports)
+before replying. The same single message carries a short summary and the
+full path. A typical reply looks like this.
+
+```text
+settings
+source: D:\Work\Launcher.toml
+position: 7:12
+details: Invalid TOML.
+Full details saved in:
+C:\Users\John\AppData\Local\Temp\Launcher-report-2a71983ef4014677851137ccc4424c49.txt
+```
+
+The caller displays the notice as ordinary text. **Edit** still uses only
+the original source and coordinates if available. If both save attempts
+fail, the original bounded reply remains available. It truncates details
+at a complete UTF-8 character with a three-byte ellipsis when necessary.
+
+Both controllers discard malformed UTF-8, embedded NULs and
 partial or oversized records. Odd byte counts are valid.
 Invalid coordinates leave the file editable. A standalone caller using a
 byte pipe must collect the write itself. Without a usable pipe Launcher

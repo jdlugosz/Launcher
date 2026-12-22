@@ -545,15 +545,15 @@ TEST_CASE("A disconnected monitor cannot turn successful startup into a failure"
     channels.controller.reset();
     CHECK(handoff.complete_update().success);
     CHECK_FALSE(handoff.complete_update().success);
-    CHECK_FALSE(handoff.report_failure(false, L"second"));
+    CHECK_FALSE(handoff.report_failure({false, L"second"}, "second"));
 }
 
 TEST_CASE("A broken startup pipe does not trigger a second attempt", "[restart]") {
     HandoffChannels channels(u8"monitor");
     launcher::StartupHandoff handoff(0, channels.child.release());
     channels.controller.reset();
-    CHECK_FALSE(handoff.report_failure(false, L"error"));
-    CHECK_FALSE(handoff.report_failure(false, L"second"));
+    CHECK_FALSE(handoff.report_failure({false, L"error"}, "error"));
+    CHECK_FALSE(handoff.report_failure({false, L"second"}, "second"));
     CHECK_FALSE(handoff.complete_update().success);
 }
 
@@ -576,8 +576,8 @@ TEST_CASE("Startup rejects aliases before taking ownership and reports at most o
     auto moved = std::move(update);
     REQUIRE_FALSE(update.updating());
     REQUIRE(moved.updating());
-    CHECK(moved.report_failure(false, L"first"));
-    CHECK_FALSE(moved.report_failure(false, L"second"));
+    CHECK(moved.report_failure({false, L"first"}, "first"));
+    CHECK_FALSE(moved.report_failure({false, L"second"}, "second"));
     CHECK_FALSE(moved.complete_update().success);
     CHECK(receive(channels.controller.get()).ends_with(u8"first"));
     DWORD queued = 0;
@@ -694,7 +694,7 @@ TEST_CASE("Only proceed can commit a restart independent of any process wait", "
         REQUIRE(sent);
         CHECK(completed.success == (decision == u8"proceed"));
         if (!completed.success)  CHECK(completed.error_code == ERROR_CANCELLED);
-        CHECK_FALSE(handoff.report_failure(false, L"late error"));
+        CHECK_FALSE(handoff.report_failure({false, L"late error"}, "late error"));
     }
 }
 

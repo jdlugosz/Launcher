@@ -288,6 +288,20 @@ The log identifies the full resolved filename actually loaded. An embedded
 source is identified by the full executable filename and resource name. Logging
 the original relative argument alone is insufficient to identify the source.
 
+### Startup error reports
+
+A [supervised startup failure](windows-relaunch.md#startup-failure-record)
+that exceeds the message budget can leave a UTF-8 text report. Launcher
+first tries the Windows temporary directory, then
+`%LOCALAPPDATA%\Długosz\Launcher`. It uses a fresh `Launcher-report-<id>.txt`
+name and never overwrites an existing file. The report includes the full
+diagnostic before log truncation, with invisible characters and invalid
+bytes escaped. It also includes the source path and position when known.
+
+The message gives the full path after the file closes. The caller never
+opens it automatically. You can read it after Launcher exits and delete it
+when finished. A report under Local AppData remains there until removed.
+
 ## Installing after a portable trial
 
 A fresh installation transfers the versioned payload folder's root `*.toml` files,

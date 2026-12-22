@@ -59,6 +59,7 @@ import jmd.process;
 namespace {
 
 using launcher::Log;
+using launcher::user_data_directory;
 using launcher::app::Arguments;
 using launcher::app::Operation;
 using launcher::app::Window;
@@ -69,14 +70,6 @@ using launcher::app::write_text_report;
 using launcher::app::write_color_error_report;
 
 constexpr bool kScenarioBuild = LAUNCHER_VERSION_TEST_HOOKS != 0;
-
-const std::filesystem::path& user_data_directory()
-{
-    static const std::filesystem::path directory = [] {
-        return jmd::known_folder(FOLDERID_LocalAppData, KF_FLAG_CREATE) / L"D\u0142ugosz" / L"Launcher";
-    }();
-    return directory;
-}
 
 launcher::LaunchResult open_standalone_report(const std::filesystem::path& report)
 {
@@ -589,7 +582,7 @@ void LauncherApplication::report_fatal_error(const std::exception* error) noexce
     const auto line = settings ? settings->source_line : 0;
     const auto column = settings ? settings->source_column : 0;
     const bool reported = arguments_.supervised() &&
-        handoff_.report_failure(settings != nullptr, text, settings_file, line, column);
+        handoff_.report_failure({settings != nullptr, text, settings_file, line, column}, reason);
     if (arguments_.supervised() && !reported)
         OutputDebugStringW(L"Launcher could not send its startup diagnostic.\n");
     if (!handoff_.restarting() && (log_configured_ || (!monitored && !reported))) {

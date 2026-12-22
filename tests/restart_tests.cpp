@@ -1159,8 +1159,11 @@ thickness = 2.0
         std::ifstream log(log_path, std::ios::binary);
         const std::string messages{std::istreambuf_iterator<char>(log), std::istreambuf_iterator<char>()};
         const auto initial_placement = messages.find(placement_marker);
+        // refresh_display logs placement while the dock is hidden. It still
+        // has to reload icons and show the original window before we're done.
         refreshed = initial_placement != std::string::npos &&
-            messages.find(placement_marker, initial_placement + placement_marker.size()) != std::string::npos;
+            messages.find(placement_marker, initial_placement + placement_marker.size()) != std::string::npos &&
+            IsWindowVisible(original);
     } while (!refreshed && GetTickCount64() - refresh_started < 7500 &&
         WaitForSingleObject(session.child.value, 20) == WAIT_TIMEOUT);
     REQUIRE(refreshed);

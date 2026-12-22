@@ -639,37 +639,32 @@ std::optional<AdobeCCInstallation> adobe_cc_latest(
 
 std::u8string adobe_cc_tab_report(std::span<const AdobeCCInstallation> installations, std::span<const std::wstring> unmatched_targets,
         std::span<const std::wstring> configured_roots) {
-    jmd::cvt_UTF8 encode;
-    // Format a single-line TOML string from Windows UTF-16. Consume the view
-    // before the next call reuses the converter's UTF-8 buffer.
-    // Prefer single quotes so Windows path backslashes stay literal. An
-    // apostrophe or an ASCII control other than tab requires a double-quoted
-    // basic string, with backslashes and double quotes escaped and controls
-    // written as \u00XX.
-    const auto quote = [&encode](std::wstring_view wide) {
-        const auto text = encode(wide);
-        if (std::ranges::none_of(text, [](char8_t unit) {
-                return unit == u8'\'' || (unit < 0x20 && unit != u8'\t') || unit == 0x7f;
-            })) {
-            std::u8string literal = u8"'";
-            literal += text;
-            literal += u8'\'';
-            return literal;
-        }
-        std::u8string result = u8"\"";
-        constexpr char8_t hex[] = u8"0123456789ABCDEF";
-        for (const auto byte : text) {
-            if (byte == u8'\\' || byte == u8'"') { result += u8'\\'; result += byte; }
-            else if (byte < 0x20 || byte == 0x7f) { result += u8"\\u00"; result += hex[byte >> 4]; result += hex[byte & 15]; }
-            else { result += byte; }
-        }
-        result += u8'"';
-        return result;
-    };
     std::u8string output = u8"# Launcher: installed Adobe Creative Cloud applications.\n";
+    // Literal TOML strings keep backslashes readable. An apostrophe or a
+    // control other than tab requires a basic string with escapes.
+    const auto append_quoted = [&output](std::wstring_view wide) {
+        const bool basic = std::ranges::any_of(wide, [](wchar_t unit) {
+            return unit == L'\'' || (unit < 0x20 && unit != L'\t') || unit == 0x7f;
+        });
+        const auto quote = basic ? u8'"' : u8'\'';
+        output += quote;
+        auto out = jmd::encode_utf8(std::back_inserter(output));
+        for (const auto c : wide | jmd::decode_utf16 | std::views::transform(jmd::reject_decode_error)) {
+            if (basic && (c < 0x20 || c == 0x7f)) {
+                constexpr char8_t hex[] = u8"0123456789ABCDEF";
+                output += u8"\\u00";
+                output += hex[c >> 4];
+                output += hex[c & 15];
+                continue;
+            }
+            if (basic && (c == U'\\' || c == U'"'))  output += u8'\\';
+            *out++ = c;
+        }
+        output += quote;
+    };
     for (const auto& target : unmatched_targets) {
         output += u8"# No discovered AdobeCC application matches target = ";
-        output += quote(target);
+        append_quoted(target);
         output += u8".\n";
     }
     output += u8"# Below is the complete discovered list, with the exact target spellings.\n"
@@ -689,7 +684,7 @@ std::u8string adobe_cc_tab_report(std::span<const AdobeCCInstallation> installat
     for (const auto& [key, name] : products) {
         (void)key;
         output += u8"    { kind = \"adobeCC\", target = ";
-        output += quote(name);
+        append_quoted(name);
         std::vector<std::wstring> needed;
         for (const auto& root : configured_roots) {
             auto prefix = lower(std::filesystem::path(root).lexically_normal().native());
@@ -702,7 +697,7 @@ std::u8string adobe_cc_tab_report(std::span<const AdobeCCInstallation> installat
             output += u8", root_path = [";
             for (std::size_t index = 0; index < needed.size(); ++index) {
                 if (index) { output += u8", "; }
-                output += quote(needed[index]);
+                append_quoted(needed[index]);
             }
             output += u8']';
         }

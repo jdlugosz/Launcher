@@ -12,6 +12,7 @@ import jmd.log;
 #include <cstdint>
 #include <filesystem>
 #include <format>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -42,36 +43,22 @@ struct LocalMemoryDeleter {
     void operator()(wchar_t* value) const noexcept { LocalFree(value); }
 };
 
-void append_escaped_unit(std::wstring& destination, wchar_t value) {
-    constexpr std::wstring_view digits = L"0123456789abcdef";
-    destination += L"\\u";
-    for (int shift = 12; shift >= 0; shift -= 4) { destination += digits[(value >> shift) & 0xf]; }
-}
-
-std::u8string json_string(std::wstring_view value) {
-    std::wstring escaped = L"\"";
-    for (std::size_t index = 0; index < value.size(); ++index) {
-        const auto unit = value[index];
-        if (unit == L'"' || unit == L'\\') { escaped += L'\\'; escaped += unit; }
-        else if (unit < 0x20 || (unit >= 0x7f && unit <= 0x9f)) { append_escaped_unit(escaped, unit); }
-        else if (jmd::is_high_surrogate(unit)) {
-            if (index + 1 < value.size()) {
-                const auto low = value[index + 1];
-                if (jmd::is_low_surrogate(low)) {
-                    escaped += unit;
-                    escaped += low;
-                    ++index;
-                    continue;
-                }
-            }
-            // Windows paths are UTF-16 code-unit strings. Preserve an unpaired
-            // surrogate in JSON rather than losing it to a replacement glyph.
-            append_escaped_unit(escaped, unit);
-        } else if (jmd::is_low_surrogate(unit)) { append_escaped_unit(escaped, unit); }
-        else { escaped += unit; }
+void append_json_string(std::string& output, std::wstring_view value) {
+    output += '"';
+    auto characters = value | jmd::decode_utf16;
+    auto out = jmd::encode_utf8(std::back_inserter(output));
+    for (auto it = characters.begin(); it != characters.end(); ++it) {
+        const auto c = *it;
+        // Preserve unpaired Windows path units as JSON escapes.
+        if (jmd::is_decode_error(c) || c < 0x20 || (c >= 0x7f && c <= 0x9f)) {
+            const auto unit = jmd::is_decode_error(c) ? it.bad_unit() : c;
+            std::format_to(std::back_inserter(output), "\\u{:04x}", static_cast<unsigned>(unit));
+        } else {
+            if (c == U'"' || c == U'\\')  output += '\\';
+            *out++ = c;
+        }
     }
-    escaped += L'"';
-    return jmd::cvt_UTF8{}(escaped);
+    output += '"';
 }
 
 std::wstring generic_message(const std::error_code& error) {
@@ -97,17 +84,20 @@ std::wstring windows_message(DWORD code) {
     return message;
 }
 
-std::u8string record_for(const TargetScanDiagnostic& diagnostic) {
+std::string record_for(const TargetScanDiagnostic& diagnostic) {
     SYSTEMTIME now{};
     GetSystemTime(&now);
-    const auto timestamp = std::format("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
+    auto record = std::format(R"({{"timestamp":"{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z","path":)",
         now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, now.wMilliseconds);
+    append_json_string(record, diagnostic.path.native());
     const bool native = diagnostic.error.category() == std::system_category();
     const auto native_code = static_cast<DWORD>(diagnostic.error.value());
     const auto code = native ? std::to_string(native_code) : std::to_string(diagnostic.error.value());
-    return jmd::to_u8string(std::format("{{\"timestamp\":\"{}\",\"path\":{},\"error_category\":\"{}\",\"error_code\":{},\"error_text\":{}}}\n",
-        timestamp, jmd::operator+(json_string(diagnostic.path.native())), native ? "Win32" : "generic", code,
-        jmd::operator+(json_string(native ? windows_message(native_code) : generic_message(diagnostic.error)))));
+    std::format_to(std::back_inserter(record), R"(,"error_category":"{}","error_code":{},"error_text":)",
+        native ? "Win32" : "generic", code);
+    append_json_string(record, native ? windows_message(native_code) : generic_message(diagnostic.error));
+    record += "}\n";
+    return record;
 }
 
 } // namespace
@@ -127,7 +117,7 @@ bool FilesystemErrorLog::append(std::span<const TargetScanDiagnostic> diagnostic
         const auto path = files_.exact_path(path_);
         for (const auto& diagnostic : diagnostics) {
             if (is_external_filesystem_error(diagnostic)
-                && !jmd::append_rotating_log(path, jmd::operator+(record_for(diagnostic)), {.maximum_bytes = maximum_bytes_})) { return false; }
+                && !jmd::append_rotating_log(path, record_for(diagnostic), {.maximum_bytes = maximum_bytes_})) { return false; }
         }
         return true;
     } catch (...) { return false; }

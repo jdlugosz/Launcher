@@ -14,6 +14,7 @@ import std;
 #include <format>
 #include <functional>
 #include <initializer_list>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -449,10 +450,11 @@ u8string literal_path_prefix(const std::filesystem::path& path) {
     u8string result;
     // Actual executable and profile paths are data. Protect their symbols from the
     // environment expansion and final dollar decoding used by authored prefixes.
-    for (const auto character : path.u8string()) {
-        if (character == u8'$') { result += u8"$$"; }
-        else if (character == u8'%') { result += u8"$/"; }
-        else { result += character; }
+    auto out = jmd::encode_utf8(std::back_inserter(result));
+    for (const auto c : path.native() | jmd::decode_utf16 | std::views::transform(jmd::reject_decode_error)) {
+        if (c == U'$')  result += u8"$$";
+        else if (c == U'%')  result += u8"$/";
+        else  *out++ = c;
     }
     return result;
 }

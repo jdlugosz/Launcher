@@ -345,6 +345,12 @@ TEST_CASE("Adobe CC report is pasteable TOML with exact discovered family and Be
     const auto escaped = launcher::adobe_cc_tab_report(apostrophe);
     CHECK(escaped.contains(u8"target = \"Adobe Author's Edition\""));
     CHECK(launcher::parse_configuration(escaped).tabs.front().items.front().launch->target == u8"Adobe Author's Edition");
+    const std::wstring mixed[] = {L"資料😀", L"it's \"D:\\資料😀\"\t\n"};
+    const auto comments = launcher::adobe_cc_tab_report({}, mixed);
+    CHECK(comments.contains(u8"'資料😀'"));
+    CHECK(comments.contains(u8"\"it's \\\"D:\\\\資料😀\\\"\\u0009\\u000A\""));
+    const std::wstring invalid[] = {L"invalid\xD800"};
+    CHECK_THROWS_AS(launcher::adobe_cc_tab_report({}, invalid), std::system_error);
     CHECK(launcher::adobe_cc_tab_report({}).contains(u8"No installed Adobe applications were discovered"));
 }
 

@@ -75,6 +75,9 @@ the same file, ordinary startup can reveal the drawer already using it.
 If the replacement fails, acceptance tries to restore already stopped instances
 from their verified original executables. An instance that cannot report its
 arguments needs to be closed manually before acceptance can proceed.
+When crossing the Connect v2 boundary, close the old drawers with their
+matching build first. The new tools only invite UTF-8 peers. Reopen any
+explicit profiles after switching and verify them with the matching tools.
 
 Omit `-ConfigurationPath` to preserve the running instances' configurations.
 Use `-NoStart` when you want a successful acceptance to leave them stopped.

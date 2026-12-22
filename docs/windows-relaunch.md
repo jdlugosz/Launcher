@@ -21,7 +21,7 @@ maintenance manifest and Updater verify that file.
    reject remote connections. Native callers obtain the controller PID
    and serial from `Pipewright::listen(dock_pid)`. The factory builds the
    name and holds the server handle until `wait_for_Alice` succeeds.
-2. Post the registered message `Dlugosz.Launcher.Connect.v1` to the dock.
+2. Post the registered message `Dlugosz.Launcher.Connect.v2` to the dock.
    `wParam` contains the controller PID and `lParam` a nonzero 32-bit serial.
    The dock derives the name from those numbers and its own PID.
 3. A dock starts one service loop on the first invitation. The loop uses
@@ -38,11 +38,21 @@ maintenance manifest and Updater verify that file.
    leaves other conversations free to progress. Window destruction stops
    the loop, drains cancelled I/O and joins the thread.
 
-Each message is one UTF-16LE write without a BOM or terminating NUL. In the
-table, `\n` represents one LF. Commands fit in 64 UTF-16 code units. Replies
-fit in 32,894, including the header. Reject partial messages, odd byte counts,
-embedded NULs, invalid UTF-16 and unexpected replies. The smaller startup
-diagnostic limit applies only to the [supervised protocol](#supervised-protocol-1).
+Connect v2 uses **one UTF-8 write per pipe message**. There is no BOM, NUL
+terminator or length prefix. In the table, `\n` represents one LF. The
+invitation is still a Windows registered message. Its version keeps earlier
+copies from opening a pipe with a different encoding. Neither side tries an
+older invitation.
+
+Commands fit in 64 bytes. Replies fit in 98,429 bytes including the header,
+allowing three bytes per UTF-16 unit of the longest Windows path plus 128
+bytes for framing. A surrogate pair needs only four bytes. After decoding,
+paths must contain 1 to 32,767 UTF-16 units and no CR or LF. Arguments may
+be empty and are limited to 32,766 units. Odd byte counts are valid.
+Reject partial or oversized messages, embedded NULs, malformed UTF-8 and
+unexpected replies. A malformed command ends the conversation without a
+reply. The inherited [supervised protocol](#supervised-protocol-1) retains
+its own encoding, size limit and version.
 
 | Command | Reply | Meaning |
 | --- | --- | --- |
@@ -241,10 +251,8 @@ undisturbed until the previous process has exited.
 Before starting its file worker, the wizard pins and verifies every affected
 process, then collects all argument strings. A failed or unsupported query
 stops the operation before any instance is closed. The wizard ends each
-successful query with `close`. A pipe server predating this command may
-return `unsupported` and disconnect. The wizard accepts that reply only
-when ending the query. Older versions that cannot supply restart arguments
-must be closed manually before upgrading.
+successful query with `close` and requires `closed`. Close drawers that
+predate Connect v2 manually before running the new Setup.
 
 Immediately before committing files, the worker rechecks the process identity
 against the captured PID, executable path, owner, session and creation time.

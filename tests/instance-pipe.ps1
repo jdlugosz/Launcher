@@ -93,8 +93,19 @@ try {
         Check ($normal.Process.WaitForExit(3000) -and $normal.Process.ExitCode -eq 0) 'Expected orderly process exit.'
     } finally { $client.Dispose() }
     Check ((Read-Arguments (Start-Probe 'reply')) -ceq '') 'A default profile returns an empty argument string.'
-    Check ((Read-Arguments (Start-Probe 'max')) -ceq ('x' * 32766)) 'Maximum length reply failed.'
-    foreach ($mode in 'wrong-kind','odd','surrogate','nul','oversize','long','disconnect') {
+    $wire = [string][char]0x8CC7 + [char]0x6599 + [char]::ConvertFromUtf32(0x1F600)
+    Check ((Read-Arguments (Start-Probe 'wire')) -ceq $wire) 'Unexpected wire bytes.'
+    $client = Connect-Probe (Start-Probe 'max')
+    try {
+        $unit = [string][char]0x754C
+        Check ($client.ReadRestartArguments() -ceq ($unit * 32766)) 'Maximum length arguments failed.'
+        $profile = $client.ReadProfile()
+        Check ($profile.Recovered -and $profile.Path -ceq ($unit * 32767)) 'Maximum length path failed.'
+        $client.Close()
+    } finally { $client.Dispose() }
+    $client = Connect-Probe (Start-Probe 'unsupported-close')
+    Reject { $client.Close() } 'Unexpected Launcher reply'
+    foreach ($mode in 'wrong-kind','surrogate','overlong','truncated','bom','utf16','nul','oversize','long','long-pair','disconnect') {
         $child = Start-Probe $mode
         $failed = $false
         try { Read-Arguments $child | Out-Null } catch { $failed = $true }

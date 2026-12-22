@@ -100,8 +100,10 @@ When setup closes several Launcher instances, Finish can restart all of them
 with their individual configuration and launch options. Setup first asks every
 affected instance for its restart arguments. Closing a query leaves that
 drawer running. If any instance cannot reply, Setup leaves them all open.
-Close incompatible older versions manually. A fresh installation starts one
-default drawer. Clearing the Start checkbox leaves Launcher stopped.
+Close drawers from versions before [Connect v2](windows-relaunch.md#contacting-a-running-dock)
+manually before upgrading. Reopen any additional profiles afterward. A fresh
+installation starts one default drawer. Clearing the Start checkbox leaves
+Launcher stopped.
 
 Ordinary starts use [one drawer per configuration](configuration.md#select-a-different-profile).
 If a profile fails to load after an update, a saved working copy can bring

@@ -7,6 +7,7 @@
 #ifndef __INTELLISENSE__
 import jmd.handle;
 #else
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -17,7 +18,7 @@ namespace launcher {
 
 // Launcher and Setup register this name independently to agree on the
 // invitation message. The subsequent commands travel over the pipe.
-inline constexpr wchar_t instance_invitation[] = L"Dlugosz.Launcher.Connect.v1";
+inline constexpr wchar_t instance_invitation[] = L"Dlugosz.Launcher.Connect.v2";
 
 struct InstanceProfile {
     std::wstring path;
@@ -38,8 +39,8 @@ public:
     void shutdown(); // Ask the dock to exit.
 
 private:
-    void finish(std::wstring_view request, std::wstring_view reply);
-    std::wstring exchange(std::wstring_view request, std::wstring_view prefix);
+    void finish(std::u8string_view request, std::u8string_view reply);
+    std::u8string exchange(std::u8string_view request, std::size_t reply_limit);
     ULONGLONG deadline_;
     jmd::OwnedHandle pipe_;
     jmd::OwnedHandle process_;

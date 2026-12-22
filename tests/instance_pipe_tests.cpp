@@ -122,9 +122,13 @@ TEST_CASE("Empty, long and simultaneous instance replies preserve exact argument
     Probe empty(L"reply"), maximum(L"max");
     auto first = maximum.open_session();
     auto second = maximum.open_session();
-    CHECK(first.restart_arguments() == std::wstring(32766, L'x'));
+    CHECK(first.restart_arguments() == std::wstring(32766, L'界'));
     CHECK(empty.open_session().restart_arguments().empty());
-    CHECK(second.restart_arguments() == std::wstring(32766, L'x'));
+    CHECK(second.restart_arguments() == std::wstring(32766, L'界'));
+    const auto profile = second.profile();
+    CHECK(profile.recovered);
+    CHECK(profile.path == std::wstring(32767, L'界'));
+    CHECK(Probe(L"wire").open_session().restart_arguments() == L"資料😀");
 }
 
 TEST_CASE("A stalled reply does not delay another controller or dock shutdown", "[instance-pipe]") {
@@ -136,7 +140,7 @@ TEST_CASE("A stalled reply does not delay another controller or dock shutdown", 
                          invitation.server, invitation.serial));
     const auto deadline = GetTickCount64() + 5000;
     auto stalled = controller.wait_for_Alice(deadline);
-    const auto request = std::as_bytes(std::span(L"get-restart-arguments"sv));
+    const auto request = std::as_bytes(std::span(u8"get-restart-arguments"sv));
     REQUIRE(jmd::write_async(stalled.get(), request).get(deadline) == request.size());
 
     // Leave a maximum-size response in the pipe without consuming any of it.
@@ -148,7 +152,7 @@ TEST_CASE("A stalled reply does not delay another controller or dock shutdown", 
     } while (!queued);
 
     auto second = dock.open_session();
-    CHECK(second.profile().path == L"D:\\資料\\profile.toml");
+    CHECK(second.profile().path == std::wstring(32767, L'界'));
     second.shutdown();
     REQUIRE(WaitForSingleObject(dock.process.information.hProcess, 3000) == WAIT_OBJECT_0);
     dock.window = nullptr;
@@ -167,6 +171,45 @@ TEST_CASE("Idle connections do not hold up a dock closing", "[instance-pipe]") {
     REQUIRE_THROWS_AS(second.profile(), std::system_error);
 }
 
+TEST_CASE("Connect v2 handles only its own invitation and exact UTF-8 commands", "[instance-pipe]") {
+    using namespace std::literals;
+    launcher::InstanceService service(nullptr, L"", {L"C:\\test.toml"});
+    const auto message = RegisterWindowMessageW(L"Dlugosz.Launcher.Connect.v2");
+    REQUIRE(message != 0);
+    REQUIRE(service.handle(message, 0, 0));
+    CHECK_FALSE(service.handle(RegisterWindowMessageW(L"Dlugosz.Launcher.Connect.v1"), 0, 0));
+
+    Probe dock(L"reply");
+    const auto query = [&](std::u8string_view command) {
+        jmd::Pipewright caller(L"Launcher");
+        const auto invite = caller.listen(dock.process.information.dwProcessId);
+        REQUIRE(PostMessageW(dock.window, message, invite.server, invite.serial));
+        const auto deadline = GetTickCount64() + 5000;
+        auto pipe = caller.wait_for_Alice(deadline);
+        REQUIRE(jmd::write_async(pipe.get(), std::as_bytes(std::span(command))).get(deadline) == command.size());
+        char8_t reply[128];
+        try {
+            const auto count = jmd::read_async(pipe.get(), std::as_writable_bytes(std::span(reply))).get(deadline);
+            return std::u8string(reply, count);
+        } catch (const std::system_error& error) {
+            const auto code = error.code().value();
+            if (code != ERROR_BROKEN_PIPE && code != ERROR_PIPE_NOT_CONNECTED)  throw;
+            return std::u8string{};
+        }
+    };
+    CHECK(query(u8"get-profile") == u8"profile\nrecovered: no\nsource: D:\\資料\\profile.toml");
+    CHECK(query(u8"資料😀") == u8"unsupported");
+    CHECK(query(std::u8string(64, u8'x')) == u8"unsupported");
+    CHECK(query(std::u8string(65, u8'x')).empty());
+    CHECK(query(u8"\ufeffshutdown").empty());
+    CHECK(query(u8"shutdown\0"sv).empty());
+    CHECK(query(u8"c\0l\0o\0s\0e\0"sv).empty());
+    CHECK(query(u8"shutdown"s.append({0xc0, 0x80})).empty());
+    CHECK(query(u8"shutdown"s.append({0xed, 0xa0, 0x80})).empty());
+    CHECK(query(u8"shutdown"s.append({0xf0, 0x9f, 0x98})).empty());
+    CHECK(query(u8"close") == u8"closed");
+}
+
 TEST_CASE("A close reply is the last message even if the controller keeps its end open", "[instance-pipe]") {
     using namespace std::literals;
     Probe dock(L"reply");
@@ -176,12 +219,11 @@ TEST_CASE("A close reply is the last message even if the controller keeps its en
                          invitation.server, invitation.serial));
     const auto deadline = GetTickCount64() + 5000;
     auto pipe = controller.wait_for_Alice(deadline);
-    const auto command = std::as_bytes(std::span(L"close"sv));
+    const auto command = std::as_bytes(std::span(u8"close"sv));
     REQUIRE(jmd::write_async(pipe.get(), command).get(deadline) == command.size());
-    wchar_t reply[16]{};
+    char8_t reply[16]{};
     const auto size = jmd::read_async(pipe.get(), std::as_writable_bytes(std::span(reply))).get(deadline);
-    REQUIRE(size == L"closed"sv.size() * sizeof(wchar_t));
-    REQUIRE(std::wstring_view(reply) == L"closed");
+    REQUIRE(std::u8string_view(reply, size) == u8"closed"sv);
     while (PeekNamedPipe(pipe.get(), nullptr, 0, nullptr, nullptr, nullptr)) {
         REQUIRE(GetTickCount64() < deadline);
         Sleep(10);
@@ -203,11 +245,14 @@ TEST_CASE("Closing the conversation leaves the drawer available for another invi
 }
 
 TEST_CASE("Untrusted or expired instance replies are rejected", "[instance-pipe]") {
-    for (auto mode : {L"disconnect", L"nul", L"odd", L"surrogate", L"oversize", L"long", L"wrong-kind"}) {
+    for (auto mode : {L"disconnect", L"nul", L"surrogate", L"overlong", L"truncated", L"bom", L"utf16",
+                      L"oversize", L"long", L"long-pair", L"wrong-kind"}) {
         CAPTURE(mode);
         Probe peer(mode);
         REQUIRE_THROWS_AS(peer.open_session().restart_arguments(), std::system_error);
     }
+    Probe unsupported(L"unsupported-close");
+    REQUIRE_THROWS_AS(unsupported.open_session().close(), std::system_error);
     Probe malformed(L"bad-profile");
     REQUIRE_THROWS_AS(malformed.open_session().profile(), std::system_error);
     Probe silent(L"ignore");

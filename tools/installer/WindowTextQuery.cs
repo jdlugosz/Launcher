@@ -24,8 +24,10 @@ namespace LauncherSetup {
     // The caller pins the process throughout discovery, query and shutdown.
     // Issue requests sequentially. The deadline covers the whole conversation.
     public sealed class InstancePipe : IDisposable {
-        const int RecordBytes = 2 * (32766 + 128);
-        static readonly Encoding Utf16 = new UnicodeEncoding(false, false, true);
+        // Three bytes per Windows UTF-16 unit cover even an all-BMP path.
+        const int RecordBytes = 3 * 32767 + 128;
+        const int ControlBytes = 64;
+        static readonly Encoding Utf8 = new UTF8Encoding(false, true);
         static int sequence;
         readonly Stopwatch elapsed = Stopwatch.StartNew();
         readonly int timeout;
@@ -45,7 +47,7 @@ namespace LauncherSetup {
             handle = Listen(name);
             try {
                 pipe = new NamedPipeServerStream(PipeDirection.InOut, true, false, handle);
-                uint message = RegisterWindowMessage("Dlugosz.Launcher.Connect.v1");
+                uint message = RegisterWindowMessage("Dlugosz.Launcher.Connect.v2");
                 if (message == 0 || !PostMessage(window, message, new IntPtr(controller), new IntPtr(unchecked((int)serial))))
                     throw new Win32Exception(Marshal.GetLastWin32Error(), "Cannot invite the running Launcher.");
                 Complete(pipe.BeginWaitForConnection(null, null), pipe.EndWaitForConnection);
@@ -78,34 +80,36 @@ namespace LauncherSetup {
         }
 
         public void Reveal() {
-            if (Exchange("reveal", "revealing").Length != 0)
+            if (Exchange("reveal", "revealing", ControlBytes).Length != 0)
                 throw new InvalidDataException("Invalid reveal reply.");
         }
 
         public void Close() {
             try {
-                string reply = Exchange("close", "");
-                // Setup can still be upgrading a dock that predates close.
-                if (reply != "closed" && reply != "unsupported")
+                if (Exchange("close", "closed", ControlBytes).Length != 0)
                     throw new InvalidDataException("Invalid close reply.");
             } finally { Dispose(); }
         }
 
         public void Shutdown() {
-            if (Exchange("shutdown", "closing").Length != 0)
+            if (Exchange("shutdown", "closing", ControlBytes).Length != 0)
                 throw new InvalidDataException("Invalid shutdown reply.");
         }
 
-        string Exchange(string command, string header) {
+        string Exchange(string command, string header, int capacity = RecordBytes) {
             if (elapsed.ElapsedMilliseconds >= timeout) throw Expired();
-            byte[] request = Utf16.GetBytes(command);
+            byte[] request = Utf8.GetBytes(command);
             Complete(pipe.BeginWrite(request, 0, request.Length, null, null), pipe.EndWrite);
-            byte[] bytes = new byte[RecordBytes];
+            byte[] bytes = new byte[capacity];
             int count = 0;
             Complete(pipe.BeginRead(bytes, 0, bytes.Length, null, null), delegate(IAsyncResult op) { count = pipe.EndRead(op); });
-            if (count == 0 || count % 2 != 0 || !pipe.IsMessageComplete)
+            if (count == 0 || !pipe.IsMessageComplete)
                 throw new InvalidDataException("Incomplete or oversized Launcher reply.");
-            string reply = Utf16.GetString(bytes, 0, count);
+            string reply;
+            try { reply = Utf8.GetString(bytes, 0, count); }
+            catch (DecoderFallbackException error) {
+                throw new InvalidDataException("Invalid UTF-8 in Launcher reply.", error);
+            }
             if (!reply.StartsWith(header, StringComparison.Ordinal) || reply.IndexOf('\0') >= 0)
                 throw new InvalidDataException("Unexpected Launcher reply.");
             return reply.Substring(header.Length);

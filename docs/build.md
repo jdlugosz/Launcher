@@ -227,13 +227,15 @@ To exercise [startup, recovery and running-drawer commands](windows-relaunch.md)
 after a Release build, run the following from the checkout.
 
 ```powershell
-ctest --preset release -R 'Launcher\.(RestartHandoffNative|InstancePipe)|Closing the conversation|A close reply|Show-all' --output-on-failure
+ctest --preset release -R 'Launcher\.(RestartHandoffNative|InstancePipe)|Connect v2|instance repl|Closing the conversation|A close reply|Show-all' --output-on-failure
 ```
 
 The native fixture uses isolated profiles and temporary executable copies.
 It checks simultaneous launches, hard links, installation boundaries, long
-paths and the preferred editor. The pipe tests distinguish ending a query
-from shutting down the application. The version-scenario preset is separate
+paths and the preferred editor. The pipe tests check the v2 invitation, exact
+UTF-8 bytes, malformed messages and maximum-size replies with native and
+Setup callers. They also distinguish ending a query from shutting down the
+application. The version-scenario preset is separate
 and uses an instrumented executable.
 
 - Launcher calls its native integration checks **smoke tests**.

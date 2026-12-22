@@ -47,10 +47,11 @@ normal installation or personal profile.
 ## Querying and closing drawers
 
 `WindowTextQuery.cs` retains its installed filename for maintenance verification.
-It implements an `InstancePipe` client. Collect each verified drawer's restart
-arguments and end the conversation with `Close()`. Dispose the client even if
-a request fails. An older pipe server may answer `unsupported` to `close`
-and disconnect. The current client accepts that final reply.
+It implements a Connect v2 `InstancePipe` client. Commands and replies use
+strict UTF-8, one message per write. Collect each verified drawer's restart
+arguments and end the conversation with `Close()`, which requires `closed`.
+Dispose the client even if a request fails. Close older drawers before
+upgrading across the protocol change.
 
 Only after collecting all arguments does Setup revalidate the processes and
 request `Shutdown()` on fresh connections. Elevated maintenance can run under

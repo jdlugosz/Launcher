@@ -96,14 +96,21 @@ and a gear-on-document icon in the initiating user's Explorer. Any existing
 `.toml` registration or default app takes precedence. Explorer can use the
 chosen app's file icon when the user later sets a default.
 
-When setup closes several Launcher instances, Finish can restart all of them
-with their individual configuration and launch options. Setup first asks every
-affected instance for its restart arguments. Closing a query leaves that
-drawer running. If any instance cannot reply, Setup leaves them all open.
+When Setup closes several Launcher instances, Finish can restart all of them
+with their individual configurations and launch options. On a fresh install,
+a portable drawer that named a transferred TOML reopens the AppData copy.
+This also applies when Setup verified an identical copy there. If Setup
+skips the transfer because of a conflict, the drawer still uses the original
+file. Keep that file until you choose which copy to use. Upgrades and profiles
+outside the extracted folder keep their original paths.
+
+Setup first asks every affected instance for its restart arguments. Closing
+a query leaves that drawer running. If any instance cannot reply, Setup
+leaves them all open.
 Close drawers from versions before [Connect v2](windows-relaunch.md#contacting-a-running-dock)
-manually before upgrading. Reopen any additional profiles afterward. A fresh
-installation starts one default drawer. Clearing the Start checkbox leaves
-Launcher stopped.
+manually before upgrading. Reopen any additional profiles afterward. If Setup
+closed no drawers, Finish offers to start one default drawer. Clearing the
+Start checkbox leaves Launcher stopped.
 
 Ordinary starts use [one drawer per configuration](configuration.md#select-a-different-profile).
 If a profile fails to load after an update, a saved working copy can bring

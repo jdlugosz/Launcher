@@ -67,6 +67,19 @@ NoStaging $fresh
 $matching = Get-LauncherPortableProfilePlan $package $fresh Install
 Check (!$matching.Warning -and !$matching.CopyFiles.Count) 'An identical existing profile was classified as conflicting.'
 $null = Invoke-LauncherPortableProfileTransfer $matching
+$drawer = [pscustomobject]@{ Path = Join-Path $package 'Launcher.exe'; Arguments = '--config "' + (Join-Path $package 'studio.toml') + '"' }
+Update-LauncherPortableRestarts $matching @($drawer)
+Check ($drawer.Arguments -ceq ('--config "' + (Join-Path $fresh 'Studio.TOML') + '"')) 'A verified identical profile still depends on the portable folder.'
+foreach ($arguments in @(
+    ('--config "' + (Join-Path $package 'Launcher.default.toml') + '"'),
+    ('--config "' + (Join-Path $package 'Icon\nested\small.png') + '"'),
+    ('--config "' + (Join-Path $package 'Studio.TOML') + '".other'),
+    ('--version-scenario "' + (Join-Path $package 'Studio.TOML') + '"')
+)) {
+    $drawer.Arguments = $arguments
+    Update-LauncherPortableRestarts $matching @($drawer)
+    Check ($drawer.Arguments -ceq $arguments) 'An excluded file, partial argument or unrelated option was redirected.'
+}
 
 $empty = Join-Path $run 'empty-package'
 WriteText (Join-Path $empty 'Launcher.default.toml') 'bundled starter'
@@ -104,6 +117,7 @@ foreach ($conflictName in @('Launcher.toml', 'older.toml', 'Icons\old.svg')) {
 
 $upgrade = Get-LauncherPortableProfilePlan $package $fresh Upgrade
 Check (!$upgrade.Warning -and !$upgrade.CopyFiles.Count) 'An identical upgrade warned or offered copying.'
+Check (!$upgrade.RestartPaths.Count) 'An upgrade without warnings must still preserve the original arguments.'
 WriteText (Join-Path $package 'Launcher.runtime.toml') 'portable saved settings changed'
 WriteText (Join-Path $package 'Icons\added.svg') 'new portable artwork'
 $upgrade = Get-LauncherPortableProfilePlan $package $fresh Upgrade

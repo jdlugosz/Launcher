@@ -138,11 +138,40 @@ foreach ($scenario in @('clean', 'portable', 'existing', 'upgrade', 'repeat', 's
     $script:tomlFileTypeInitializations = 0
     $script:launchCheck.Checked = $true
     $completed = $result
+    if ($scenario -in @('portable', 'existing', 'upgrade')) {
+        $name = 'Studio [' + [char]0x0141 + '] $1.toml'
+        $source = Join-Path $script:packageDirectory $name
+        $destination = Join-Path $script:userDataDirectory $name
+        Text $source 'named portable configuration'
+        $portableExe = Join-Path $script:packageDirectory 'Launcher-R1.1.3.exe'
+        $named = '--config "' + $source + '" --test-ui'
+        $external = '--config "' + (Join-Path $case $name) + '"'
+        $script:installRequest.RestartInstances = @(
+            [pscustomobject]@{ ProcessId = 1; Path = $portableExe; Arguments = '' }
+            [pscustomobject]@{ ProcessId = 2; Path = $portableExe; Arguments = $named }
+            [pscustomobject]@{ ProcessId = 3; Path = $portableExe; Arguments = $external }
+            [pscustomobject]@{ ProcessId = 4; Path = (Join-Path $install 'Launcher.exe'); Arguments = $named }
+            [pscustomobject]@{ ProcessId = 5; Path = $portableExe; Arguments = $named }
+        )
+        $completed = [pscustomobject]@{ StoppedProcessIds = @(1, 2, 3, 4); Deployment = $null }
+    }
     if ($scenario -eq 'upgrade') {
-        $completed = $result.PSObject.Copy()
         $completed | Add-Member -NotePropertyName RecoveryShortcutWarning -NotePropertyValue 'Fixture shortcut warning.'
     }
     Complete-Installation $completed
+    if ($scenario -in @('portable', 'existing', 'upgrade')) {
+        $queue = $script:restartQueue
+        Check ($queue.Count -eq 4 -and $queue[0].Arguments -ceq '') 'Finish lost the implicit default or included a drawer Setup did not stop.'
+        Check ($queue[2].Arguments -ceq $external -and $queue[3].Arguments -ceq $named) 'Finish redirected an unrelated file or an installed drawer.'
+        Check ($script:installRequest.RestartInstances[1].Arguments -ceq $named) 'Finish changed the original arguments needed for recovery.'
+        if ($scenario -eq 'portable') {
+            Check ($queue[1].Arguments -ceq ('--config "' + $destination + '" --test-ui')) 'Finish did not restart the named portable drawer from AppData with its remaining options.'
+            [IO.File]::Move($source, $source + '.removed')
+            Check ([IO.File]::ReadAllText($destination) -ceq 'named portable configuration') 'The named configuration depends on the extracted original.'
+        } else {
+            Check ($queue[1].Arguments -ceq $named -and ![IO.File]::Exists($destination)) "Finish redirected an uncopied configuration during $scenario."
+        }
+    }
     Check ($script:completedPage -eq 5) 'Setup did not finish after profile preparation.'
     Check ($script:tomlFileTypeInitializations -eq [int]($script:installRequest.Action -eq 'Install')) 'Setup must only seed the TOML file type on a new installation.'
     Check ($script:recoveryHint.Visible -eq ($script:installRequest.Scope -eq 'AllUsers')) 'Finish did not follow the scoped Recovery shortcut result.'

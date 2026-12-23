@@ -573,8 +573,9 @@ function Complete-Installation {
     $script:installedExecutable = Join-Path $script:installRequest.DestinationDirectory 'Launcher.exe'
     $script:installedDeployment = $Result.Deployment
     $script:restartQueue.Clear()
+    # Finish may redirect an adopted profile. Keep the original recovery plan intact.
     foreach ($instance in @($script:installRequest.RestartInstances)) {
-        if ($instance.ProcessId -in @($Result.StoppedProcessIds)) { $script:restartQueue.Add($instance) }
+        if ($instance.ProcessId -in @($Result.StoppedProcessIds)) { $script:restartQueue.Add($instance.PSObject.Copy()) }
     }
     if (!$script:restartQueue.Count) { $script:restartQueue.Add([pscustomobject]@{ Arguments = '' }) }
     $script:launchCheck.Text = if ($script:restartQueue.Count -gt 1) { '&Restart all Launcher instances now' } else { '&Start Launcher now' }
@@ -631,6 +632,7 @@ function Complete-Installation {
         $profile = Get-LauncherPortableProfilePlan -PackageDirectory $script:packageDirectory `
             -UserDataDirectory $script:userDataDirectory -Action $script:installRequest.Action
         $profileResult = Invoke-LauncherPortableProfileTransfer -Plan $profile
+        Update-LauncherPortableRestarts -Plan $profile -RestartQueue $script:restartQueue
         $script:finishDetails.Text = $profileResult
         if ($profile.Warning) { $script:finishLabel.Text += "`r`n`r`n" + $profile.Warning }
         # Working examples belong to the initiating profile before its starter

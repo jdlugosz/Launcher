@@ -113,6 +113,12 @@ configuration selection remains implicit. Relative application paths must be
 resolved when synthesizing arguments so the response can be used from a new
 working directory. Logging follows the selected configuration's `[logging].file`.
 
+Setup keeps the original arguments for failure recovery. After a successful
+[portable profile transfer](installer.md), Finish changes only the leading
+`--config "absolute path"` of a drawer from the extracted package whose root
+TOML was copied or verified identical in AppData. It preserves the remaining
+options and leaves implicit defaults, external paths and upgrades alone.
+
 The Restart menu uses exactly the same configured string. Its process handoff
 adds a fresh `+supervised(0x...)` first argument. The saved restart text
 omits the launch mode, process handle and one-shot commands such as stop,

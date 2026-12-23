@@ -234,6 +234,7 @@ function Get-LauncherPortableProfilePlan {
         foreach ($file in $files) { $sourceNames[$file.RelativePath] = $file.Sha256 }
         $conflicts = @($destination | Where-Object { !$sourceNames.ContainsKey($_.RelativePath) -or $_.Sha256 -ne $sourceNames[$_.RelativePath] })
         $copy = @()
+        $restartPaths = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
         $warning = ''
         if (!$files.Count) {
             $summary = 'Portable profile: no files to transfer.'
@@ -248,6 +249,11 @@ function Get-LauncherPortableProfilePlan {
             $warning = "WARNING: Portable profile files are NOT copied because AppData already contains a different profile ($($paths.UserDataDirectory)). No files are merged or overwritten. Existing files that differ from or are absent in the portable profile:`r`n" +
                 (($conflicts | ForEach-Object { '  ' + $_.RelativePath }) -join "`r`n")
         } else {
+            # Root TOMLs are adopted whether copied now or already byte-identical.
+            # Files under Icon and Icons are assets, never profile candidates.
+            foreach ($file in $files) {
+                if (!$file.RelativePath.Contains('\')) { $restartPaths.Add($file.SourcePath, $file.DestinationPath) }
+            }
             $copy = @($files | Where-Object { !$_.DestinationHash })
             if ($copy.Count) {
                 $summary = "Portable profile files to copy into $($paths.UserDataDirectory):`r`n" +
@@ -256,7 +262,7 @@ function Get-LauncherPortableProfilePlan {
         }
         return [pscustomobject]@{
             PackageDirectory = $paths.PackageDirectory; UserDataDirectory = $paths.UserDataDirectory; Action = $Action
-            Files = $files; CopyFiles = $copy; Warning = $warning; Summary = $summary
+            Files = $files; CopyFiles = $copy; RestartPaths = $restartPaths; Warning = $warning; Summary = $summary
             DestinationFiles = @($destination | ForEach-Object { [pscustomobject]@{ RelativePath = $_.RelativePath; Sha256 = $_.Sha256 } })
         }
     } finally { Close-LauncherPortableProfilePins $pins $directories }
@@ -357,6 +363,22 @@ function Invoke-LauncherPortableProfileTransfer {
         if ($cleanupErrors.Count) { throw ('Portable profile cleanup requires attention: ' + ($cleanupErrors -join '; ')) }
     }
     return "Copied $($Plan.CopyFiles.Count) portable profile file(s) into $($paths.UserDataDirectory), preserving their relative paths."
+}
+
+function Update-LauncherPortableRestarts {
+    param($Plan, $RestartQueue)
+    if (!$Plan.RestartPaths.Count) { return }
+
+    # Only after successful transfer. Window::Impl::enable_instance_requests
+    # puts the resolved, quoted --config first. Preserve the rest verbatim.
+    foreach ($drawer in $RestartQueue) {
+        if ($drawer.Arguments -cnotmatch '\A--config "([^"]+)"(?= |\z)') { continue }
+        if (![string]::Equals([IO.Path]::GetDirectoryName($drawer.Path), $Plan.PackageDirectory, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        $destination = $Plan.RestartPaths[$Matches[1]]
+        if ($destination) {
+            $drawer.Arguments = '--config "' + $destination + '"' + $drawer.Arguments.Substring($Matches[0].Length)
+        }
+    }
 }
 
 function Initialize-LauncherInstalledConfiguration {

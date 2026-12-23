@@ -3,7 +3,7 @@
 #
 # Provides native Windows process discovery and handles that pin a specific
 # process instance so callers can verify its identity, request a graceful close,
-# and wait for exit.
+# and wait for exit. The PowerShell pipe client speaks Connect v2 to a pinned drawer.
 
 #requires -Version 5.1
 
@@ -56,7 +56,6 @@ namespace LauncherSetup {
         [DllImport("kernel32.dll", SetLastError=true)] static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
         [DllImport("advapi32.dll", SetLastError=true)] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
         [DllImport("user32.dll", SetLastError=true)] static extern bool EnumWindows(WindowVisitor visitor, IntPtr argument);
-        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out int process);
         [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int count);
         [DllImport("user32.dll", SetLastError=true)] static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr word, IntPtr data, uint flags, uint milliseconds, out IntPtr result);
         static string NativeError(string action, int error) {
@@ -157,7 +156,7 @@ namespace LauncherSetup {
         List<IntPtr> MainWindows() {
             List<IntPtr> windows = new List<IntPtr>();
             if (!EnumWindows(delegate(IntPtr window, IntPtr argument) {
-                int id; GetWindowThreadProcessId(window, out id);
+                int id; PipeNative.GetWindowThreadProcessId(window, out id);
                 if (id == ProcessId) {
                     StringBuilder name = new StringBuilder(128); GetClassName(window, name, name.Capacity);
                     if (name.ToString() == "Launcher.DrawingPrototype.Window") windows.Add(window);
@@ -185,23 +184,23 @@ namespace LauncherSetup {
                 return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
             }
         }
-        void RequestClose(IntPtr window, int remaining) {
+        void RequestClose(IntPtr window, int remaining, Action<IntPtr, int, int> shutdown) {
             if (Elevated()) {
                 IntPtr ignored;
                 if (SendMessageTimeout(window, 0x10, IntPtr.Zero, IntPtr.Zero, 3, (uint)remaining, out ignored) == IntPtr.Zero)
                     throw new InvalidOperationException("Launcher did not accept a graceful close.");
             } else {
-                using (InstancePipe connection = new InstancePipe(window, ProcessId, remaining)) connection.Shutdown();
+                shutdown(window, ProcessId, remaining);
             }
         }
-        public void Close(int timeout) {
+        public void Close(int timeout, Action<IntPtr, int, int> shutdown) {
             if (WaitForSingleObject(handle, 0) == 0) return;
             List<IntPtr> windows = MainWindows();
             Stopwatch elapsed = Stopwatch.StartNew();
             foreach (IntPtr window in windows) {
-                int id; GetWindowThreadProcessId(window, out id);
+                int id; PipeNative.GetWindowThreadProcessId(window, out id);
                 if (id != ProcessId) continue;
-                try { RequestClose(window, (int)Math.Max(1, timeout - elapsed.ElapsedMilliseconds)); }
+                try { RequestClose(window, (int)Math.Max(1, timeout - elapsed.ElapsedMilliseconds), shutdown); }
                 catch {
                     // The process may have exited between enumeration and the request.
                     if (WaitForSingleObject(handle, 0) != 0) throw;
@@ -215,11 +214,182 @@ namespace LauncherSetup {
     }
 }
 '@
-    $client = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'WindowTextQuery.cs'))
-    Add-Type -TypeDefinition ($definitions + [Environment]::NewLine + $client)
+    $interop = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'WindowTextQuery.cs'))
+    Add-Type -TypeDefinition ($definitions + [Environment]::NewLine + $interop)
 }
 
 function Get-LauncherProcessCandidates {
     Initialize-LauncherLifecycleNative
     [LauncherSetup.RunningProcess]::Candidates()
+}
+
+# TokenLogonSid is a TOKEN_GROUPS with one aligned SID_AND_ATTRIBUTES.
+# WindowsIdentity.Groups omits the logon SID. A user SID would admit other logons.
+function Get-LauncherPipeLogonSid {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $groups = [IntPtr]::Zero
+    try {
+        $tokenLogonSid = 28
+        $size = 0
+        [void][LauncherSetup.PipeNative]::GetTokenInformation($identity.Token, $tokenLogonSid, $groups, 0, [ref]$size)
+        if ($size -le 0) { throw [ComponentModel.Win32Exception]::new() }
+        $groups = [Runtime.InteropServices.Marshal]::AllocHGlobal($size)
+        if (![LauncherSetup.PipeNative]::GetTokenInformation($identity.Token, $tokenLogonSid, $groups, $size, [ref]$size)) {
+            throw [ComponentModel.Win32Exception]::new()
+        }
+        if ([Runtime.InteropServices.Marshal]::ReadInt32($groups) -ne 1) { throw 'Expected a single logon SID.' }
+        $sid = [Runtime.InteropServices.Marshal]::ReadIntPtr($groups, [IntPtr]::Size)
+        [Security.Principal.SecurityIdentifier]::new($sid).Value
+    } finally {
+        [Runtime.InteropServices.Marshal]::FreeHGlobal($groups)
+        $identity.Dispose()
+    }
+}
+
+# Match Pipewright. The .NET Framework constructor lacks PIPE_REJECT_REMOTE_CLIENTS.
+function New-LauncherPipeServer([string]$Name) {
+    $sddl = 'D:P(A;;GRGW;;;' + (Get-LauncherPipeLogonSid) + ')'
+    $descriptor = [IntPtr]::Zero
+    if (![LauncherSetup.PipeNative]::ConvertStringSecurityDescriptorToSecurityDescriptor($sddl, 1, [ref]$descriptor, [IntPtr]::Zero)) {
+        throw [ComponentModel.Win32Exception]::new('Cannot restrict Launcher pipe access.')
+    }
+    try {
+        $security = [LauncherSetup.SecurityAttributes]::new()
+        $security.Length = [Runtime.InteropServices.Marshal]::SizeOf($security)
+        $security.Descriptor = $descriptor
+        $duplex = 3; $firstInstance = 0x80000; $overlapped = 0x40000000
+        $messages = 4; $readMessages = 2; $rejectRemote = 8
+        $handle = [LauncherSetup.PipeNative]::CreateNamedPipe($Name, ($duplex -bor $firstInstance -bor $overlapped),
+            ($messages -bor $readMessages -bor $rejectRemote), 1, 16384, 16384, 0, [ref]$security)
+        if ($handle.IsInvalid) { throw [ComponentModel.Win32Exception]::new('Cannot open the Launcher pipe.') }
+    } finally {
+        [void][LauncherSetup.PipeNative]::LocalFree($descriptor)
+    }
+    try {
+        # The stream owns the handle after successful construction.
+        [IO.Pipes.NamedPipeServerStream]::new([IO.Pipes.PipeDirection]::InOut, $true, $false, $handle)
+    } catch { $handle.Dispose(); throw }
+}
+
+function Assert-LauncherPipeWindow([IntPtr]$Window, [int]$ProcessId) {
+    $owner = 0
+    if ($ProcessId -le 0 -or ![LauncherSetup.PipeNative]::GetWindowThreadProcessId($Window, [ref]$owner) -or $owner -ne $ProcessId) {
+        throw 'Launcher window belongs to a different process than expected.'
+    }
+}
+
+# One outstanding operation per stream. Even after cancellation we must join
+# the operation before releasing its buffers. Completion can race the timeout.
+function Complete-LauncherPipeOperation($Stream, [IAsyncResult]$Operation, [string]$EndMethod, [long]$Remaining) {
+    if ($Operation.IsCompleted -or $Operation.AsyncWaitHandle.WaitOne([int][Math]::Max(0L, $Remaining))) {
+        return $Stream.$EndMethod($Operation)
+    }
+    [void][LauncherSetup.PipeNative]::CancelIoEx($Stream.SafePipeHandle, [IntPtr]::Zero)
+    try { [void]$Stream.$EndMethod($Operation) } catch [IO.IOException], [OperationCanceledException] {}
+    throw [TimeoutException]::new('Launcher pipe request timed out.')
+}
+
+# Connect v2. All requests on one connection share the original deadline.
+class LauncherInstancePipe : System.IDisposable {
+    hidden static [Text.UTF8Encoding] $Utf8 = [Text.UTF8Encoding]::new($false, $true)
+    hidden static [uint32] $Invitation
+    # Three bytes per UTF-16 code unit cover even an all-BMP Windows path.
+    hidden static [int] $RecordBytes = 3 * 32767 + 128
+    hidden [IO.Pipes.NamedPipeServerStream] $Stream
+    hidden [Diagnostics.Stopwatch] $Clock
+    hidden [int] $Timeout
+
+    LauncherInstancePipe([IO.Pipes.NamedPipeServerStream]$server, [Diagnostics.Stopwatch]$elapsed, [int]$limit) {
+        $this.Stream = $server
+        $this.Clock = $elapsed
+        $this.Timeout = $limit
+    }
+
+    hidden [long] Remaining() {
+        return $this.Timeout - $this.Clock.ElapsedMilliseconds
+    }
+
+    hidden [string] Exchange([string]$command, [string]$header, [int]$capacity) {
+        if ($this.Remaining() -le 0) { throw [TimeoutException]::new('Launcher pipe request timed out.') }
+        $request = [LauncherInstancePipe]::Utf8.GetBytes($command)
+        $write = $this.Stream.BeginWrite($request, 0, $request.Length, $null, $null)
+        Complete-LauncherPipeOperation $this.Stream $write EndWrite $this.Remaining()
+        $bytes = [byte[]]::new($capacity)
+        $read = $this.Stream.BeginRead($bytes, 0, $bytes.Length, $null, $null)
+        $count = Complete-LauncherPipeOperation $this.Stream $read EndRead $this.Remaining()
+        if (!$count -or !$this.Stream.IsMessageComplete) { throw 'Incomplete or oversized Launcher reply.' }
+        try { $reply = [LauncherInstancePipe]::Utf8.GetString($bytes, 0, $count) }
+        catch [Text.DecoderFallbackException] { throw 'Invalid UTF-8 in Launcher reply.' }
+        if (!$reply.StartsWith($header, [StringComparison]::Ordinal) -or $reply.IndexOf([char]0) -ge 0) {
+            throw 'Unexpected Launcher reply.'
+        }
+        return $reply.Substring($header.Length)
+    }
+
+    [string] ReadRestartArguments() {
+        $text = $this.Exchange('get-restart-arguments', "restart-arguments`narguments: ", [LauncherInstancePipe]::RecordBytes)
+        if ($text.Length -gt 32766) { throw 'Restart arguments too long.' }
+        return $text
+    }
+
+    [object] ReadProfile() {
+        $reply = $this.Exchange('get-profile', "profile`nrecovered: ", [LauncherInstancePipe]::RecordBytes)
+        $source = "`nsource: "
+        $field = $reply.IndexOf($source, [StringComparison]::Ordinal)
+        if ($field -lt 0) { throw 'Missing profile source.' }
+        $state = $reply.Substring(0, $field)
+        $path = $reply.Substring($field + $source.Length)
+        if ((!$state.Equals('yes') -and !$state.Equals('no')) -or !$path.Length -or $path.Length -gt 32767 -or
+            $path.Contains("`r") -or $path.Contains("`n")) { throw 'Invalid profile.' }
+        return [pscustomobject]@{ Path = $path; Recovered = $state.Equals('yes') }
+    }
+
+    hidden [void] Control([string]$command, [string]$expected) {
+        if ($this.Exchange($command, $expected, 64).Length) { throw "Invalid $command reply." }
+    }
+
+    [void] Reveal() { $this.Control('reveal', 'revealing') }
+    [void] Close() {
+        try { $this.Control('close', 'closed') } finally { $this.Dispose() }
+    }
+    [void] Shutdown() {
+        try { $this.Control('shutdown', 'closing') } finally { $this.Dispose() }
+    }
+    [void] Dispose() { $this.Stream.Dispose() }
+}
+
+<#
+.SYNOPSIS
+Invites a pinned Launcher to a private duplex pipe and verifies the peer.
+.DESCRIPTION
+Keep the target process pinned throughout the conversation. Issue one
+command at a time and dispose the returned connection in a finally block.
+#>
+function Open-LauncherInstancePipe([IntPtr]$Window, [int]$ProcessId, [int]$TimeoutMs = 5000) {
+    if ($TimeoutMs -lt 1 -or $TimeoutMs -gt 30000) { throw 'Expected 1 through 30000 milliseconds.' }
+    Initialize-LauncherLifecycleNative
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    Assert-LauncherPipeWindow $Window $ProcessId
+    if (![LauncherInstancePipe]::Invitation) {
+        [LauncherInstancePipe]::Invitation = [LauncherSetup.PipeNative]::RegisterWindowMessage('Dlugosz.Launcher.Connect.v2')
+        if (![LauncherInstancePipe]::Invitation) { throw [ComponentModel.Win32Exception]::new() }
+    }
+    do { $serial = [LauncherSetup.PipeNative]::NextSerial() } while (!$serial)
+    $server = New-LauncherPipeServer "\\.\pipe\Launcher-$PID-$ProcessId-$serial"
+    try {
+        $caller = [UIntPtr]::new([uint32]$PID)
+        $word = [IntPtr]::new([long]$serial)
+        if (![LauncherSetup.PipeNative]::PostMessage($Window, [LauncherInstancePipe]::Invitation, $caller, $word)) {
+            throw [ComponentModel.Win32Exception]::new('Cannot invite the running Launcher.')
+        }
+        $wait = $server.BeginWaitForConnection($null, $null)
+        Complete-LauncherPipeOperation $server $wait EndWaitForConnection ($TimeoutMs - $clock.ElapsedMilliseconds)
+        $peer = 0
+        if (![LauncherSetup.PipeNative]::GetNamedPipeClientProcessId($server.SafePipeHandle, [ref]$peer) -or $peer -ne $ProcessId) {
+            throw 'Unexpected Launcher pipe client.'
+        }
+        Assert-LauncherPipeWindow $Window $ProcessId
+        $server.ReadMode = [IO.Pipes.PipeTransmissionMode]::Message
+        return [LauncherInstancePipe]::new($server, $clock, $TimeoutMs)
+    } catch { $server.Dispose(); throw }
 }

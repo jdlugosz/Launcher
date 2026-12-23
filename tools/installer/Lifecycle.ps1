@@ -103,7 +103,7 @@ function Read-LauncherRestartArguments {
     param($Process, [int]$TimeoutMs)
     Initialize-LauncherLifecycleNative
     if (!$Process.IsRunning) { throw 'The process exited before its restart arguments could be read.' }
-    $connection = [LauncherSetup.InstancePipe]::new($Process.MainWindow, $Process.ProcessId, $TimeoutMs)
+    $connection = Open-LauncherInstancePipe $Process.MainWindow $Process.ProcessId $TimeoutMs
     try {
         $arguments = $connection.ReadRestartArguments()
         $connection.Close()
@@ -185,7 +185,15 @@ function Stop-LauncherInstallationProcesses {
                 }
             }
         }
-        foreach ($process in $pinned) { $process.Close($TimeoutMs); $StoppedProcessIds.Add($process.ProcessId) }
+        $shutdown = [Action[IntPtr,int,int]] {
+            param($Window, $ProcessId, $Remaining)
+            $pipe = Open-LauncherInstancePipe $Window $ProcessId $Remaining
+            $pipe.Shutdown()
+        }
+        foreach ($process in $pinned) {
+            $process.Close($TimeoutMs, $shutdown)
+            $StoppedProcessIds.Add($process.ProcessId)
+        }
     } finally { foreach ($process in $pinned) { $process.Dispose() } }
     return [pscustomobject]@{ StoppedProcessIds = $StoppedProcessIds.ToArray() }
 }

@@ -10,9 +10,10 @@ that window. All commands and replies travel over one local duplex message
 pipe. The dock keeps its standard handles, visibility and dialog policy.
 
 The native endpoints are [InstanceConnection and InstanceService](../include/launcher/instance_pipe.hpp).
-Setup's [InstancePipe](../tools/installer/WindowTextQuery.cs) uses the same
-protocol. The managed source retains its installed filename because the
-maintenance manifest and Updater verify that file.
+Setup uses the same protocol. Its [PowerShell client](../tools/installer/Processes.ps1)
+opens a connection with `Open-LauncherInstancePipe`. The [Win32 declarations](../tools/installer/WindowTextQuery.cs)
+retain their installed filename because the maintenance manifest and Updater
+verify that file.
 
 1. Pin the target process and verify that it owns the selected dock window.
    Create the first and only instance of
@@ -37,6 +38,12 @@ maintenance manifest and Updater verify that file.
    at a time on the service thread. A pending read or reply on one pipe
    leaves other conversations free to progress. Window destruction stops
    the loop, drains cancelled I/O and joins the thread.
+
+If the dock exits before opening the pipe, Windows still has a pending
+connection wait in Setup. Once connected, losing the dock closes its end
+and an outstanding read can detect the disconnect. If the dock never
+connects or stops replying, Setup requests cancellation with `CancelIoEx`
+at the deadline and waits for completion before disposing of the pipe.
 
 Connect v2 uses **one UTF-8 write per pipe message**. There is no BOM, NUL
 terminator or length prefix. In the table, `\n` represents one LF. The

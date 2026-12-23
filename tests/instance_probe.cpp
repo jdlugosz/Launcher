@@ -26,11 +26,14 @@ namespace {
 struct Probe final {
     std::wstring_view mode;
     std::optional<launcher::InstanceService> service;
+    jmd::OwnedHandle stalled;
 };
 
 // Scripted wire replies for both callers, independent of the real service.
 // Only the fixture blocks its UI thread to deliver a single reply.
-void scripted_reply(std::wstring_view mode, DWORD controller, DWORD serial) {
+void scripted_reply(Probe& probe, DWORD controller, DWORD serial) {
+    const auto mode = probe.mode;
+    if (mode == L"exit-before-connect")  ExitProcess(0);
     jmd::Pipewright pipe(L"Launcher");
     pipe.Alice.inherit(false);
     auto endpoint = pipe.open_Alice(jmd::PipeInvitation{controller, serial});
@@ -38,6 +41,13 @@ void scripted_reply(std::wstring_view mode, DWORD controller, DWORD serial) {
     char8_t command[64]{};
     DWORD transferred = 0;
     if (!ReadFile(endpoint.get(), command, sizeof(command), &transferred, nullptr))  return;
+    // Bypass the handle destructor so Windows closes the endpoint on process exit.
+    if (mode == L"exit-after-read")  ExitProcess(0);
+    if (mode == L"stall") {
+        // Keep the pipe open without replying. The window can still accept WM_CLOSE.
+        probe.stalled = std::move(endpoint);
+        return;
+    }
     const std::u8string_view request(command, transferred);
     std::u8string text = u8"restart-arguments\narguments: ";
     if (mode == L"wire") {
@@ -72,7 +82,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM word, LPARAM para
         if (probe->service) {
             probe->service->handle(message, word, parameter);
         } else if (probe->mode != L"ignore") {
-            try { scripted_reply(probe->mode, static_cast<DWORD>(word), static_cast<DWORD>(parameter)); }
+            try { scripted_reply(*probe, static_cast<DWORD>(word), static_cast<DWORD>(parameter)); }
             catch (...) {}
         }
         return 0;
@@ -87,7 +97,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM word, LPARAM para
 
 int run(int count, wchar_t** arguments) {
     if (count != 3 && count != 4)  return 2;
-    Probe probe{arguments[1], std::nullopt};
+    Probe probe{arguments[1], std::nullopt, {}};
     WNDCLASSW type{};
     type.lpfnWndProc = window_proc;
     type.hInstance = GetModuleHandleW(nullptr);

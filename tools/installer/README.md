@@ -46,10 +46,14 @@ normal installation or personal profile.
 
 ## Querying and closing drawers
 
-`WindowTextQuery.cs` retains its installed filename for maintenance verification.
-It implements a Connect v2 `InstancePipe` client. Commands and replies use
-strict UTF-8, one message per write. Collect each verified drawer's restart
-arguments and end the conversation with `Close()`, which requires `closed`.
+`Open-LauncherInstancePipe` in [Processes.ps1](Processes.ps1) opens a Connect v2
+conversation. The PowerShell class `LauncherInstancePipe` sends and receives
+strict UTF-8, one message per write. [WindowTextQuery.cs](WindowTextQuery.cs)
+supplies Win32 bindings and a process-wide serial counter. Setup and Updater
+verify that installed filename.
+
+Collect each verified drawer's restart arguments and end the conversation
+with `Close()`, which requires `closed`.
 Dispose the client even if a request fails. Close older drawers before
 upgrading across the protocol change.
 

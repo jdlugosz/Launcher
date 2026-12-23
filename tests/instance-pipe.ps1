@@ -7,8 +7,9 @@ param([Parameter(Mandatory = $true)][string]$Probe, [string]$ClientSource)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-if (!$ClientSource) { $ClientSource = Join-Path $PSScriptRoot '..\tools\installer\WindowTextQuery.cs' }
-Add-Type -Path $ClientSource
+if (!$ClientSource) { $ClientSource = Join-Path $PSScriptRoot '..\tools\installer\Processes.ps1' }
+. $ClientSource
+Initialize-LauncherLifecycleNative
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
@@ -71,7 +72,7 @@ try {
     $text = '--config "C:\profiles\' + [char]0x03b4 + [char]0x03bf + [char]0x03ba + [char]0x03b9 + [char]0x03bc + [char]0x03ae + '.toml" --log "D:\logs\first dock.log" tail\'
     $normal = Start-Probe 'reply' $text
     function Connect-Probe($Child, [int]$Timeout = 3000) {
-        [LauncherSetup.InstancePipe]::new($Child.Window, $Child.Process.Id, $Timeout)
+        Open-LauncherInstancePipe $Child.Window $Child.Process.Id $Timeout
     }
     function Read-Arguments($Child) {
         $pipe = Connect-Probe $Child
@@ -84,7 +85,7 @@ try {
         $profile = $client.ReadProfile()
         Check (!$profile.Recovered -and $profile.Path -ceq ('D:\' + [char]0x8CC7 + [char]0x6599 + '\profile.toml')) 'Unexpected profile.'
         Check ($client.ReadRestartArguments() -ceq $text) 'The same connection can serve another request.'
-        Reject { [LauncherSetup.InstancePipe]::new($normal.Window, $PID, 100) } 'different process than expected'
+        Reject { Open-LauncherInstancePipe $normal.Window $PID 100 } 'different process than expected'
         $client.Reveal()
         $client.Close()
         Check (!$normal.Process.HasExited) 'Closing the conversation must leave the dock alive.'
@@ -105,6 +106,8 @@ try {
     } finally { $client.Dispose() }
     $client = Connect-Probe (Start-Probe 'unsupported-close')
     Reject { $client.Close() } 'Unexpected Launcher reply'
+    $client = Connect-Probe (Start-Probe 'bad-profile')
+    try { Reject { $client.ReadProfile() } 'Invalid profile' } finally { $client.Dispose() }
     foreach ($mode in 'wrong-kind','surrogate','overlong','truncated','bom','utf16','nul','oversize','long','long-pair','disconnect') {
         $child = Start-Probe $mode
         $failed = $false
@@ -115,6 +118,22 @@ try {
     Reject { Connect-Probe $silent 150 } 'timed out'
     Reject { Connect-Probe $silent 0 } '1 through 30000'
     Reject { Connect-Probe $silent 30001 } '1 through 30000'
+    # Before connection, Windows has no association between the posted invitation
+    # and the pending pipe wait. After connection, losing the peer ends the read.
+    $early = Start-Probe 'exit-before-connect'
+    Reject { Connect-Probe $early 500 } 'timed out'
+    Check ($early.Process.WaitForExit(3000) -and $early.Process.ExitCode -eq 0) 'The invited process did not exit.'
+    $gone = Start-Probe 'exit-after-read'
+    $client = Connect-Probe $gone
+    $failure = ''
+    try { $client.ReadRestartArguments() | Out-Null } catch { $failure = $_.Exception.Message } finally { $client.Dispose() }
+    Check ($gone.Process.WaitForExit(3000) -and $gone.Process.ExitCode -eq 0) 'The connected process did not exit.'
+    Check ($failure.Length -gt 0 -and $failure -notlike '*timed out*') 'Expected a disconnected pipe before the deadline.'
+    $stalled = Start-Probe 'stall'
+    $client = Connect-Probe $stalled 500
+    try { Reject { $client.ReadRestartArguments() } 'timed out' } finally { $client.Dispose() }
+    Check (!$stalled.Process.HasExited) 'Read cancellation must leave the peer alive.'
+    Check ((Read-Arguments (Start-Probe 'reply' 'after-timeout')) -ceq 'after-timeout') 'A fresh request failed after cancellation.'
     Write-Output ("Instance pipe passed {0} checks using isolated native processes." -f $script:checks)
 } finally {
     $cleanupFailure = $null

@@ -142,7 +142,7 @@ foreach ($entry in Read-DogfoodInstances) {
     if (!$dock) { continue }
     try {
         if ($dock.Path -ine $active -or $dock.CreationTimeUtc.ToString('o') -cne $entry.CreationTimeUtc) { continue }
-        $pipe = [LauncherSetup.InstancePipe]::new($dock.MainWindow, $dock.ProcessId, 5000)
+        $pipe = Open-LauncherInstancePipe $dock.MainWindow $dock.ProcessId 5000
         try {
             $profile = $pipe.ReadProfile()
             $pipe.Close()

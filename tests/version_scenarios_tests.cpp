@@ -21,6 +21,8 @@ import std;
 #include "launcher/version_scenarios.hpp"
 #include "launcher/config_text.hpp"
 
+#include "exclusive_file.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 
 namespace {
@@ -192,12 +194,8 @@ TEST_CASE("Version scenarios keep evidence internal while external native metada
     CHECK(finished.wait_for(0ms) == std::future_status::timeout);
     // The metadata gate precedes native file opens. Real exclusive handles can
     // therefore make the resumed native adapter return sharing violations.
-    const Handle locked_first{CreateFileW((external.root / L"Version 1" / L"Guide.txt").c_str(), GENERIC_READ,
-        0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)};
-    const Handle locked_second{CreateFileW((external.root / L"Version 2" / L"Guide.txt").c_str(), GENERIC_READ,
-        0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)};
-    REQUIRE(locked_first.value != INVALID_HANDLE_VALUE);
-    REQUIRE(locked_second.value != INVALID_HANDLE_VALUE);
+    const auto locked_first = launcher::test::open_exclusive(external.root / L"Version 1" / L"Guide.txt");
+    const auto locked_second = launcher::test::open_exclusive(external.root / L"Version 2" / L"Guide.txt");
     REQUIRE(SetEvent(release.value));
     REQUIRE(finished.wait_for(2s) == std::future_status::ready);
     const auto result = finished.get();
@@ -208,6 +206,7 @@ TEST_CASE("Version scenarios keep evidence internal while external native metada
         CHECK(diagnostic.operation == launcher::TargetScanOperation::metadata);
         CHECK(diagnostic.error == std::error_code(ERROR_SHARING_VIOLATION, std::system_category()));
         CHECK(diagnostic.path.parent_path().parent_path() == external.root);
+        CHECK((diagnostic.path == locked_first.path || diagnostic.path == locked_second.path));
     }
     launcher::PreparedLaunch prepared;
     prepared.action = launcher::NativeLaunchAction{first.versions.front().executable.native(), {}, {}, launcher::LaunchShow::normal};

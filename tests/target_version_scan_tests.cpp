@@ -31,6 +31,8 @@ import std;
 #include "launcher/target_version_scan.hpp"
 #include "launcher/target_version_cache.hpp"
 
+#include "exclusive_file.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 
@@ -896,15 +898,16 @@ TEST_CASE("Native target scan metadata distinguishes a sharing failure from abse
     const NativeFixture fixture;
     const auto copy = fixture.path(L"Locked probe.exe");
     REQUIRE(fs::copy_file(versioned_probe(), copy));
-    struct Handle final {
-        HANDLE value;
-        ~Handle() { if (value != INVALID_HANDLE_VALUE) { CloseHandle(value); } }
-    } lock{CreateFileW(copy.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)};
-    REQUIRE(lock.value != INVALID_HANDLE_VALUE);
+    auto lock = launcher::test::open_exclusive(copy);
     const auto source = launcher::make_native_target_version_source();
-    const auto metadata = source->read_metadata(copy);
+    const auto metadata = source->read_metadata(lock.path);
     REQUIRE_FALSE(metadata.has_value());
     CHECK(metadata.error() == windows_error(ERROR_SHARING_VIOLATION));
+    lock.handle.reset();
+    const auto retry = source->read_metadata(lock.path);
+    REQUIRE(retry.has_value());
+    REQUIRE(retry->has_value());
+    CHECK((*retry)->executable == copy);
 }
 
 TEST_CASE("Native target scans follow configured links while keeping only final files", "[target-scan][native]") {

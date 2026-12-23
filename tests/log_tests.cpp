@@ -33,6 +33,7 @@ import std;
 #endif
 
 #include "launcher/log.hpp"
+#include "launcher/jmd_files.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -525,27 +526,27 @@ TEST_CASE("Concurrent Launcher log writers claim separate numbered files", "[log
 
 TEST_CASE("Log skips a file held by another writer and reuses the base name after release", "[log]") {
     LogFixture fixture;
-    const auto path = fixture.path("held.log");
-    const auto handle = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
-        nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-    REQUIRE(handle != INVALID_HANDLE_VALUE);
+    jmd::OpenedFile writer{fixture.path("held.log"), {}};
+    writer.handle = jmd::hold(CreateFileW(writer.path.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
+        nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
+    REQUIRE(writer);
     {
-        const std::unique_ptr<void, decltype(&CloseHandle)> writer(handle, CloseHandle);
-        launcher::Log second(path);
+        launcher::Log second(writer.path);
         second.write("first available number");
         second.prepare();
         CHECK(second.filesystem_error_path() == fixture.path("held-2.filesystem-errors.log"));
         CHECK_FALSE(fs::exists(fixture.path("held-2.log")));
         second.resume();
-        launcher::Log third(path);
+        launcher::Log third(writer.path);
         third.write("next available number");
         third.resume();
         CHECK(third.filesystem_error_path() == fixture.path("held-3.filesystem-errors.log"));
     }
-    launcher::Log next(path);
+    writer.handle.reset();
+    launcher::Log next(writer.path);
     next.resume();
     next.write("base number available again");
-    CHECK(record_bodies(read_file(path)) == std::vector<std::string>{"base number available again"});
+    CHECK(record_bodies(read_file(writer.path)) == std::vector<std::string>{"base number available again"});
     CHECK(record_bodies(read_file(fixture.path("held-2.log"))) == std::vector<std::string>{"first available number"});
     CHECK(record_bodies(read_file(fixture.path("held-3.log"))) == std::vector<std::string>{"next available number"});
 }

@@ -28,6 +28,8 @@ import launcher.icons;
 #include "launcher/config_error.hpp"
 #include "launcher/item_presentation.hpp"
 
+#include "exclusive_file.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 
 namespace {
@@ -282,12 +284,8 @@ TEST_CASE("An unreadable pinned icon reports its source instead of returning a c
     ComPtr<IWICBitmapSource> bitmap;
     REQUIRE_NOTHROW(fixture.cache.load(launcher::FileIcon{path}, 48, bitmap));
     REQUIRE(bitmap);
-    struct LockedFile final {
-        HANDLE handle;
-        ~LockedFile() { if (handle != INVALID_HANDLE_VALUE) { CloseHandle(handle); } }
-    } locked{CreateFileW(path.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)};
-    REQUIRE(locked.handle != INVALID_HANDLE_VALUE);
-    REQUIRE_THROWS_AS(fixture.cache.load(launcher::FileIcon{path}, 48, bitmap), launcher::ConfigError);
+    const auto locked = launcher::test::open_exclusive(path);
+    REQUIRE_THROWS_AS(fixture.cache.load(launcher::FileIcon{locked.path}, 48, bitmap), launcher::ConfigError);
     REQUIRE_FALSE(bitmap);
 }
 
@@ -621,16 +619,15 @@ TEST_CASE("Icon cache reuses sizes and releases entries independently of callers
     REQUIRE_NOTHROW(fixture.cache.load(launcher::FileIcon{path}, 96, repeated));
     REQUIRE(first.Get() != repeated.Get());
     auto before_change = repeated;
-    const auto changed = CreateFileW(path.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
-        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    REQUIRE(changed != INVALID_HANDLE_VALUE);
-    FILETIME stamp{};
-    const bool read_stamp = GetFileTime(changed, nullptr, nullptr, &stamp) != FALSE;
-    if (++stamp.dwLowDateTime == 0) { ++stamp.dwHighDateTime; }
-    const bool set_stamp = SetFileTime(changed, nullptr, nullptr, &stamp) != FALSE;
-    CloseHandle(changed);
-    REQUIRE(read_stamp);
-    REQUIRE(set_stamp);
+    {
+        const jmd::OpenedFile changed{path, jmd::hold(CreateFileW(path.c_str(), FILE_WRITE_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr))};
+        REQUIRE(changed);
+        FILETIME stamp{};
+        REQUIRE(GetFileTime(*changed, nullptr, nullptr, &stamp));
+        if (++stamp.dwLowDateTime == 0)  ++stamp.dwHighDateTime;
+        REQUIRE(SetFileTime(*changed, nullptr, nullptr, &stamp));
+    }
     REQUIRE_NOTHROW(fixture.cache.load(launcher::FileIcon{path}, 96, repeated));
     REQUIRE(before_change.Get() != repeated.Get());
     REQUIRE_THROWS_AS(fixture.cache.load(launcher::FileIcon{(fixture.root / L"missing.ico")}, 96, repeated), launcher::ConfigError);

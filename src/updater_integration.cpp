@@ -250,18 +250,18 @@ bool stage_bootstrap(StagedBootstrap& staged) try {
         return false;
     }
     auto directory = jmd::temp_directory() / (L"Dlugosz-Updater-" + std::wstring(identifier + 1, 36));
-    auto script = directory / bootstrap_name;
+    jmd::OpenedFile script{directory / bootstrap_name, {}};
     auto installer = directory / L"SharedUpdaterClient-Setup.exe";
     if (!CreateDirectoryW(directory.c_str(), nullptr)) { return false; }
     staged.directory = std::move(directory);
-    staged.script = std::move(script);
     staged.installer = std::move(installer);
 
-    const HANDLE file = CreateFileW(staged.script.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) { return false; }
-    const Handle storage(file, CloseHandle);
+    script.handle = jmd::hold(CreateFileW(script.path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
     DWORD written = 0;
-    return WriteFile(file, source.data(), source.size_bytes(), &written, nullptr) && written == source.size_bytes();
+    const bool complete = script && WriteFile(*script, source.data(), source.size_bytes(), &written, nullptr) &&
+        written == source.size_bytes();
+    staged.script = std::move(script.path); // Cleanup also needs the name after a partial write.
+    return complete;
 } catch (const std::system_error&) {
     return false;
 }

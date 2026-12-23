@@ -33,6 +33,8 @@ import std;
 #include "launcher/item_version_catalog.hpp"
 #include "launcher/version_discovery.hpp"
 
+#include "exclusive_file.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 
 namespace {
@@ -429,15 +431,11 @@ TEST_CASE("Adobe CC scanner tolerates absent roots and malformed main executable
     }
     REQUIRE(launcher::scan_adobe_cc(fixture.root).empty());
     REQUIRE(launcher::scan_adobe_cc(fixture.root / L"Adobe Photoshop 2026" / L"Photoshop.exe").empty());
-    const auto program = fixture.root / L"Adobe Photoshop 2026" / L"Photoshop.exe";
-    struct ReadLock {
-        HANDLE value;
-        ~ReadLock() { if (value != INVALID_HANDLE_VALUE) { CloseHandle(value); } }
-    } lock{CreateFileW(program.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)};
-    REQUIRE(lock.value != INVALID_HANDLE_VALUE);
+    const auto lock = launcher::test::open_exclusive(fixture.root / L"Adobe Photoshop 2026" / L"Photoshop.exe");
     const auto unreadable = launcher::scan_adobe_cc_detailed(fixture.root);
     REQUIRE(unreadable.status == Status::incomplete);
     REQUIRE(unreadable.diagnostics.size() == 1);
+    CHECK(unreadable.diagnostics.front().path == lock.path);
     CHECK(unreadable.diagnostics.front().error.value() == ERROR_SHARING_VIOLATION);
     REQUIRE_THROWS_AS(launcher::scan_adobe_cc(fixture.root), fs::filesystem_error);
 }

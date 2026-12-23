@@ -28,6 +28,7 @@ import std;
 
 #include "launcher/target_version_scan.hpp"
 #include "launcher/file_lookup.hpp"
+#include "launcher/jmd_files.hpp"
 
 namespace launcher {
 namespace {
@@ -52,25 +53,18 @@ private:
     HANDLE value_ = INVALID_HANDLE_VALUE;
 };
 
-class FileHandle final {
-public:
-    explicit FileHandle(HANDLE value) : value_(value) {}
-    ~FileHandle() { if (value_ != INVALID_HANDLE_VALUE) { CloseHandle(value_); } }
-    FileHandle(const FileHandle&) = delete;
-    FileHandle& operator=(const FileHandle&) = delete;
-    HANDLE get() const { return value_; }
+std::expected<jmd::OpenedFile, std::error_code> open_native_exact(const std::filesystem::path& path, DWORD access, DWORD flags) {
+    auto exact = FileLookup::exact_path(path);
+    const auto handle = CreateFileW(exact.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, flags, nullptr);
+    if (handle == INVALID_HANDLE_VALUE)  return std::unexpected(native_error(GetLastError()));
+    return jmd::OpenedFile{std::move(exact), jmd::hold(handle)};
+}
 
-private:
-    HANDLE value_;
-};
-
-std::expected<HANDLE, std::error_code> open_native_exact(const std::filesystem::path& path, DWORD access, DWORD flags) {
-    return FileLookup({}, {}).open_exact(path, [=](const auto& exact) -> std::expected<HANDLE, std::error_code> {
-        const auto handle = CreateFileW(exact.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            nullptr, OPEN_EXISTING, flags, nullptr);
-        if (handle == INVALID_HANDLE_VALUE) { return std::unexpected(native_error(GetLastError())); }
-        return handle;
-    });
+std::expected<DWORD, std::error_code> query_attributes(const jmd::OpenedFile& file) {
+    BY_HANDLE_FILE_INFORMATION information{};
+    if (!GetFileInformationByHandle(*file, &information))  return std::unexpected(native_error(GetLastError()));
+    return information.dwFileAttributes;
 }
 
 TargetFileKind entry_kind(DWORD attributes) {
@@ -132,10 +126,7 @@ std::expected<DWORD, std::error_code> query_attributes(const std::filesystem::pa
     // attribute queries avoids mistaking a valid UNC search root for no matches.
     const auto opened = open_native_exact(path, 0, FILE_FLAG_BACKUP_SEMANTICS);
     if (!opened) { return std::unexpected(opened.error()); }
-    FileHandle handle(*opened);
-    BY_HANDLE_FILE_INFORMATION information{};
-    if (!GetFileInformationByHandle(handle.get(), &information)) { return std::unexpected(native_error(GetLastError())); }
-    return information.dwFileAttributes;
+    return query_attributes(*opened);
 }
 
 std::array<std::uint16_t, 4> numeric_version(DWORD high, DWORD low) {
@@ -216,10 +207,9 @@ std::expected<std::optional<TargetVersion>, std::error_code> read_native_metadat
     // from optional metadata absence; allow installers their normal sharing.
     const auto opened = open_native_exact(path, GENERIC_READ, FILE_ATTRIBUTE_NORMAL);
     if (!opened) { return std::unexpected(opened.error()); }
-    FileHandle readable(*opened);
     DWORD ignored = 0;
     SetLastError(ERROR_SUCCESS);
-    const DWORD size = GetFileVersionInfoSizeW(path.c_str(), &ignored);
+    const DWORD size = GetFileVersionInfoSizeW(opened->path.c_str(), &ignored);
     if (size == 0) { return metadata_failure(GetLastError()); }
     if (size > limits.max_resource_bytes) { return std::unexpected(make_target_scan_limit_error(TargetScanLimit::resource_bytes)); }
     // Bound the resource buffer together with the metadata it can produce.
@@ -240,7 +230,7 @@ std::expected<std::optional<TargetVersion>, std::error_code> read_native_metadat
     }
     std::vector<std::byte> bytes(size);
     SetLastError(ERROR_SUCCESS);
-    if (!GetFileVersionInfoW(path.c_str(), 0, size, bytes.data())) { return metadata_failure(GetLastError()); }
+    if (!GetFileVersionInfoW(opened->path.c_str(), 0, size, bytes.data())) { return metadata_failure(GetLastError()); }
     void* value = nullptr;
     UINT length = 0;
     // VerQueryValueW does not document GetLastError; a missing/invalid root is
@@ -316,12 +306,12 @@ public:
         // the provider failures that structured observations must preserve.
         const auto opened = open_native_exact(path, 0, FILE_FLAG_BACKUP_SEMANTICS);
         if (!opened) { return std::unexpected(opened.error()); }
-        FileHandle handle(*opened);
-        BY_HANDLE_FILE_INFORMATION information{};
-        if (!GetFileInformationByHandle(handle.get(), &information)) { return std::unexpected(native_error(GetLastError())); }
-        if (information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { return TargetFileKind::directory; }
+        const auto& file = *opened;
+        const auto target = query_attributes(file);
+        if (!target)  return std::unexpected(target.error());
+        if (*target & FILE_ATTRIBUTE_DIRECTORY)  return TargetFileKind::directory;
         SetLastError(ERROR_SUCCESS);
-        const DWORD type = GetFileType(handle.get());
+        const DWORD type = GetFileType(*file);
         const DWORD error = GetLastError();
         if (type == FILE_TYPE_UNKNOWN && error != ERROR_SUCCESS) { return std::unexpected(native_error(error)); }
         return type == FILE_TYPE_DISK ? TargetFileKind::regular_file : TargetFileKind::other;

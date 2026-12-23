@@ -19,6 +19,8 @@ import std;
 #include "launcher/config_storage.hpp"
 #include "launcher/config_error.hpp"
 
+#include "exclusive_file.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 
 namespace {
@@ -145,13 +147,12 @@ TEST_CASE("File lookup reports higher-priority file errors without selecting a f
     const auto files = fixture.files();
     Fixture::write(fixture.user / "locked.toml");
     Fixture::write(fixture.program / "locked.toml");
-    const HANDLE locked = CreateFileW((fixture.program / "locked.toml").c_str(), GENERIC_READ, 0, nullptr,
-        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    REQUIRE(locked != INVALID_HANDLE_VALUE);
     std::string failure;
-    try { (void)files.read_text("locked.toml"); }
-    catch (const launcher::ConfigError& error) { failure = error.what(); }
-    CloseHandle(locked);
+    {
+        const auto locked = launcher::test::open_exclusive(fixture.program / "locked.toml");
+        try { (void)files.read_text(locked.path.filename()); }
+        catch (const launcher::ConfigError& error) { failure = error.what(); }
+    }
     REQUIRE(failure.find("locked.toml") != std::string::npos);
     REQUIRE(failure.find("(32)") != std::string::npos);
 

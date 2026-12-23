@@ -39,6 +39,8 @@ import std;
 #include "launcher/file_lookup.hpp"
 #include "launcher/launch.hpp"
 
+#include "exclusive_file.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 
@@ -220,20 +222,6 @@ void no_staging(const fs::path& directory) {
         REQUIRE_FALSE(entry.path().filename().wstring().starts_with(L".launcher-runtime-"));
     }
 }
-
-class FileLock {
-public:
-    explicit FileLock(const fs::path& path)
-        : handle_(CreateFileW(path.c_str(), GENERIC_READ, 0, nullptr,
-                             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)) {}
-    ~FileLock() { if (handle_ != INVALID_HANDLE_VALUE) { CloseHandle(handle_); } }
-    FileLock(const FileLock&) = delete;
-    FileLock& operator=(const FileLock&) = delete;
-    bool valid() const { return handle_ != INVALID_HANDLE_VALUE; }
-
-private:
-    HANDLE handle_;
-};
 
 launcher::VersionItemIdentity version_identity(std::u8string_view label = u8"Tool") {
     launcher::VersionItemIdentity item;
@@ -716,8 +704,7 @@ TEST_CASE("Runtime file errors never become missing-file defaults or overwrite a
         write(path, original);
         const auto timestamp = fs::last_write_time(path);
         {
-            FileLock lock(path);
-            REQUIRE(lock.valid());
+            const auto lock = launcher::test::open_exclusive(path);
             expect_errors();
         }
         REQUIRE(read(path) == original);
@@ -731,9 +718,8 @@ TEST_CASE("Atomic publication failures preserve existing runtime settings", "[se
     const std::string original = "# My saved settings\n[adjustments]\ntext_scale=1.1\n";
     write(path, original);
     {
-        FileLock lock(path);
-        REQUIRE(lock.valid());
-        REQUIRE_THROWS_AS(launcher::save_runtime_adjustments(path, {2, 2, 0.75, 16.0}),
+        const auto lock = launcher::test::open_exclusive(path);
+        REQUIRE_THROWS_AS(launcher::save_runtime_adjustments(lock.path, {2, 2, 0.75, 16.0}),
                           launcher::ConfigError);
     }
     REQUIRE(read(path) == original);
@@ -933,9 +919,8 @@ TEST_CASE("Invalid or removed preset slots cannot overwrite runtime data", "[set
     invalid_value.text_scale = 5;
     REQUIRE_THROWS_AS(launcher::store_adjustment_preset(path, u8"A", invalid_value), launcher::ConfigError);
     {
-        FileLock lock(path);
-        REQUIRE(lock.valid());
-        REQUIRE_THROWS_AS(launcher::store_adjustment_preset(path, u8"A", snapshot), launcher::ConfigError);
+        const auto lock = launcher::test::open_exclusive(path);
+        REQUIRE_THROWS_AS(launcher::store_adjustment_preset(lock.path, u8"A", snapshot), launcher::ConfigError);
     }
     REQUIRE(read(path) == empty);
     no_staging(fixture.directory());
@@ -1224,17 +1209,15 @@ TEST_CASE("Invalid or failed active version updates preserve the runtime documen
     REQUIRE_THROWS_AS(launcher::set_active_version(path, version_identity(), "tool.exe"), launcher::ConfigError);
     REQUIRE_THROWS_AS(launcher::reset_active_version(path, invalid), launcher::ConfigError);
     {
-        FileLock lock(path);
-        REQUIRE(lock.valid());
-        REQUIRE_THROWS_AS(launcher::set_active_version(path, version_identity(), executable), launcher::ConfigError);
+        const auto lock = launcher::test::open_exclusive(path);
+        REQUIRE_THROWS_AS(launcher::set_active_version(lock.path, version_identity(), executable), launcher::ConfigError);
     }
     REQUIRE(read(path) == original);
     launcher::set_active_version(path, version_identity(), executable);
     const auto selected = read(path);
     {
-        FileLock lock(path);
-        REQUIRE(lock.valid());
-        REQUIRE_THROWS_AS(launcher::reset_active_version(path, version_identity()), launcher::ConfigError);
+        const auto lock = launcher::test::open_exclusive(path);
+        REQUIRE_THROWS_AS(launcher::reset_active_version(lock.path, version_identity()), launcher::ConfigError);
     }
     REQUIRE(read(path) == selected);
     no_staging(fixture.directory());
@@ -1611,8 +1594,7 @@ TEST_CASE("Existing invalid or unreadable color files cannot fall through to res
     REQUIRE_THROWS_AS(launcher::load_configuration_files(config, user_dir, fixture.directory()), launcher::ConfigError);
     write(selected, "[colors.orange]\npartial=true\noutline='#334455'\n");
     {
-        FileLock lock(selected);
-        REQUIRE(lock.valid());
+        const auto lock = launcher::test::open_exclusive(selected);
         REQUIRE_THROWS_AS(launcher::load_configuration_files(config, user_dir, fixture.directory()), launcher::ConfigError);
     }
     fs::remove(selected);
@@ -1720,8 +1702,7 @@ TEST_CASE("Absolute icon files bypass the roots and unreadable first matches sto
     write(selected, "first icon fixture");
     write(executable_dir / "brand.svg", "lower priority fixture");
     {
-        FileLock lock(selected);
-        REQUIRE(lock.valid());
+        const auto lock = launcher::test::open_exclusive(selected);
         try {
             launcher::load_configuration_files(config, files);
             FAIL("Unreadable explicit icon must not fall through to another root");

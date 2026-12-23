@@ -28,6 +28,8 @@ import std;
 
 #include "launcher/filesystem_error_log.hpp"
 
+#include "exclusive_file.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 
 namespace {
@@ -53,17 +55,6 @@ public:
 
 private:
     fs::path parent_;
-};
-
-class NativeHandle final {
-public:
-    explicit NativeHandle(HANDLE handle) : value_(handle) {}
-    ~NativeHandle() { close(); }
-    void close() noexcept { if (value_ != INVALID_HANDLE_VALUE) { CloseHandle(value_); value_ = INVALID_HANDLE_VALUE; } }
-    HANDLE get() const noexcept { return value_; }
-
-private:
-    HANDLE value_;
 };
 
 std::string read(const fs::path& path) {
@@ -240,10 +231,10 @@ TEST_CASE("Filesystem journal retries unavailable destinations without losing ex
     REQUIRE(fs::remove(blocker));
     REQUIRE(append(log, diagnostic));
     const auto first = read(path);
-    NativeHandle lock(CreateFileW(path.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-    REQUIRE(lock.get() != INVALID_HANDLE_VALUE);
-    CHECK_FALSE(append(log, diagnostic));
-    lock.close();
+    {
+        const auto lock = launcher::test::open_exclusive(path);
+        CHECK_FALSE(append(log, diagnostic));
+    }
     CHECK(read(path) == first);
     REQUIRE(append(log, diagnostic));
     CHECK(occurrences(read(path), "\"timestamp\":") == 2);

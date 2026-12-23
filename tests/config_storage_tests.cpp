@@ -36,6 +36,8 @@ import jmd.handle;
 #include "launcher/resource_module.hpp"
 #include "launcher/settings.hpp"
 
+#include "exclusive_file.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 
 namespace {
@@ -112,24 +114,6 @@ void require_only_configuration(const fs::path& directory) {
     }
     REQUIRE(entries == 1);
 }
-
-class ExclusiveFileLock {
-public:
-    explicit ExclusiveFileLock(const fs::path& path)
-        : handle_(CreateFileW(path.c_str(), GENERIC_READ, 0, nullptr,
-                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)) {}
-    ExclusiveFileLock(const ExclusiveFileLock&) = delete;
-    ExclusiveFileLock& operator=(const ExclusiveFileLock&) = delete;
-    ~ExclusiveFileLock() {
-        if (handle_ != INVALID_HANDLE_VALUE) {
-            CloseHandle(handle_);
-        }
-    }
-    bool valid() const { return handle_ != INVALID_HANDLE_VALUE; }
-
-private:
-    HANDLE handle_ = INVALID_HANDLE_VALUE;
-};
 
 class ReadOnlyFixtureFile {
 public:
@@ -234,9 +218,8 @@ TEST_CASE("A missing or unreadable bundled default never publishes a user config
     }
     SECTION("File held without read sharing") {
         write_bytes(bundled, valid_default);
-        ExclusiveFileLock lock(bundled);
-        REQUIRE(lock.valid());
-        REQUIRE_THROWS_AS(launcher::ensure_user_configuration(directory, bundled),
+        const auto lock = launcher::test::open_exclusive(bundled);
+        REQUIRE_THROWS_AS(launcher::ensure_user_configuration(directory, lock.path),
                           launcher::ConfigError);
     }
     REQUIRE_FALSE(fs::exists(directory / "Launcher.toml"));
@@ -835,9 +818,8 @@ TEST_CASE("Installed demo creation does not read program directory examples", "[
     }
     SECTION("Unreadable template") {
         write_bytes(bundled, valid_default);
-        ExclusiveFileLock lock(bundled);
-        REQUIRE(lock.valid());
-        REQUIRE(fs::exists(launcher::resolve_color_demo_configuration(bundled, files)));
+        const auto lock = launcher::test::open_exclusive(bundled);
+        REQUIRE(fs::exists(launcher::resolve_color_demo_configuration(lock.path, files)));
     }
     REQUIRE(fs::exists(directory / "demo_many_colors.toml"));
     REQUIRE_FALSE(fs::exists(user / "Icons"));

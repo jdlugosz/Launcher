@@ -80,10 +80,9 @@ std::wstring read_field(std::u8string_view reply, std::u8string_view header, std
     return text;
 }
 
-bool valid_command(std::span<const std::byte> bytes) {
-    const auto units = bytes | std::views::transform([](std::byte b) { return std::to_integer<char8_t>(b); });
-    if (units.empty() || std::ranges::starts_with(units, u8"\ufeff"sv))  return false;
-    return std::ranges::none_of(units | jmd::decode_utf8, [](char32_t c) { return !c || jmd::is_decode_error(c); });
+bool valid_command(std::u8string_view command) {
+    if (command.empty() || command.starts_with(u8"\ufeff"sv))  return false;
+    return std::ranges::none_of(command | jmd::decode_utf8, [](char32_t c) { return !c || jmd::is_decode_error(c); });
 }
 
 UINT invitation() {
@@ -228,20 +227,17 @@ struct InstanceService::State {
     void respond(jmd::PipeService::Message& request) const {
         // Exact matches are already valid UTF-8. Only unknown commands
         // need decoding to distinguish unsupported text from malformed input.
-        const auto matches = [&](std::u8string_view command) {
-            return std::ranges::equal(request.bytes, std::as_bytes(std::span(command)));
-        };
-        if (matches(get_arguments)) {
+        if (request.bytes == get_arguments) {
             request.reply(arguments_reply);
-        } else if (matches(get_profile)) {
+        } else if (request.bytes == get_profile) {
             request.reply(profile_reply);
-        } else if (matches(reveal_request)) {
+        } else if (request.bytes == reveal_request) {
             const bool queued = PostMessageW(window, app::kInstanceRevealMessage, 0, 0) != FALSE;
             request.reply(queued ? revealing : u8"refused"sv);
-        } else if (matches(close_request)) {
+        } else if (request.bytes == close_request) {
             request.reply(closed);
             request.close();
-        } else if (matches(shutdown_request)) {
+        } else if (request.bytes == shutdown_request) {
             const bool queued = PostMessageW(window, WM_CLOSE, 0, 0) != FALSE;
             request.reply(queued ? closing : u8"refused"sv);
             request.close();

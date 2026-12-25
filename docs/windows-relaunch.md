@@ -275,7 +275,7 @@ source: D:\Work\Launcher.toml
 position: 7:12
 details: Invalid TOML.
 Full details saved in:
-C:\Users\John\AppData\Local\Temp\Launcher-report-2a71983ef4014677851137ccc4424c49.txt
+C:\Users\John\AppData\Local\Temp\Launcher-report-20261225T143256Z-0001.txt
 ```
 
 The caller displays the notice as ordinary text. **Edit** still uses only

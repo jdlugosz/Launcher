@@ -27,6 +27,8 @@ import std;
 #include <vector>
 #endif
 
+#include "../src/application_reports.hpp"
+#include "../src/report_file.hpp"
 #include "../src/startup_diagnostic.hpp"
 #include "launcher/diagnostics.hpp"
 #include "launcher/launch.hpp"
@@ -388,7 +390,77 @@ void shortcut(const fs::path& link, const fs::path& target,
     REQUIRE(SUCCEEDED(file->Save(link.c_str(), TRUE)));
 }
 
+std::string report_bytes(const fs::path& path) {
+    return jmd::read_text<char>({path, jmd::open_read_file(path)});
+}
+
 } // namespace
+
+TEST_CASE("Generated text reports use the configured temporary directories and survive close", "[launch][native][reports]") {
+    Fixture fixture;
+    const auto preferred = fixture.path(L"Working folder 资料");
+    const auto fallback = fixture.path(L"Probe folder 资料");
+    TemporaryEnvironment debug(L"DebugDump", preferred.native());
+    TemporaryEnvironment temp(L"TMP", fallback.native());
+    const auto text = std::u8string(131'073, u8'x') + u8"资料";
+    const auto first = launcher::app::write_text_report(text);
+    const auto second = launcher::app::write_text_report(u8"second");
+    REQUIRE(first.parent_path() == preferred);
+    CHECK(first.filename().native().starts_with(L"Launcher-"));
+    CHECK(first.extension() == L".txt");
+    REQUIRE(second.parent_path() == preferred);
+    CHECK(second != first);
+    CHECK(report_bytes(first) == "\xEF\xBB\xBF" + std::string(jmd::operator+(text)));
+    CHECK(report_bytes(second) == "\xEF\xBB\xBFsecond");
+    CHECK(fs::is_empty(fallback));
+
+    TemporaryEnvironment blocked(L"DebugDump", fixture.file(L"not-a-directory").native());
+    const auto third = launcher::app::write_text_report(u8"third");
+    CHECK(third.parent_path() == fallback);
+    CHECK(report_bytes(third) == "\xEF\xBB\xBFthird");
+}
+
+TEST_CASE("An explicit report output replaces only the named file", "[launch][native][reports]") {
+    Fixture fixture;
+    const auto temporary = fixture.path(L"Working folder 资料");
+    TemporaryEnvironment debug(L"DebugDump", temporary.native());
+    const auto destination = fixture.file(L"chosen 资料.txt");
+    CHECK(launcher::app::write_text_report(u8"short", destination) == destination);
+    CHECK(report_bytes(destination) == "\xEF\xBB\xBFshort");
+    CHECK(fs::is_empty(temporary));
+}
+
+TEST_CASE("Color errors produce separate reports under Launcher data", "[launch][native][reports]") {
+    Fixture fixture;
+    const auto directory = fixture.path(L"Launcher data");
+    const auto profile = fixture.path(L"资料.toml");
+    launcher::UnknownColorError error{launcher::ConfigError("bad\ncolor")};
+    error.sources = {u8"palette 资料"};
+    const auto first = launcher::app::write_color_error_report(error, profile, directory);
+    const auto second = launcher::app::write_color_error_report(error, {}, directory);
+    REQUIRE(first.parent_path() == directory);
+    CHECK(first.filename().native().starts_with(L"available-colors-"));
+    CHECK(first.extension() == L".txt");
+    REQUIRE(second.parent_path() == directory);
+    CHECK(first != second);
+    const auto contents = report_bytes(first);
+    CHECK(contents.starts_with("\xEF\xBB\xBF" "bad\\ncolor\n"));
+    CHECK(contents.contains("Settings: " + utf8(profile.native())));
+    CHECK(contents.contains("Loaded color definitions:\n  palette 资料\n"));
+    CHECK(contents.contains("Defined colors ("));
+    CHECK_FALSE(report_bytes(second).contains("Settings: "));
+}
+
+TEST_CASE("A partially written report is discarded on scope exit", "[launch][native][reports]") {
+    Fixture fixture;
+    const auto directory = fixture.path(L"Working folder 资料");
+    {
+        launcher::app::ReportFile partial(directory, L"abandoned-");
+        partial.write("partial");
+        CHECK(fs::exists(partial.path()));
+    }
+    CHECK(fs::is_empty(directory));
+}
 
 TEST_CASE("Oversized startup errors keep the original error and editor target", "[launch][native][restart]") {
     Fixture fixture;
@@ -419,11 +491,11 @@ TEST_CASE("Oversized startup errors keep the original error and editor target", 
     const fs::path report(notice);
     REQUIRE(report.parent_path() == temporary);
     CHECK(report.filename().native().starts_with(L"Launcher-report-"));
+    CHECK(report.stem().native().contains(L"Z-"));
     CHECK(report.extension() == L".txt");
     CHECK_FALSE(fs::exists(secondary));
-    std::ifstream input(report, std::ios::binary);
-    REQUIRE(input);
-    const std::string contents{std::istreambuf_iterator<char>(input), {}};
+    const auto contents = report_bytes(report);
+    CHECK(contents.starts_with("\xEF\xBB\xBFLauncher settings error\n"));
     CHECK(contents.contains("Source: " + utf8(source.native())));
     CHECK(contents.contains("Position: 7:12"));
     CHECK(contents.contains("Bad settings.\\n" + std::string(9000, 'x') + "\\xFFEND"));
@@ -471,6 +543,29 @@ TEST_CASE("An exact startup record needs no file and a failed save preserves the
     CHECK(failed == expected);
     CHECK(failed.ends_with(u8"\u2026"));
     CHECK(fs::is_regular_file(blocked));
+}
+
+TEST_CASE("A startup report whose path cannot fit the notice is discarded before retry", "[launch][native][restart][reports]") {
+    using Message = launcher::StartupDiagnostic;
+    Fixture fixture;
+    // The source fits the record but leaves too little room for the first UTF-8 path.
+    const auto temporary = fixture.path(std::wstring(120, L'界'));
+    REQUIRE(fs::create_directory(temporary));
+    TemporaryEnvironment temp(L"TMP", temporary.native());
+    const auto secondary = fixture.path(L"second");
+    const std::wstring source = L"D:\\" + std::wstring(1167, L'界') + L".toml";
+    const std::wstring detail(1000, L'x');
+    const Message error{true, detail, source};
+    Message::Buffer buffer;
+    Message::TextBuffer text;
+    const auto result = Message::decode(error.prepare_for_delivery(buffer, std::string(1000, 'x'), secondary), text);
+    REQUIRE(result);
+    CHECK(result->source == source);
+    CHECK(fs::is_empty(temporary));
+    REQUIRE_FALSE(fs::is_empty(secondary));
+    const auto report = fs::directory_iterator(secondary)->path();
+    CHECK(result->detail.ends_with(report.native()));
+    CHECK(report_bytes(report).contains(utf8(source)));
 }
 
 TEST_CASE("A source too long for the startup record survives in the report", "[launch][native][restart]") {

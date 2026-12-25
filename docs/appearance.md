@@ -158,8 +158,9 @@ If a tab uses an unknown color, correct the spelling or supply the missing
 definition. A failed reload leaves the current drawer running. On a fresh
 start Launcher can [recover the last working profile](configuration.md#recover-from-a-bad-edit)
 and offer **Edit**. If startup fails with an unknown color, interactive
-Launcher opens an `available-colors-<pid>.txt` report with the missing name,
-loaded sources and available choices. It uses the profile's preferred editor.
+Launcher opens a new `available-colors-<UTC>-<counter>.txt` report in the
+profile's preferred editor. Each report stays in `%LOCALAPPDATA%\Długosz\Launcher`
+and lists the missing name, loaded sources and available choices.
 
 Save the active profile to retry with automatic reload enabled. If you
 changed only a separate palette, choose **Restart / Reload**.

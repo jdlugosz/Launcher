@@ -288,12 +288,26 @@ The log identifies the full resolved filename actually loaded. An embedded
 source is identified by the full executable filename and resource name. Logging
 the original relative argument alone is insufficient to identify the source.
 
+### Temporary text reports
+
+`+show-all --report`, [`+adobe-list` and unmatched Adobe products](launch-targets.md#adobe-creative-cloud)
+open a fresh UTF-8 file in the preferred editor. To choose the directory,
+set the `DebugDump` environment variable to an existing writable folder
+before starting Launcher. Launcher tries `%DebugDump%`, `%TMP%`, `%TEMP%`,
+the current user's Local AppData `Temp` folder, Downloads and Desktop in
+order. It skips unusable locations without opening a folder picker.
+
+Generated names include a UTC timestamp and a counter, for example
+`Launcher-20261225T143256Z-0001.txt`. The file remains available after
+Launcher exits. An explicit `--output` bypasses the search and replaces
+the named file without opening an editor.
+
 ### Startup error reports
 
 A [supervised startup failure](windows-relaunch.md#startup-failure-record)
 that exceeds the message budget can leave a UTF-8 text report. Launcher
 first tries the Windows temporary directory, then
-`%LOCALAPPDATA%\Długosz\Launcher`. It uses a fresh `Launcher-report-<id>.txt`
+`%LOCALAPPDATA%\Długosz\Launcher`. It uses a fresh `Launcher-report-<UTC>-<counter>.txt`
 name and never overwrites an existing file. The report includes the full
 diagnostic before log truncation, with invisible characters and invalid
 bytes escaped. It also includes the source path and position when known.

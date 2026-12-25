@@ -11,7 +11,6 @@ import std;
 #include <charconv>
 #include <filesystem>
 #include <format>
-#include <fstream>
 #include <iterator>
 #include <limits>
 #include <ranges>
@@ -24,6 +23,7 @@ import std;
 #include "launcher/diagnostics.hpp"
 #include "launcher/file_lookup.hpp"
 #include "launcher/jmd_text.hpp"
+#include "report_file.hpp"
 #include "startup_diagnostic.hpp"
 
 namespace launcher {
@@ -87,52 +87,29 @@ DetailSize put_details(std::span<char8_t> room, std::wstring_view detail) noexce
     return {end + ellipsis.size(), true};
 }
 
-// Give the file a fresh name and require exclusive creation, even on collision.
-std::wstring report_filename()
+void write_report(app::ReportFile& output, const StartupDiagnostic& error, std::string_view original)
 {
-    GUID id{};
-    if (FAILED(CoCreateGuid(&id)))  throw std::runtime_error("Cannot name a startup report.");
-    std::wstring name = L"Launcher-report-";
-    for (auto octet : std::as_bytes(std::span(&id, 1)))
-        std::format_to(std::back_inserter(name), L"{:02x}", std::to_integer<unsigned>(octet));
-    return name + L".txt";
-}
-
-void write_report(const std::filesystem::path& path, const StartupDiagnostic& error, std::string_view original)
-{
-    std::ofstream output;
-    output.exceptions(std::ios::failbit | std::ios::badbit);
-    // Opening is outside the cleanup guard. A file we couldn't create isn't ours.
-    output.open(path, std::ios::binary | std::ios::noreplace);
-    try {
-        output << "\xEF\xBB\xBF" << (error.settings ? "Launcher settings error\n" : "Launcher startup error\n");
-        if (error.settings && valid_source(error.source) && jmd::valid_utf16_without_nul(error.source)) {
-            output << "Source: " << jmd::operator+(jmd::cvt_UTF8{}(error.source)) << '\n';
-            if (error.line && error.column && error.line <= max_coordinate && error.column <= max_coordinate)
-                output << "Position: " << error.line << ':' << error.column << '\n';
-        }
-        output << '\n';
-        // The dialog rendering is already bounded. Stream the original exception
-        // through the same sanitizer so even its last invalid byte is visible.
-        for (std::u8string_view piece : original | jmd::sanitize)  output << jmd::operator+(piece);
-        output << '\n';
-        output.close();
-    } catch (...) {
-        output.exceptions(std::ios::goodbit);
-        if (output.is_open())  output.close();
-        std::error_code ignored;
-        std::filesystem::remove(path, ignored);
-        throw;
+    output.write("\xEF\xBB\xBF");
+    output.write(error.settings ? "Launcher settings error\n" : "Launcher startup error\n");
+    if (error.settings && valid_source(error.source) && jmd::valid_utf16_without_nul(error.source)) {
+        output.write(std::format("Source: {}\n", jmd::operator+(jmd::cvt_UTF8{}(error.source))));
+        if (error.line && error.column && error.line <= max_coordinate && error.column <= max_coordinate)
+            output.write(std::format("Position: {}:{}\n", error.line, error.column));
     }
+    output.write("\n");
+    output.write_sanitized(original);
+    output.write("\n");
 }
 
-std::u8string save_report(const std::filesystem::path& path, const StartupDiagnostic& error,
+std::u8string save_report(const std::filesystem::path& directory, const StartupDiagnostic& error,
         std::string_view original, std::size_t budget)
 {
-    // Compose the whole notice before creating the file. A long folder name
-    // can never displace the filename or cut through a UTF-8 character.
-    if (!path.is_absolute() || !valid_source(path.native()))  throw std::runtime_error("Invalid startup report path.");
-    const auto note = u8"\nFull details saved in:\n" + jmd::cvt_UTF8{}(path.native());
+    if (!directory.is_absolute())  throw std::runtime_error("Invalid startup report directory.");
+    app::ReportFile report(directory, L"Launcher-report-");
+    // The actual name (including any collision retry) has to fit whole.
+    // An unusable name abandons this file and allows the second attempt.
+    if (!valid_source(report.path().native()))  throw std::runtime_error("Invalid startup report path.");
+    const auto note = u8"\nFull details saved in:\n" + jmd::cvt_UTF8{}(report.path().native());
     if (note.size() + 128 > budget)  throw std::length_error("Startup report path too long.");
 
     std::u8string summary;
@@ -148,21 +125,21 @@ std::u8string save_report(const std::filesystem::path& path, const StartupDiagno
     }
     if (summary.empty())  summary = error.settings ? u8"Launcher could not load settings." : u8"Launcher could not start.";
     summary += note;
-    write_report(path, error, original);
+    write_report(report, error, original);
+    (void)report.finish();
     return summary;
 }
 
 std::u8string report_notice(const StartupDiagnostic& error, std::string_view original, std::size_t budget,
         const std::filesystem::path& data_directory)
 {
-    const auto name = report_filename();
     try {
-        return save_report(jmd::temp_directory() / name, error, original, budget);
+        return save_report(jmd::temp_directory(), error, original, budget);
     } catch (...) {
         // A startup failure can precede discovery or creation of the profile directory.
         const auto& directory = data_directory.empty() ? user_data_directory() : data_directory;
         std::filesystem::create_directories(directory);
-        return save_report(directory / name, error, original, budget);
+        return save_report(directory, error, original, budget);
     }
 }
 

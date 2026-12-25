@@ -604,8 +604,7 @@ void LauncherApplication::report_fatal_error(const std::exception* error) noexce
 void LauncherApplication::show_color_error(const launcher::UnknownColorError& error) try
 {
     const auto& profile = error.source_file.empty() && settings_source_ ? *settings_source_ : error.source_file;
-    const auto report = user_data_directory() / std::format(L"available-colors-{}.txt", GetCurrentProcessId());
-    write_color_error_report(error, profile, report);
+    const auto report = write_color_error_report(error, profile, user_data_directory());
     log().write("Available colors report: ", report.native());
     const auto result = launcher::open_in_editor(error.editor, profile.parent_path(), report);
     if (!result.success) {

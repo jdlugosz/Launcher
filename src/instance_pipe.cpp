@@ -224,33 +224,33 @@ struct InstanceService::State {
         return pipe;
     }
 
-    void respond(jmd::PipeService::Message& request) const {
+    void respond(jmd::PipeService::Exchange& exchange) const {
         // Exact matches are already valid UTF-8. Only unknown commands
         // need decoding to distinguish unsupported text from malformed input.
-        if (request.bytes == get_arguments) {
-            request.reply(arguments_reply);
-        } else if (request.bytes == get_profile) {
-            request.reply(profile_reply);
-        } else if (request.bytes == reveal_request) {
+        if (exchange.bytes == get_arguments) {
+            exchange.reply(arguments_reply);
+        } else if (exchange.bytes == get_profile) {
+            exchange.reply(profile_reply);
+        } else if (exchange.bytes == reveal_request) {
             const bool queued = PostMessageW(window, app::kInstanceRevealMessage, 0, 0) != FALSE;
-            request.reply(queued ? revealing : u8"refused"sv);
-        } else if (request.bytes == close_request) {
-            request.reply(closed);
-            request.close();
-        } else if (request.bytes == shutdown_request) {
+            exchange.reply(queued ? revealing : u8"refused"sv);
+        } else if (exchange.bytes == close_request) {
+            exchange.reply(closed);
+            exchange.close();
+        } else if (exchange.bytes == shutdown_request) {
             const bool queued = PostMessageW(window, WM_CLOSE, 0, 0) != FALSE;
-            request.reply(queued ? closing : u8"refused"sv);
-            request.close();
+            exchange.reply(queued ? closing : u8"refused"sv);
+            exchange.close();
         } else {
-            if (valid_command(request.bytes))  request.reply(u8"unsupported"sv);
-            request.close();
+            if (valid_command(exchange.bytes))  exchange.reply(u8"unsupported"sv);
+            exchange.close();
         }
     }
 
     void run() noexcept try {
-        service.run([this](jmd::PipeService::Message& request) {
-            try { respond(request); }
-            catch (...) { request.close(); }
+        service.run([this](jmd::PipeService::Exchange& exchange) {
+            try { respond(exchange); }
+            catch (...) { exchange.close(); }
         });
     } catch (...) {
         OutputDebugStringW(L"Launcher instance service stopped unexpectedly.\n");
@@ -260,7 +260,7 @@ struct InstanceService::State {
         if (!peer.server || !peer.serial)  return;
         if (!worker.joinable())  worker = std::jthread([this] { run(); });
         // A full service ignores excess invitations. The caller has a deadline.
-        (void)service.watch(peer.server, [peer] { return open_controller(peer); }, GetTickCount64() + lifetime_ms);
+        (void)service.register_channel(peer.server, [peer] { return open_controller(peer); }, GetTickCount64() + lifetime_ms);
     }
 };
 
